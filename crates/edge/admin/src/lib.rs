@@ -1,37 +1,45 @@
 #![doc = include_str!("../README.md")]
 
+mod date;
+mod error;
+mod generate;
+mod inspect;
+mod json;
+mod service;
+mod views;
+mod wire;
+
+pub use error::AdminError;
+pub use inspect::{NullPoolInspector, PoolInspector};
+pub use service::{AdminService, ClockSource, MAX_ACTIVE_TOKENS_PER_MEMBER, RandomnessSource};
+pub use views::{DownstreamKeyView, TokenCreation, UpstreamKeyView};
+pub use wire::error_response;
+
 use ocp_edge_api::{AdminHandler, AdminRequest, AdminResponse, ProxyError};
 use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
-
-/// Machine admin service wired with storage ports.
-pub struct AdminService<S>
-where
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
-{
-    storage: S,
-}
-
-impl<S> AdminService<S>
-where
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
-{
-    /// Creates the admin service from storage selected by the composition root.
-    pub fn new(storage: S) -> Self {
-        Self { storage }
-    }
-
-    /// Returns the storage port implementation.
-    pub fn storage(&self) -> &S {
-        &self.storage
-    }
-}
 
 impl<S> AdminHandler for AdminService<S>
 where
     S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
 {
+    /// Handles one authenticated machine admin request.
+    ///
+    /// Domain failures map to the upstream-shaped error envelope with the
+    /// status of their stable error code; routing never panics on any path or
+    /// body bytes.
     async fn handle(&self, request: AdminRequest) -> Result<AdminResponse, ProxyError> {
-        let _ = request;
-        todo!()
+        match wire::route(self, &request).await {
+            Ok(response) => Ok(response),
+            Err(error) => Ok(error_response(&error)),
+        }
     }
 }
+
+#[cfg(test)]
+mod quota_tests;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod testsupport;
+#[cfg(test)]
+mod wire_tests;

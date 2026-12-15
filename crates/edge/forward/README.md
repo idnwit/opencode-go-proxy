@@ -2,6 +2,104 @@
 
 Coordinates inference authentication, quota, key failover, forwarding, and metering.
 
+## Design
+
+The forwarding lifecycle of one request:
+
+1. **Authenticate**: SHA-256 hash of the bearer token, storage lookup; unknown,
+   revoked, or disabled identities fail closed with the same
+   `UnauthenticatedError` (docs/specs/core/01-downstream-api.md).
+2. **Enforce quota**: private policy plus team allocations compose the virtual
+   quota; month-to-date usage aggregates at query time over storage records.
+   Quota-stage storage failures fail closed (`TBD:` undocumented in spec).
+3. **Select key**: sticky session in the pure `KeyPool` state machine; sessions
+   without a header synthesize `proxy-<key-id>-<hourly-bucket>`.
+4. **Rewrite and open**: the pipeline `IngressRewrite` transform owns the
+   upstream path, session injection, and the sanctioned
+   `stream_options.include_usage` body edit. Because the upstream contract is
+   structured (path, headers, session, credential are fields, not a raw byte
+   stream), the rewrite runs over a synthesized request-head block and the
+   result is parsed back; the credential itself never travels in headers — the
+   upstream adapter injects it.
+5. **Probe**: error statuses classify before any body byte; success heads are
+   read once eagerly, so a stream dying before its first byte still fails over.
+   At most `MAX_FAILOVER_ATTEMPTS` keys are tried; failover never happens once
+   bytes flow downstream.
+6. **Stream**: the exchange is direct-pull — every upstream chunk forwards
+   byte-identical in order while a shadow copy feeds the SSE splitter and
+   `EgressMetering` transform. Metering never influences forwarding.
+
+### Ownership and the no-locks rule
+
+- `KeyPool` needs `&mut` while `open` is shared `&self`. v1 guards it with one
+  `std::sync::Mutex` never held across an await point — an approved exception
+  per the wave-3 tasking. Upgrade path: a key-pool owner task answering
+  bounded-channel selection messages, replacing lock acquisition with one
+  send/await pair at exactly the same call sites.
+- The exchange itself is the single owner of upstream stream state: `&mut` on
+  `next_chunk`, consumed by `cancel`. No pump task exists, which also keeps the
+  crate free of `Send`-unprovable generic async-trait futures.
+
+### Usage finalization and the usage sink
+
+`async fn` in the storage/upstream contracts yields futures whose `Send`ness
+is provable only for concrete types, never in generic library code. All
+storage I/O therefore happens inline in `open`/`next_chunk`/`cancel`, and
+usage records are emitted through a synchronous fire-and-forget `UsageSink`
+closure — the one mechanism that also works from `Drop`, when a downstream
+disconnect abandons the stream without `cancel`. Build the sink in concrete
+composition code with `spawn_usage_sink!(storage)`. Exactly-once emission is
+guarded by ownership of the live state.
+
+### Synthesized failure responses (contract gap)
+
+docs/specs/core/02-key-pool.md failover rule 4 says the last error passes
+through unchanged, but the upstream adapter contract classifies 401/403/429/5xx
+into `Err` and consumes the error body, so byte-exact pass-through is
+impossible on that path. v1 synthesizes a status-mirroring response with the
+upstream error envelope shape instead; when the client surfaces an error status
+as a live exchange (final attempt), it does pass through byte-identical.
+
 ## Quick start
 
-Construct [`Forwarder`] with upstream and storage ports supplied by the composition root. The public interface is a typed skeleton in this revision; behavior is intentionally unimplemented.
+Construct [`Forwarder`] with upstream, storage, key pool, rewrite config, clock,
+id generator, and usage sink supplied by the composition root:
+
+```rust,ignore
+let storage = Arc::new(InMemoryStorage::new());
+let sink = ocp_edge_forward::spawn_usage_sink!(storage);
+let forwarder = Forwarder::new(
+    upstream_client, storage, keypool, rewrite_config, clock, ids, sink,
+);
+```
+
+## Tested behaviors
+
+Authentication and quota:
+
+- unknown bearer token rejects `UnauthenticatedError` with zero upstream calls
+- zero-limit quota rejects `QuotaExceededError` before any upstream call
+- month-to-date token usage records count toward quota enforcement
+
+Forwarding and metering:
+
+- non-streaming response forwards byte-identical; usage record carries tokens,
+  micro-USD cost, allowance, billing source, and full attribution
+- SSE chunks forward incrementally and byte-identical across partial event
+  boundaries; usage extracts from the final usage event
+- `stream_options.include_usage` injected into Chat Completions upstream bodies
+
+Failover:
+
+- pre-first-byte 429 fails over transparently to the next key; downstream sees
+  only success, both credentials attempted in order
+- mid-stream failure after bytes sent never retries; stream ends, record
+  flagged `failed`
+- network failure on every key rejects `UpstreamUnreachableError`
+
+Cancellation and stickiness:
+
+- downstream drop aborts the upstream exchange (observed drop) and emits an
+  `incomplete` record through the sink
+- explicit cancel cancels the upstream exchange
+- same session id reuses the same key; new sessions round-robin

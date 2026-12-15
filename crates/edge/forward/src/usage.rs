@@ -1,0 +1,136 @@
+//! Synchronous usage-record construction and the fire-and-forget sink.
+//!
+//! Records are append-only and exactly-once per exchange
+//! (docs/specs/core/04-metering.md invariants). Appending is a storage
+//! concern outside the deterministic core: the sink is a synchronous
+//! fire-and-forget closure injected by the composition root, so the exchange
+//! can finalize from `Drop` when a downstream disconnect abandons the stream
+//! without ever calling `cancel`. Metering never breaks forwarding: a sink
+//! that drops or delays a record is acceptable, prompt payload is never
+//! involved either way.
+
+use std::sync::Arc;
+
+use ocp_kernel_accounts::{DownstreamKeyId, UserId};
+use ocp_kernel_keypool::{KeyId, SessionId};
+use ocp_kernel_metering::{
+    Attribution, RequestTiming, UsageRecord, UsageRecordId, UsageStatus, record_from_observation,
+};
+use ocp_pipeline_core::{ObservedCost, ObservedTokens, ProtocolFamily, UsageObservation};
+
+use crate::{ClockFn, IdGenFn};
+
+/// Fire-and-forget usage-record sink injected by the composition root.
+///
+/// Build it in concrete composition code — the `spawn_usage_sink!` macro
+/// covers the standard spawn-onto-the-current-runtime implementation.
+pub type UsageSink = Arc<dyn Fn(UsageRecord) + Send + Sync>;
+
+/// Facts needed to build exactly one record for one exchange.
+pub(crate) struct UsageFacts {
+    pub(crate) user_id: UserId,
+    pub(crate) downstream_key_id: DownstreamKeyId,
+    pub(crate) upstream_key_id: KeyId,
+    pub(crate) session_id: SessionId,
+    pub(crate) protocol: ProtocolFamily,
+    pub(crate) request_model: Option<String>,
+    pub(crate) started_at_unix_ms: u64,
+    pub(crate) first_byte_ms: Option<u64>,
+}
+
+/// Builds the record for one terminated exchange, or `None` when no model is
+/// observable anywhere — the one field the schema cannot leave absent.
+pub(crate) fn build_record(
+    facts: &UsageFacts,
+    observation: Option<&UsageObservation>,
+    status: UsageStatus,
+    clock: &ClockFn,
+    ids: &IdGenFn,
+) -> Option<UsageRecord> {
+    let observation = effective_observation(facts, observation)?;
+    let now_ms = clock();
+    let timing = RequestTiming::new(
+        facts.started_at_unix_ms,
+        facts.first_byte_ms,
+        now_ms.saturating_sub(facts.started_at_unix_ms),
+    );
+    let attribution = Attribution::new(
+        facts.user_id.clone(),
+        facts.downstream_key_id.clone(),
+        facts.upstream_key_id.clone(),
+        facts.session_id.clone(),
+    );
+    match record_from_observation(
+        UsageRecordId::new(ids()),
+        &observation,
+        attribution,
+        timing,
+        status,
+    ) {
+        Ok(record) => Some(record),
+        Err(error) => {
+            tracing::warn!(
+                code = error.code(),
+                "usage record construction failed; dropping record"
+            );
+            None
+        }
+    }
+}
+
+/// The record model comes from the request body per
+/// docs/specs/core/04-metering.md schema; the wire observation's model is a
+/// fallback. When no terminal usage was observed, an empty observation still
+/// yields the status-only record the spec requires.
+fn effective_observation(
+    facts: &UsageFacts,
+    observation: Option<&UsageObservation>,
+) -> Option<UsageObservation> {
+    match observation {
+        Some(obs) => {
+            let model = facts
+                .request_model
+                .clone()
+                .or_else(|| obs.model().map(str::to_owned))?;
+            Some(UsageObservation::new(
+                obs.protocol(),
+                Some(model),
+                ObservedTokens::new(
+                    obs.input_tokens(),
+                    obs.output_tokens(),
+                    obs.reasoning_tokens(),
+                    obs.cache_read_tokens(),
+                    obs.cache_write_tokens(),
+                ),
+                obs.cost()
+                    .map(|c| ObservedCost::from_decimal_lexeme(c.as_decimal_lexeme().to_owned())),
+                obs.billing_source().map(str::to_owned),
+                obs.allowance(),
+            ))
+        }
+        None => facts.request_model.clone().map(|model| {
+            UsageObservation::new(
+                facts.protocol,
+                Some(model),
+                ObservedTokens::new(None, None, None, None, None),
+                None,
+                None,
+                None,
+            )
+        }),
+    }
+}
+
+/// Emits one record through the sink when construction succeeds.
+pub(crate) fn finalize(
+    facts: &UsageFacts,
+    observation: Option<&UsageObservation>,
+    status: UsageStatus,
+    clock: &ClockFn,
+    ids: &IdGenFn,
+    sink: &UsageSink,
+) {
+    if let Some(record) = build_record(facts, observation, status, clock, ids) {
+        sink(record);
+    }
+}

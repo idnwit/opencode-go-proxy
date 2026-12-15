@@ -1,87 +1,69 @@
 #![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
 
-use ocp_edge_api::{AdminHandler, InferenceHandler};
+mod routes;
+mod server;
+mod types;
 
-/// HTTP listener configuration for the edge transport.
-pub struct HttpConfig {
-    bind: String,
-}
+pub use routes::inference_router;
+pub use server::HttpServer;
+pub use types::{ErasedExchange, HttpConfig, HttpError, InferenceOpen, OpenFuture};
 
-impl HttpConfig {
-    /// Creates validated listener configuration.
-    pub fn new(bind: impl Into<String>) -> Result<Self, HttpError> {
-        let _ = bind;
-        todo!()
-    }
-
-    /// Returns the configured bind address.
-    pub fn bind(&self) -> &str {
-        &self.bind
-    }
-}
-
-/// HTTP server shell for inference and admin endpoints.
-pub struct HttpServer<F, A>
-where
-    F: InferenceHandler,
-    A: AdminHandler,
-{
-    inference: F,
-    admin: A,
-    config: HttpConfig,
-}
-
-impl<F, A> HttpServer<F, A>
-where
-    F: InferenceHandler,
-    A: AdminHandler,
-{
-    /// Creates the transport around service ports supplied by the composition root.
-    pub fn new(inference: F, admin: A, config: HttpConfig) -> Self {
-        Self {
-            inference,
-            admin,
-            config,
-        }
-    }
-
-    /// Returns the inference handler.
-    pub fn inference(&self) -> &F {
-        &self.inference
-    }
-    /// Returns the admin handler.
-    pub fn admin(&self) -> &A {
-        &self.admin
-    }
-    /// Returns listener configuration.
-    pub fn config(&self) -> &HttpConfig {
-        &self.config
-    }
-
-    /// Serves HTTP until shutdown.
-    pub async fn serve(self) -> Result<(), HttpError> {
-        todo!()
-    }
-}
-
-/// HTTP transport startup and lifecycle failures.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum HttpError {
-    /// The bind address is invalid.
-    InvalidBindAddress,
-    /// The listener could not bind or serve.
-    ListenFailed,
-    /// The server shut down after an internal transport failure.
-    TransportFailed,
-}
-
-impl HttpError {
-    /// Returns the stable error class used at boundaries.
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::InvalidBindAddress => "invalid_http_bind_address",
-            Self::ListenFailed => "http_listen_failed",
-            Self::TransportFailed => "http_transport_failed",
-        }
-    }
+/// Builds the type-erased inference open closure from a concrete forwarding
+/// service in composition code.
+///
+/// The macro expands at the call site so the handler and exchange types are
+/// concrete there: their `async fn` trait futures are then provably `Send`,
+/// which generic library code cannot prove for `async fn` in trait contracts.
+/// The exchange lives inside the response stream state: dropping the stream —
+/// downstream disconnect — drops the exchange and cancels upstream.
+///
+/// ```ignore
+/// let forwarder = std::sync::Arc::new(forwarder);
+/// let open = ocp_edge_http::erase_inference!(forwarder);
+/// ```
+#[macro_export]
+macro_rules! erase_inference {
+    ($forwarder:expr) => {{
+        let forwarder = $forwarder;
+        ::std::sync::Arc::new(move |request: ::ocp_edge_api::InferenceRequest| {
+            let forwarder = ::std::sync::Arc::clone(&forwarder);
+            let future = async move {
+                let exchange = ::ocp_edge_api::InferenceHandler::open(&*forwarder, request).await?;
+                let head = ::ocp_edge_api::InferenceResponseHead::new(
+                    ::ocp_edge_api::InferenceExchange::head(&exchange).status(),
+                    ::ocp_edge_api::InferenceExchange::head(&exchange)
+                        .headers()
+                        .iter()
+                        .map(|h| {
+                            ::ocp_edge_api::DownstreamHeader::new(
+                                h.name().to_owned(),
+                                h.value().to_owned(),
+                            )
+                        })
+                        .collect(),
+                );
+                let stream = ::futures_util::stream::unfold(
+                    ::std::option::Option::Some(exchange),
+                    |state| async move {
+                        let mut exchange = state?;
+                        match ::ocp_edge_api::InferenceExchange::next_chunk(&mut exchange).await {
+                            ::std::result::Result::Ok(::std::option::Option::Some(chunk)) => {
+                                ::std::option::Option::Some((
+                                    chunk,
+                                    ::std::option::Option::Some(exchange),
+                                ))
+                            }
+                            _ => ::std::option::Option::None,
+                        }
+                    },
+                );
+                ::std::result::Result::Ok($crate::ErasedExchange::new(
+                    head,
+                    ::std::boxed::Box::pin(stream),
+                ))
+            };
+            ::std::boxed::Box::pin(future) as $crate::OpenFuture
+        }) as $crate::InferenceOpen
+    }};
 }

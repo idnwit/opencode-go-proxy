@@ -1,0 +1,199 @@
+//! The downstream-facing forwarding exchange: direct-pull streaming with
+//! shadow metering, exactly-once usage finalization, and drop-propagated
+//! cancellation.
+//!
+//! Cancellation is behavior (`.rules/verification.md` rule 8): dropping the
+//! exchange — downstream disconnect, transport teardown — drops the upstream
+//! exchange with it, which aborts the upstream connection; the finalized
+//! `incomplete` record still reaches the sink because the sink is synchronous.
+//! Explicit `cancel` is the graceful form of the same path.
+
+use ocp_edge_api::{InferenceExchange, InferenceResponseHead, ProxyError};
+use ocp_kernel_metering::UsageStatus;
+use ocp_upstream_contract::UpstreamExchange;
+
+use crate::shadow::MeterShadow;
+use crate::usage::{UsageFacts, UsageSink, finalize};
+use crate::{ClockFn, IdGenFn};
+
+/// One live forwarding exchange.
+///
+/// `next_chunk` forwards the exact upstream bytes in order; the shadow
+/// metering copy never alters them. The stream ends at upstream EOF, and also
+/// at mid-stream upstream failure — the downstream wire has no error frame,
+/// so truncation is the only honest signal; the usage record carries the
+/// `failed` status either way.
+pub struct ForwardExchange<E>
+where
+    E: UpstreamExchange,
+{
+    head: InferenceResponseHead,
+    live: Option<Live<E>>,
+    preloaded: Option<Vec<u8>>,
+    facts: UsageFacts,
+    clock: ClockFn,
+    ids: IdGenFn,
+    sink: UsageSink,
+}
+
+/// Upstream-side state that exists only until the stream terminates.
+struct Live<E> {
+    upstream: E,
+    first_chunk: Option<Vec<u8>>,
+    shadow: MeterShadow,
+}
+
+impl<E> ForwardExchange<E>
+where
+    E: UpstreamExchange,
+{
+    /// Creates one exchange over an established upstream stream.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "exchange-scoped facts travel together once"
+    )]
+    pub(crate) fn new(
+        head: InferenceResponseHead,
+        upstream: E,
+        first_chunk: Option<Vec<u8>>,
+        is_sse: bool,
+        facts: UsageFacts,
+        clock: ClockFn,
+        ids: IdGenFn,
+        sink: UsageSink,
+    ) -> Self {
+        let shadow = MeterShadow::new(is_sse, facts.protocol);
+        Self {
+            head,
+            live: Some(Live {
+                upstream,
+                first_chunk,
+                shadow,
+            }),
+            preloaded: None,
+            facts,
+            clock,
+            ids,
+            sink,
+        }
+    }
+
+    /// Creates a terminal exchange over one preloaded body chunk and no
+    /// upstream stream, used for synthesized failure responses. Usage
+    /// finalization already happened eagerly, so this exchange never
+    /// finalizes: `live` starts empty.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "symmetric with the live constructor"
+    )]
+    pub(crate) fn preloaded(
+        head: InferenceResponseHead,
+        body: Vec<u8>,
+        facts: UsageFacts,
+        clock: ClockFn,
+        ids: IdGenFn,
+        sink: UsageSink,
+    ) -> Self {
+        Self {
+            head,
+            live: None,
+            preloaded: Some(body),
+            facts,
+            clock,
+            ids,
+            sink,
+        }
+    }
+
+    /// Finalizes exactly once, taking the live state out so the upstream
+    /// exchange drops (or is cancelled) at most once as well.
+    fn finalize_once(&mut self, status: UsageStatus) {
+        let Some(mut live) = self.live.take() else {
+            return;
+        };
+        if status == UsageStatus::Completed {
+            live.shadow.finish();
+        }
+        finalize(
+            &self.facts,
+            live.shadow.observation(),
+            status,
+            &self.clock,
+            &self.ids,
+            &self.sink,
+        );
+        drop(live);
+    }
+}
+
+impl<E> InferenceExchange for ForwardExchange<E>
+where
+    E: UpstreamExchange,
+{
+    fn head(&self) -> &InferenceResponseHead {
+        &self.head
+    }
+
+    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, ProxyError> {
+        if self.live.is_none() {
+            return Ok(self.preloaded.take());
+        }
+        let Some(live) = self.live.as_mut() else {
+            return Ok(None);
+        };
+        let chunk = match live.first_chunk.take() {
+            Some(chunk) => Some(chunk),
+            None => match live.upstream.next_chunk().await {
+                Ok(chunk) => chunk,
+                Err(error) => {
+                    tracing::debug!(code = error.code(), "upstream stream failed mid-exchange");
+                    self.finalize_once(UsageStatus::Failed);
+                    return Ok(None);
+                }
+            },
+        };
+        let Some(chunk) = chunk else {
+            self.finalize_once(UsageStatus::Completed);
+            return Ok(None);
+        };
+        if self.facts.first_byte_ms.is_none() {
+            let elapsed = (self.clock)().saturating_sub(self.facts.started_at_unix_ms);
+            self.facts.first_byte_ms = Some(elapsed);
+        }
+        if let Some(live) = self.live.as_mut() {
+            live.shadow.accept(&chunk);
+        }
+        Ok(Some(chunk))
+    }
+
+    async fn cancel(mut self) -> Result<(), ProxyError> {
+        if let Some(live) = self.live.take() {
+            finalize(
+                &self.facts,
+                live.shadow.observation(),
+                UsageStatus::Incomplete,
+                &self.clock,
+                &self.ids,
+                &self.sink,
+            );
+            // Graceful cancellation: the adapter drops its response body,
+            // aborting the connection read.
+            if let Err(error) = live.upstream.cancel().await {
+                tracing::debug!(code = error.code(), "upstream cancel reported an error");
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<E> Drop for ForwardExchange<E>
+where
+    E: UpstreamExchange,
+{
+    fn drop(&mut self) {
+        // Abandoned without cancel: downstream disconnected mid-stream. The
+        // upstream exchange drops with `live`, aborting the connection; the
+        // incomplete record still reaches the synchronous sink.
+        self.finalize_once(UsageStatus::Incomplete);
+    }
+}

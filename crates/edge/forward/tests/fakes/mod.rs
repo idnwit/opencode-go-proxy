@@ -1,0 +1,272 @@
+//! In-process fakes for forwarding integration tests: a scriptable upstream
+//! client and deterministic storage seeding. No real network, per
+//! `.rules/verification.md` rule 6.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+use ocp_kernel_accounts::PlaintextToken;
+use ocp_kernel_accounts::{
+    DownstreamKeyId, DownstreamToken, Member, Role, TokenName, UserId, hash_token,
+};
+use ocp_kernel_keypool::KeyId;
+use ocp_kernel_quota::{Dimension, QuotaBound, QuotaPolicy};
+use ocp_storage_contract::{
+    AccountStore, KeyPoolStore, QuotaStore, StoredUpstreamKey, UpstreamKeySecret,
+};
+use ocp_storage_inmem::InMemoryStorage;
+use ocp_upstream_contract::{
+    UpstreamClient, UpstreamCredential, UpstreamError, UpstreamExchange, UpstreamHeader,
+    UpstreamRequest, UpstreamResponseHead, UpstreamUsage,
+};
+
+/// A plaintext downstream token valid for test seeding.
+pub(crate) const TEST_TOKEN: &str = "ocp_tttttttttttttttttttttttttttttttt";
+
+/// The clock reading used across tests: fixed but valid.
+pub(crate) const NOW_MS: u64 = 1_769_000_000_000;
+
+/// One scripted upstream attempt outcome.
+pub(crate) enum Script {
+    /// `open_exchange` fails immediately with this error class.
+    OpenError(UpstreamError),
+    /// A response head plus ordered chunks, optionally ending with an error.
+    Respond {
+        status: u16,
+        content_type: Option<&'static str>,
+        chunks: Vec<Vec<u8>>,
+        terminal_error: Option<UpstreamError>,
+    },
+}
+
+/// Scriptable fake exchange; drop and cancel are observable.
+pub(crate) struct FakeExchange {
+    chunks: VecDeque<Vec<u8>>,
+    terminal_error: Option<UpstreamError>,
+    state: Arc<Mutex<ExchangeObservations>>,
+}
+
+#[derive(Default)]
+pub(crate) struct ExchangeObservations {
+    pub(crate) cancelled: bool,
+    pub(crate) dropped: bool,
+    pub(crate) chunk_reads: usize,
+}
+
+impl Drop for FakeExchange {
+    fn drop(&mut self) {
+        self.state.lock().expect("observation lock").dropped = true;
+    }
+}
+
+impl UpstreamExchange for FakeExchange {
+    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, UpstreamError> {
+        self.state.lock().expect("observation lock").chunk_reads += 1;
+        if let Some(chunk) = self.chunks.pop_front() {
+            return Ok(Some(chunk));
+        }
+        if let Some(error) = self.terminal_error.take() {
+            return Err(error);
+        }
+        Ok(None)
+    }
+
+    async fn cancel(self) -> Result<(), UpstreamError> {
+        self.state.lock().expect("observation lock").cancelled = true;
+        Ok(())
+    }
+}
+
+/// One scripted fake upstream client. Each `open_exchange` pops one script;
+/// credentials are recorded per attempt.
+pub(crate) struct FakeUpstream {
+    scripts: Mutex<VecDeque<Script>>,
+    attempts: Mutex<Vec<(String, String, Vec<u8>)>>,
+    exchange_states: Mutex<Vec<Arc<Mutex<ExchangeObservations>>>>,
+}
+
+impl FakeUpstream {
+    pub(crate) fn new(scripts: Vec<Script>) -> Self {
+        Self {
+            scripts: Mutex::new(scripts.into()),
+            attempts: Mutex::new(Vec::new()),
+            exchange_states: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Credential secrets in attempt order.
+    pub(crate) fn attempt_secrets(&self) -> Vec<String> {
+        self.attempts
+            .lock()
+            .expect("attempts lock")
+            .iter()
+            .map(|(_, secret, _)| secret.clone())
+            .collect()
+    }
+
+    /// Session ids in attempt order.
+    pub(crate) fn attempt_sessions(&self) -> Vec<String> {
+        self.attempts
+            .lock()
+            .expect("attempts lock")
+            .iter()
+            .map(|(session, _, _)| session.clone())
+            .collect()
+    }
+
+    /// Request bodies in attempt order.
+    pub(crate) fn attempt_bodies(&self) -> Vec<Vec<u8>> {
+        self.attempts
+            .lock()
+            .expect("attempts lock")
+            .iter()
+            .map(|(_, _, body)| body.clone())
+            .collect()
+    }
+
+    /// Number of upstream attempts so far.
+    pub(crate) fn attempt_count(&self) -> usize {
+        self.attempts.lock().expect("attempts lock").len()
+    }
+
+    /// Observation handle of the most recent exchange.
+    pub(crate) fn last_exchange_state(&self) -> Arc<Mutex<ExchangeObservations>> {
+        self.exchange_states
+            .lock()
+            .expect("states lock")
+            .last()
+            .cloned()
+            .expect("at least one exchange opened")
+    }
+}
+
+impl UpstreamClient for FakeUpstream {
+    type Exchange = FakeExchange;
+
+    async fn open_exchange(
+        &self,
+        request: UpstreamRequest,
+        credential: &UpstreamCredential,
+    ) -> Result<(UpstreamResponseHead, Self::Exchange), UpstreamError> {
+        self.attempts.lock().expect("attempts lock").push((
+            request.session_id().to_owned(),
+            credential.expose().to_owned(),
+            request.body().to_vec(),
+        ));
+        let script = self
+            .scripts
+            .lock()
+            .expect("scripts lock")
+            .pop_front()
+            .unwrap_or(Script::OpenError(UpstreamError::Unreachable));
+        match script {
+            Script::OpenError(error) => Err(error),
+            Script::Respond {
+                status,
+                content_type,
+                chunks,
+                terminal_error,
+            } => {
+                let mut headers = vec![];
+                if let Some(content_type) = content_type {
+                    headers.push(UpstreamHeader::new(
+                        "content-type".to_owned(),
+                        content_type.to_owned(),
+                    ));
+                }
+                let state = Arc::new(Mutex::new(ExchangeObservations::default()));
+                self.exchange_states
+                    .lock()
+                    .expect("states lock")
+                    .push(Arc::clone(&state));
+                let exchange = FakeExchange {
+                    chunks: chunks.into(),
+                    terminal_error,
+                    state,
+                };
+                Ok((UpstreamResponseHead::new(status, headers), exchange))
+            }
+        }
+    }
+
+    async fn model_catalog(
+        &self,
+        _credential: &UpstreamCredential,
+    ) -> Result<ocp_upstream_contract::ModelCatalog, UpstreamError> {
+        Ok(ocp_upstream_contract::ModelCatalog::from_bytes(
+            b"{}".to_vec(),
+        ))
+    }
+
+    async fn usage(
+        &self,
+        _credential: &UpstreamCredential,
+    ) -> Result<UpstreamUsage, UpstreamError> {
+        Ok(UpstreamUsage::new(None, None, None))
+    }
+}
+
+/// Seeds storage with one enabled member, one active token, two upstream keys,
+/// and optionally a private token quota.
+pub(crate) async fn seed_storage(token_quota: Option<u64>) -> Arc<InMemoryStorage> {
+    let storage = Arc::new(InMemoryStorage::new());
+    let user_id = UserId::new("user-1");
+    let member = Member::new(
+        user_id.clone(),
+        "clerk-subject".to_owned(),
+        "dev@example.com".to_owned(),
+        "Dev".to_owned(),
+        Role::Member,
+        true,
+        None,
+    )
+    .expect("valid member");
+    storage.upsert_member(&member).await.expect("seed member");
+
+    let plaintext = PlaintextToken::new(TEST_TOKEN).expect("token shape");
+    let token = DownstreamToken::new(
+        DownstreamKeyId::new("dk-1"),
+        user_id.clone(),
+        TokenName::new("default").expect("name"),
+        hash_token(&plaintext),
+        ocp_kernel_accounts::TokenStatus::Active,
+        1,
+        None,
+    );
+    storage.create_token(&token).await.expect("seed token");
+
+    for (id, secret) in [("key-a", "oc_sk_aaa"), ("key-b", "oc_sk_bbb")] {
+        let key = StoredUpstreamKey::new(
+            KeyId::new(id),
+            UpstreamKeySecret::new(secret.to_owned()),
+            true,
+            1,
+        );
+        storage.upsert_upstream_key(&key).await.expect("seed key");
+    }
+
+    if let Some(limit) = token_quota {
+        let mut dimensions = std::collections::BTreeMap::new();
+        dimensions.insert(Dimension::TokensTotal, QuotaBound::Finite(limit));
+        storage
+            .set_private_policy(&user_id, Some(QuotaPolicy::from_dimensions(dimensions)))
+            .await
+            .expect("seed policy");
+    }
+    storage
+}
+
+/// Deterministic clock pinned to `NOW_MS`.
+pub(crate) fn fixed_clock() -> Arc<dyn Fn() -> u64 + Send + Sync> {
+    Arc::new(|| NOW_MS)
+}
+
+/// Sequential id generator.
+pub(crate) fn id_gen() -> Arc<dyn Fn() -> String + Send + Sync> {
+    let counter = Arc::new(Mutex::new(0u64));
+    Arc::new(move || {
+        let mut guard = counter.lock().expect("counter lock");
+        *guard += 1;
+        format!("ur-{}", *guard)
+    })
+}
