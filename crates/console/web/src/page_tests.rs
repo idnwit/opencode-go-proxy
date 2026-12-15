@@ -1,0 +1,218 @@
+//! Page structure tests: key markup of the design system reproduced per page,
+//! populated with real store data.
+
+use axum::http::{Request, StatusCode};
+use tower::ServiceExt;
+
+use crate::testsupport::{VerdictKind, authed, authed_post, body_string, harness};
+
+#[tokio::test]
+async fn dashboard_renders_shell_structure_for_member() {
+    let router = harness(VerdictKind::Member);
+    let response = router.oneshot(authed("/")).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK, "case=renders");
+    let body = body_string(response).await;
+    let cases = [
+        ("app-shell", "shell layout"),
+        ("class=\"sidebar\"", "sidebar present"),
+        ("wordmark", "wordmark"),
+        ("nav-item active", "active nav item"),
+        ("kpi-row", "kpi row"),
+        ("stat-card", "stat cards"),
+        ("blocked", "zero-source blocked state"),
+        ("no quota sources", "teaching cause per spec"),
+        ("chart-wrap", "chart panel"),
+        ("<svg viewBox=\"0 0 1160 180\"", "server-rendered svg chart"),
+        ("data-table", "recent requests table"),
+        ("htmx.org", "htmx from cdn"),
+        ("Manage tokens →", "tokens link action"),
+    ];
+    for (needle, case) in cases {
+        assert!(body.contains(needle), "case={case}");
+    }
+    assert!(
+        !body.contains("admin/usage"),
+        "case=no admin nav for member"
+    );
+    assert!(body.contains("empty-state"), "case=empty state present");
+    assert!(body.contains("No requests yet"), "case=teaching text");
+}
+
+#[tokio::test]
+async fn tokens_page_lists_store_data() {
+    let router = harness(VerdictKind::Member);
+    let created = router
+        .clone()
+        .oneshot(authed_post("/tokens", "name=laptop"))
+        .await
+        .expect("response");
+    assert_eq!(created.status(), StatusCode::OK, "case=creation succeeds");
+    let reveal = body_string(created).await;
+    let reveal_cases = [
+        ("Token created", "reveal modal"),
+        ("shown once", "reveal warning"),
+        ("ocp_", "plaintext in reveal"),
+        ("data-copy", "copy action"),
+        ("modal-warning", "warning style"),
+    ];
+    for (needle, case) in reveal_cases {
+        assert!(reveal.contains(needle), "case={case}");
+    }
+
+    let response = router.oneshot(authed("/tokens")).await.expect("response");
+    let body = body_string(response).await;
+    let cases = [
+        ("<h1>Tokens</h1>", "title"),
+        ("laptop", "token name row"),
+        ("ocp_…", "masked prefix"),
+        ("pill pill-ok", "active pill"),
+        ("hx-delete=\"/tokens/", "revoke action"),
+        ("<th>Prefix</th>", "prefix column"),
+    ];
+    for (needle, case) in cases {
+        assert!(body.contains(needle), "case={case}");
+    }
+    let excerpt = reveal_token_excerpt(&reveal);
+    assert!(!body.contains(&excerpt), "case=plaintext never in list");
+}
+
+fn reveal_token_excerpt(reveal: &str) -> String {
+    let start = reveal.find("<code>ocp_").map(|i| i + 6).unwrap_or(0);
+    reveal[start..start + 20.min(reveal.len() - start)].to_owned()
+}
+
+#[tokio::test]
+async fn token_revocation_roundtrip() {
+    let router = harness(VerdictKind::Member);
+    router
+        .clone()
+        .oneshot(authed_post("/tokens", "name=ci-bot"))
+        .await
+        .expect("response");
+    let list = router
+        .clone()
+        .oneshot(authed("/tokens"))
+        .await
+        .expect("response");
+    let body = body_string(list).await;
+    let id_start = body.find("hx-delete=\"/tokens/").expect("revoke link") + 19;
+    let id_end = body[id_start..].find('"').expect("id end") + id_start;
+    let id = body[id_start..id_end].to_owned();
+    let revoke = Request::builder()
+        .method("DELETE")
+        .uri(format!("/tokens/{id}"))
+        .header("cookie", "__session=fake-test-token")
+        .body(axum::body::Body::empty())
+        .expect("request");
+    let response = router.clone().oneshot(revoke).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK, "case=revoke succeeds");
+    let list = router.oneshot(authed("/tokens")).await.expect("response");
+    let body = body_string(list).await;
+    assert!(body.contains("pill pill-dim"), "case=revoked pill");
+    assert!(body.contains("dimmed"), "case=dimmed row");
+}
+
+#[tokio::test]
+async fn requests_page_renders_rows_and_histogram() {
+    let router = harness(VerdictKind::Member);
+    let response = router.oneshot(authed("/requests")).await.expect("response");
+    let body = body_string(response).await;
+    let cases = [
+        ("<h1>Requests</h1>", "title"),
+        ("filter-bar", "filter bar"),
+        ("select-filter", "filters"),
+        ("Request volume histogram", "histogram"),
+        ("data-table", "table"),
+        ("filters persist in URL", "url persistence note"),
+    ];
+    for (needle, case) in cases {
+        assert!(body.contains(needle), "case={case}");
+    }
+}
+
+#[tokio::test]
+async fn admin_usage_renders_fleet_structure() {
+    let router = harness(VerdictKind::Admin);
+    let response = router
+        .clone()
+        .oneshot(authed("/admin/usage"))
+        .await
+        .expect("response");
+    let body = body_string(response).await;
+    let cases = [
+        ("<h1>Fleet usage</h1>", "fleet title"),
+        ("kpi-row", "kpi row"),
+        ("rank-grid", "rankings"),
+        ("Top members", "member ranking"),
+        ("By model", "model ranking"),
+    ];
+    for (needle, case) in cases {
+        assert!(body.contains(needle), "case={case}");
+    }
+    let teams = router
+        .oneshot(authed("/admin/teams"))
+        .await
+        .expect("response");
+    let body = body_string(teams).await;
+    assert!(body.contains("<h1>Teams</h1>"), "case=teams title");
+    assert!(body.contains("Create team"), "case=create action");
+    assert!(
+        body.contains("nothing is shared"),
+        "case=team semantics note"
+    );
+}
+
+#[tokio::test]
+async fn admin_member_detail_renders_quota_editor() {
+    let router = harness(VerdictKind::Admin);
+    let response = router
+        .oneshot(authed("/admin/members/user-1"))
+        .await
+        .expect("response");
+    let body = body_string(response).await;
+    let cases = [
+        ("back-link", "back link"),
+        ("Quota sources", "sources panel"),
+        ("Edit private policy", "policy editor"),
+        ("Effective limit = private + face value", "composition note"),
+    ];
+    for (needle, case) in cases {
+        assert!(body.contains(needle), "case={case}");
+    }
+}
+
+#[tokio::test]
+async fn quota_edit_flow_updates_policy() {
+    let router = harness(VerdictKind::Admin);
+    let response = router
+        .oneshot(authed_post(
+            "/admin/members/user-1/quota",
+            "tokens_total=2000000&cost_total_dollars=50",
+        ))
+        .await
+        .expect("response");
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "case=quota edit renders detail"
+    );
+    let body = body_string(response).await;
+    assert!(body.contains("2M"), "case=new limit visible");
+}
+
+#[tokio::test]
+async fn team_creation_flow() {
+    let router = harness(VerdictKind::Admin);
+    let response = router
+        .oneshot(authed_post(
+            "/admin/teams",
+            "name=engineering&tokens_total=12000000",
+        ))
+        .await
+        .expect("response");
+    assert_eq!(
+        response.status(),
+        StatusCode::SEE_OTHER,
+        "case=redirect to teams"
+    );
+}

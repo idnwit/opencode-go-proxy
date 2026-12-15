@@ -199,6 +199,10 @@ pub trait AccountStore {
         &self,
         hash: &TokenHash,
     ) -> Result<Option<(Member, DownstreamToken)>, StorageError>;
+    /// Reads one member by id, including disabled members.
+    async fn find_member(&self, id: &UserId) -> Result<Option<Member>, StorageError>;
+    /// Lists all members in deterministic id order.
+    async fn list_members(&self) -> Result<Vec<Member>, StorageError>;
     /// Creates or updates a member provisioned from console identity.
     async fn upsert_member(&self, member: &Member) -> Result<(), StorageError>;
     /// Stores newly created token metadata.
@@ -254,10 +258,24 @@ pub trait QuotaStore {
     ) -> Result<Vec<QuotaPolicy>, StorageError>;
     /// Creates or replaces a team and its allocation policy.
     async fn upsert_team(&self, team: &Team) -> Result<(), StorageError>;
+    /// Reads one team by id.
+    async fn find_team(&self, id: &TeamId) -> Result<Option<Team>, StorageError>;
+    /// Lists all teams in deterministic id order.
+    async fn list_teams(&self) -> Result<Vec<Team>, StorageError>;
     /// Creates or replaces bare team membership.
     async fn upsert_membership(&self, membership: &TeamMembership) -> Result<(), StorageError>;
     /// Removes one bare membership.
     async fn remove_membership(&self, team: &TeamId, user: &UserId) -> Result<(), StorageError>;
+    /// Lists one member's team memberships in deterministic team-id order.
+    async fn memberships_for_member(
+        &self,
+        user: &UserId,
+    ) -> Result<Vec<TeamMembership>, StorageError>;
+    /// Lists one team's memberships in deterministic member-id order.
+    async fn memberships_for_team(
+        &self,
+        team: &TeamId,
+    ) -> Result<Vec<TeamMembership>, StorageError>;
 }
 
 /// Upstream-key persistence port.

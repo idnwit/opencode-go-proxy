@@ -1,0 +1,275 @@
+//! Console application service: pure-ish page-usecase assembly over storage ports.
+//!
+//! Deterministic-core rule (`verification.md`): time and randomness are
+//! injected; nothing here reads a wall clock or a random source directly.
+
+use ocp_kernel_accounts::{DownstreamKeyId, Role, TokenName, UserId};
+use ocp_kernel_keypool::UnixSeconds;
+use ocp_kernel_quota::QuotaPolicy;
+use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
+use ocp_upstream_contract::UpstreamClient;
+
+use crate::dashboard::{DashboardView, SCAN_LIMIT, assemble};
+use crate::period::Period;
+use crate::requests::{HistoryPage, RequestFilters, RequestRow, paginate};
+use crate::{ConsoleError, ConsoleIdentity, TokenCreation, TokenRow, admin, tokens};
+
+/// Injected randomness source type: cryptographically secure in production.
+pub type RandomnessSource = Box<dyn Fn() -> [u8; 32] + Send + Sync>;
+/// Injected clock source type, returning unix seconds.
+pub type ClockSource = Box<dyn Fn() -> UnixSeconds + Send + Sync>;
+
+/// Console application service for member and admin operations.
+pub struct ConsoleUseCases<S, U>
+where
+    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
+    U: UpstreamClient,
+{
+    storage: S,
+    upstream: U,
+    randomness: RandomnessSource,
+    clock: ClockSource,
+}
+
+impl<S, U> ConsoleUseCases<S, U>
+where
+    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
+    U: UpstreamClient,
+{
+    /// Creates console use cases from ports selected by the composition root.
+    pub fn new(storage: S, upstream: U, randomness: RandomnessSource, clock: ClockSource) -> Self {
+        Self {
+            storage,
+            upstream,
+            randomness,
+            clock,
+        }
+    }
+
+    /// Returns the storage implementation.
+    pub fn storage(&self) -> &S {
+        &self.storage
+    }
+    /// Returns the upstream client port.
+    pub fn upstream(&self) -> &U {
+        &self.upstream
+    }
+    /// Returns the current injected time in unix seconds.
+    pub fn now_unix(&self) -> UnixSeconds {
+        (self.clock)()
+    }
+
+    /// Builds one member's dashboard for the selected period.
+    pub async fn member_dashboard(
+        &self,
+        identity: &ConsoleIdentity,
+        period: Period,
+    ) -> Result<DashboardView, ConsoleError> {
+        assemble(self.storage(), identity.user_id(), period, self.now_unix()).await
+    }
+
+    /// Creates one self-service downstream token, returning plaintext once.
+    pub async fn create_token(
+        &self,
+        identity: &ConsoleIdentity,
+        name: TokenName,
+    ) -> Result<TokenCreation, ConsoleError> {
+        tokens::create(
+            self.storage(),
+            identity.user_id(),
+            name,
+            &self.randomness,
+            self.now_unix(),
+        )
+        .await
+    }
+
+    /// Lists the member's token rows in masked form.
+    pub async fn list_tokens(
+        &self,
+        identity: &ConsoleIdentity,
+    ) -> Result<Vec<TokenRow>, ConsoleError> {
+        tokens::list_rows(self.storage(), identity.user_id(), self.now_unix()).await
+    }
+
+    /// Revokes one downstream token owned by the member.
+    pub async fn revoke_token(
+        &self,
+        identity: &ConsoleIdentity,
+        token: &DownstreamKeyId,
+    ) -> Result<(), ConsoleError> {
+        tokens::revoke(self.storage(), identity.user_id(), token).await
+    }
+
+    /// Reads one page of the member's request history.
+    ///
+    /// NOTE(storage-gap): the usage contract exposes no cursor-aware scan, so
+    /// pagination walks a bounded newest-first window of [`SCAN_LIMIT`]
+    /// records; the cursor is a position inside that window.
+    pub async fn request_history(
+        &self,
+        identity: &ConsoleIdentity,
+        filters: &RequestFilters,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<HistoryPage, ConsoleError> {
+        let user = identity.user_id();
+        let records = self
+            .storage()
+            .member_usage(user, SCAN_LIMIT)
+            .await
+            .map_err(|_| ConsoleError::Backend)?;
+        let names = tokens::token_name_map(self.storage(), user).await?;
+        let rows: Vec<RequestRow> = records
+            .iter()
+            .map(|record| RequestRow::from_record(record, None).with_token_lookup(&names))
+            .collect();
+        let mut models: Vec<String> = rows.iter().filter_map(|row| row.model.clone()).collect();
+        models.sort();
+        models.dedup();
+        let tokens_list: Vec<(String, String)> = self
+            .list_tokens(identity)
+            .await?
+            .iter()
+            .map(|row| (row.id.as_str().to_owned(), row.name.clone()))
+            .collect();
+        let (rows, next_cursor) = paginate(rows, filters, cursor, limit);
+        Ok(HistoryPage {
+            rows,
+            next_cursor,
+            models,
+            tokens: tokens_list,
+        })
+    }
+
+    /// Builds the admin fleet usage view for the selected period.
+    pub async fn admin_fleet(
+        &self,
+        identity: &ConsoleIdentity,
+        period: Period,
+    ) -> Result<admin::AdminFleetView, ConsoleError> {
+        require_admin(identity)?;
+        let (from_ms, to_ms) = period.window_ms(self.now_unix());
+        admin::fleet(self.storage(), from_ms, to_ms).await
+    }
+
+    /// Builds the admin drill-down for one member.
+    pub async fn admin_member(
+        &self,
+        identity: &ConsoleIdentity,
+        user: &UserId,
+    ) -> Result<admin::AdminMemberView, ConsoleError> {
+        require_admin(identity)?;
+        admin::member_detail(self.storage(), user, self.now_unix()).await
+    }
+
+    /// Replaces a member's private quota policy; admin only.
+    ///
+    /// `docs/specs/console/02-quota.md` admin rule 2: enforcement recomputes
+    /// from sources on every check, so a storage write applies within the
+    /// propagation budget without restart.
+    pub async fn set_private_policy(
+        &self,
+        identity: &ConsoleIdentity,
+        user: &UserId,
+        policy: Option<QuotaPolicy>,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        self.storage()
+            .set_private_policy(user, policy)
+            .await
+            .map_err(|_| ConsoleError::Backend)
+    }
+
+    /// Creates a team with a generated id; admin only.
+    pub async fn create_team(
+        &self,
+        identity: &ConsoleIdentity,
+        name: String,
+        policy: QuotaPolicy,
+    ) -> Result<ocp_kernel_accounts::TeamId, ConsoleError> {
+        require_admin(identity)?;
+        admin::create_team(
+            self.storage(),
+            name,
+            policy,
+            &self.randomness,
+            self.now_unix(),
+        )
+        .await
+    }
+
+    /// Adds one member to a team; admin only.
+    pub async fn add_team_member(
+        &self,
+        identity: &ConsoleIdentity,
+        team: &ocp_kernel_accounts::TeamId,
+        user: &UserId,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        admin::add_team_member(self.storage(), team, user, self.now_unix()).await
+    }
+
+    /// Removes one member from a team; admin only.
+    pub async fn remove_team_member(
+        &self,
+        identity: &ConsoleIdentity,
+        team: &ocp_kernel_accounts::TeamId,
+        user: &UserId,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        admin::remove_team_member(self.storage(), team, user).await
+    }
+
+    /// Lists members with quota composition for the admin members page.
+    pub async fn admin_members_list(
+        &self,
+        identity: &ConsoleIdentity,
+    ) -> Result<Vec<admin::AdminMemberRow>, ConsoleError> {
+        require_admin(identity)?;
+        admin::members_list(self.storage(), self.now_unix()).await
+    }
+
+    /// Lists teams for the admin teams page.
+    pub async fn admin_teams_list(
+        &self,
+        identity: &ConsoleIdentity,
+    ) -> Result<Vec<admin::AdminTeamRow>, ConsoleError> {
+        require_admin(identity)?;
+        admin::teams_list(self.storage(), self.now_unix()).await
+    }
+
+    /// Builds the admin team detail view.
+    pub async fn admin_team_detail(
+        &self,
+        identity: &ConsoleIdentity,
+        team: &ocp_kernel_accounts::TeamId,
+    ) -> Result<Option<admin::AdminTeamView>, ConsoleError> {
+        require_admin(identity)?;
+        admin::team_detail(self.storage(), team, self.now_unix()).await
+    }
+
+    /// Reads the live provider catalog for model choices in policy editors.
+    ///
+    /// `docs/specs/console/02-quota.md` admin rule 3: model ids offered in
+    /// the editor come from the upstream catalog, never hardcoded.
+    pub async fn model_catalog(
+        &self,
+        identity: &ConsoleIdentity,
+        credential: &ocp_upstream_contract::UpstreamCredential,
+    ) -> Result<ocp_upstream_contract::ModelCatalog, ConsoleError> {
+        require_admin(identity)?;
+        self.upstream
+            .model_catalog(credential)
+            .await
+            .map_err(|_| ConsoleError::Backend)
+    }
+}
+
+fn require_admin(identity: &ConsoleIdentity) -> Result<(), ConsoleError> {
+    if identity.role() == Role::Admin {
+        Ok(())
+    } else {
+        Err(ConsoleError::Forbidden)
+    }
+}

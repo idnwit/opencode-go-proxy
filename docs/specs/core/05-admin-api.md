@@ -22,6 +22,12 @@ Abstract: The admin API provisions users and upstream keys and exposes usage sta
 | `GET` | `/admin/pool` | pool status (below) |
 | `POST` | `/admin/pool/keys/<id>/disable` / `enable` | toggle upstream key |
 | `GET` | `/admin/usage` | usage aggregates (below) |
+| `GET` | `/admin/users/<id>` | member detail including team memberships |
+| `GET` | `/admin/teams` | list teams with policy summary and member count |
+| `GET` | `/admin/teams/<id>` | team detail with member ids |
+| `PUT` | `/admin/teams/<id>` | create or replace a team (name plus quota policy) |
+| `POST` | `/admin/teams/<id>/members/<user>` / `DELETE` same | bare membership add/remove |
+| `PUT` | `/admin/users/<id>/quota` | set or clear the member's private quota policy |
 
 1. List and stats endpoints are read-only and idempotent.
 2. Validation failures return `400` with the error envelope from `01-downstream-api.md`.

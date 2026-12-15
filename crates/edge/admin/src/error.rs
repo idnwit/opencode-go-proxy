@@ -15,12 +15,6 @@ pub enum AdminError {
     Conflict(&'static str),
     /// The storage backend is unavailable.
     BackendUnavailable,
-    /// The storage ports do not expose the data this operation needs.
-    ///
-    /// `docs/specs/core/05-admin-api.md` lists user listing and member
-    /// enable/disable endpoints, but the v1 storage contract has no member
-    /// read or listing port. The gap is explicit rather than silent.
-    UnsupportedByStorage(&'static str),
 }
 
 impl AdminError {
@@ -31,7 +25,6 @@ impl AdminError {
             Self::NotFound(_) => "admin_not_found",
             Self::Conflict(_) => "admin_conflict",
             Self::BackendUnavailable => "admin_backend_unavailable",
-            Self::UnsupportedByStorage(_) => "admin_unsupported_operation",
         }
     }
 
@@ -42,9 +35,6 @@ impl AdminError {
             Self::NotFound(entity) => format!("{entity} not found"),
             Self::Conflict(detail) => format!("conflict: {detail}"),
             Self::BackendUnavailable => "storage backend unavailable".to_owned(),
-            Self::UnsupportedByStorage(detail) => {
-                format!("operation unsupported by the v1 storage port: {detail}")
-            }
         }
     }
 
@@ -57,7 +47,6 @@ impl AdminError {
             Self::NotFound(_) => 404,
             Self::Conflict(_) => 409,
             Self::BackendUnavailable => 500,
-            Self::UnsupportedByStorage(_) => 501,
         }
     }
 }

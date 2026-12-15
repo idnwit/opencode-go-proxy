@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod date;
+mod directory;
 mod error;
 mod generate;
 mod inspect;
@@ -8,6 +9,7 @@ mod json;
 mod service;
 mod views;
 mod wire;
+mod wire_directory;
 
 pub use error::AdminError;
 pub use inspect::{NullPoolInspector, PoolInspector};

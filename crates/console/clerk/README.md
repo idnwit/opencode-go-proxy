@@ -4,4 +4,17 @@ Clerk session verification and identity-directory adapter.
 
 ## Quick start
 
-Construct [`ClerkClient`] through the composition root. The public interface is a typed skeleton in this revision; behavior is intentionally unimplemented.
+Construct [`ClerkClient`] through the composition root with a validated
+[`ClerkConfig`]. Session verification fetches and caches Clerk JWKS; the
+backend directory implements lazy-provisioning profile lookup and sign-out
+session revocation.
+
+## Tested behaviors
+
+- valid RS256 tokens verify against a mock JWKS server with generated RSA keys, producing identity from `sub` and `sid` only
+- expired tokens classify as expired for the handshake path, inside and outside the 30-second leeway
+- unknown key ids, tampered signatures, and garbage input fail closed as invalid
+- the verifier port maps detailed outcomes to `SessionVerdict` correctly
+- bootstrap admin emails resolve admin regardless of org role, case-insensitively; org `admin` role also resolves admin
+- config refuses missing bootstrap admins and invalid URLs
+- handshake decisions: expired/absent sessions with Clerk cookies redirect, fresh visitors go to sign-in

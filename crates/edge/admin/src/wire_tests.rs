@@ -4,12 +4,26 @@ use ocp_edge_api::{AdminHandler, AdminRequest};
 use ocp_kernel_keypool::{
     KeyId, KeyLifecycle, KeyStatus, MeterSnapshot, MeterStatus, UpstreamMeters,
 };
+use ocp_storage_contract::AccountStore;
 use serde_json::Value;
 
 use crate::testsupport::{SpyPoolInspector, block_on, service, service_with};
 
 fn request(path: &str, body: &[u8]) -> AdminRequest {
     AdminRequest::new(path.to_owned(), vec![], body.to_vec())
+}
+
+fn member_fixture(id: &str) -> ocp_kernel_accounts::Member {
+    ocp_kernel_accounts::Member::new(
+        ocp_kernel_accounts::UserId::new(id),
+        format!("clerk_{id}"),
+        format!("{id}@example.com"),
+        format!("Member {id}"),
+        ocp_kernel_accounts::Role::Member,
+        true,
+        None,
+    )
+    .expect("fixture member is valid")
 }
 
 fn json_body(response: &ocp_edge_api::AdminResponse) -> Value {
@@ -338,20 +352,174 @@ fn team_lifecycle_over_wire() {
 }
 
 #[test]
-fn member_listing_and_toggle_routes_report_unsupported() {
+fn member_listing_returns_provisioned_members_with_enabled_flags() {
     let service = service();
-    let list = block_on(service.handle(request("/admin/users", b""))).expect("handled");
-    assert_eq!(list.status(), 501, "case=list");
-    assert_eq!(
-        json_body(&list)["error"]["type"],
-        "admin_unsupported_operation"
-    );
-    for action in ["disable", "enable"] {
-        let response =
-            block_on(service.handle(request(&format!("/admin/users/alice/{action}"), b"")))
-                .expect("handled");
-        assert_eq!(response.status(), 501, "case={action}");
+    for id in ["bob", "alice"] {
+        block_on(service.storage().upsert_member(&member_fixture(id))).expect("upsert member");
     }
+    let response = block_on(service.handle(request("/admin/users", b""))).expect("handled");
+    assert_eq!(response.status(), 200);
+    let body = json_body(&response);
+    let users = body["users"].as_array().expect("users array");
+    assert_eq!(users.len(), 2);
+    assert_eq!(users[0]["id"], "alice", "sorted by member id");
+    assert_eq!(users[1]["id"], "bob");
+    assert_eq!(users[0]["email"], "alice@example.com");
+    assert_eq!(users[0]["role"], "member");
+    assert_eq!(users[0]["enabled"], true);
+    assert!(
+        users[0].get("clerk_subject").is_none(),
+        "identity-provider internals stay inside the storage boundary"
+    );
+}
+
+#[test]
+fn member_detail_reads_member_and_team_ids() {
+    let service = service();
+    block_on(service.storage().upsert_member(&member_fixture("alice"))).expect("upsert member");
+    let created = block_on(service.handle(request(
+        "/admin/teams",
+        br#"{"name":"alpha","policy":{"tokens.total":100}}"#,
+    )))
+    .expect("handled");
+    let team = json_body(&created)["id"]
+        .as_str()
+        .expect("team id")
+        .to_owned();
+    block_on(service.handle(request(
+        &format!("/admin/teams/{team}/members"),
+        br#"{"user":"alice"}"#,
+    )))
+    .expect("handled");
+
+    let response = block_on(service.handle(request("/admin/users/alice", b""))).expect("handled");
+    assert_eq!(response.status(), 200);
+    let body = json_body(&response);
+    assert_eq!(body["id"], "alice");
+    assert_eq!(body["display_name"], "Member alice");
+    assert_eq!(
+        body["teams"][0], team,
+        "membership visible on member detail"
+    );
+
+    let missing = block_on(service.handle(request("/admin/users/ghost", b""))).expect("handled");
+    assert_eq!(missing.status(), 404);
+    assert_eq!(json_body(&missing)["error"]["type"], "admin_not_found");
+}
+
+#[test]
+fn member_disable_enable_toggles_over_wire() {
+    let service = service();
+    block_on(service.storage().upsert_member(&member_fixture("alice"))).expect("upsert member");
+
+    let disabled =
+        block_on(service.handle(request("/admin/users/alice/disable", b""))).expect("handled");
+    assert_eq!(disabled.status(), 200);
+    assert_eq!(json_body(&disabled)["enabled"], false);
+    let detail = block_on(service.handle(request("/admin/users/alice", b""))).expect("handled");
+    assert_eq!(json_body(&detail)["enabled"], false, "disable persists");
+
+    let enabled =
+        block_on(service.handle(request("/admin/users/alice/enable", b""))).expect("handled");
+    assert_eq!(enabled.status(), 200);
+    let detail = block_on(service.handle(request("/admin/users/alice", b""))).expect("handled");
+    assert_eq!(json_body(&detail)["enabled"], true, "enable persists");
+
+    for action in ["disable", "enable"] {
+        let missing =
+            block_on(service.handle(request(&format!("/admin/users/ghost/{action}"), b"")))
+                .expect("handled");
+        assert_eq!(missing.status(), 404, "case={action}");
+    }
+}
+
+#[test]
+fn team_listing_and_detail_read_members_and_counts() {
+    let service = service();
+    let created = block_on(service.handle(request(
+        "/admin/teams",
+        br#"{"name":"alpha","policy":{"tokens.total":100}}"#,
+    )))
+    .expect("handled");
+    let team = json_body(&created)["id"]
+        .as_str()
+        .expect("team id")
+        .to_owned();
+
+    let empty = block_on(service.handle(request("/admin/teams", b""))).expect("handled");
+    assert_eq!(empty.status(), 200);
+    let rows = json_body(&empty)["teams"]
+        .as_array()
+        .expect("teams array")
+        .clone();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"].as_str(), Some(team.as_str()));
+    assert_eq!(rows[0]["name"], "alpha");
+    assert_eq!(rows[0]["policy"]["tokens.total"], 100);
+    assert_eq!(rows[0]["member_count"], 0);
+
+    block_on(service.handle(request(
+        &format!("/admin/teams/{team}/members"),
+        br#"{"user":"alice"}"#,
+    )))
+    .expect("handled");
+
+    let detail =
+        block_on(service.handle(request(&format!("/admin/teams/{team}"), b""))).expect("handled");
+    assert_eq!(detail.status(), 200);
+    let body = json_body(&detail);
+    assert_eq!(body["member_count"], 1);
+    assert_eq!(
+        body["members"][0], "alice",
+        "member id listed on team detail"
+    );
+
+    let listed = block_on(service.handle(request("/admin/teams", b""))).expect("handled");
+    assert_eq!(
+        json_body(&listed)["teams"][0]["member_count"],
+        1,
+        "listing reflects membership"
+    );
+
+    let missing = block_on(service.handle(request("/admin/teams/ghost", b""))).expect("handled");
+    assert_eq!(missing.status(), 404);
+}
+
+#[test]
+fn team_replacement_preserves_created_at() {
+    let service = service();
+    let created = block_on(service.handle(request(
+        "/admin/teams",
+        br#"{"name":"alpha","policy":{"tokens.total":100}}"#,
+    )))
+    .expect("handled");
+    let team = json_body(&created)["id"]
+        .as_str()
+        .expect("team id")
+        .to_owned();
+    let before =
+        block_on(service.handle(request(&format!("/admin/teams/{team}"), b""))).expect("handled");
+    let created_at = json_body(&before)["created_at_unix"]
+        .as_u64()
+        .expect("timestamp");
+
+    let replaced = block_on(service.handle(request(
+        &format!("/admin/teams/{team}"),
+        br#"{"name":"beta","policy":{"tokens.total":200}}"#,
+    )))
+    .expect("handled");
+    assert_eq!(replaced.status(), 200);
+
+    let after =
+        block_on(service.handle(request(&format!("/admin/teams/{team}"), b""))).expect("handled");
+    let body = json_body(&after);
+    assert_eq!(body["name"], "beta", "replacement applies");
+    assert_eq!(body["policy"]["tokens.total"], 200);
+    assert_eq!(
+        body["created_at_unix"].as_u64(),
+        Some(created_at),
+        "creation time survives replacement"
+    );
 }
 
 #[test]
@@ -370,8 +538,9 @@ fn routing_never_panics_on_arbitrary_paths() {
     ];
     for path in cases {
         let response = block_on(service.handle(request(path, b""))).expect("handled");
-        assert!(
-            response.status() == 404 || response.status() == 501,
+        assert_eq!(
+            response.status(),
+            404,
             "case={path:?} status={}",
             response.status()
         );

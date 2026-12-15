@@ -42,7 +42,7 @@ impl QuotaStore for InMemoryStorage {
             .filter(|team| {
                 state
                     .memberships
-                    .contains(&(team.id().clone(), user.clone()))
+                    .contains_key(&(team.id().clone(), user.clone()))
             })
             .map(|team| rebuild::policy(team.policy()))
             .collect())
@@ -54,17 +54,58 @@ impl QuotaStore for InMemoryStorage {
         Ok(())
     }
 
+    async fn find_team(&self, id: &TeamId) -> Result<Option<Team>, StorageError> {
+        let state = self.read()?;
+        state.teams.get(id).map(rebuild::team).transpose()
+    }
+
+    async fn list_teams(&self) -> Result<Vec<Team>, StorageError> {
+        let state = self.read()?;
+        state.teams.values().map(rebuild::team).collect()
+    }
+
     async fn upsert_membership(&self, membership: &TeamMembership) -> Result<(), StorageError> {
-        self.write()?
-            .memberships
-            .insert((membership.team_id().clone(), membership.user_id().clone()));
+        self.write()?.memberships.insert(
+            (membership.team_id().clone(), membership.user_id().clone()),
+            membership.created_at_unix(),
+        );
         Ok(())
+    }
+
+    async fn memberships_for_member(
+        &self,
+        user: &UserId,
+    ) -> Result<Vec<TeamMembership>, StorageError> {
+        let state = self.read()?;
+        Ok(state
+            .memberships
+            .iter()
+            .filter(|((_, member), _)| member == user)
+            .map(|((team, member), created)| {
+                TeamMembership::new(team.clone(), member.clone(), *created)
+            })
+            .collect())
+    }
+
+    async fn memberships_for_team(
+        &self,
+        team: &TeamId,
+    ) -> Result<Vec<TeamMembership>, StorageError> {
+        let state = self.read()?;
+        Ok(state
+            .memberships
+            .iter()
+            .filter(|((owner, _), _)| owner == team)
+            .map(|((owner, member), created)| {
+                TeamMembership::new(owner.clone(), member.clone(), *created)
+            })
+            .collect())
     }
 
     async fn remove_membership(&self, team: &TeamId, user: &UserId) -> Result<(), StorageError> {
         let mut state = self.write()?;
         let removed = state.memberships.remove(&(team.clone(), user.clone()));
-        if removed {
+        if removed.is_some() {
             Ok(())
         } else {
             Err(StorageError::NotFound)

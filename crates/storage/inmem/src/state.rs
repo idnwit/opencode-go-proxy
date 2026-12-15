@@ -1,6 +1,6 @@
 //! Internal storage state. All collections are keyed in deterministic order.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use ocp_kernel_accounts::{DownstreamKeyId, DownstreamToken, Member, Team, TeamId, UserId};
 use ocp_kernel_keypool::KeyId;
@@ -23,7 +23,9 @@ pub(crate) struct State {
     pub(crate) usage: VecDeque<UsageRecord>,
     pub(crate) private_policies: BTreeMap<UserId, QuotaPolicy>,
     pub(crate) teams: BTreeMap<TeamId, Team>,
-    pub(crate) memberships: BTreeSet<(TeamId, UserId)>,
+    /// Bare memberships keyed by (team, user); the value is the membership
+    /// creation time so listings round-trip the stored record honestly.
+    pub(crate) memberships: BTreeMap<(TeamId, UserId), u64>,
     pub(crate) upstream_keys: BTreeMap<KeyId, StoredUpstreamKey>,
 }
 
@@ -37,7 +39,7 @@ impl State {
             usage: VecDeque::new(),
             private_policies: BTreeMap::new(),
             teams: BTreeMap::new(),
-            memberships: BTreeSet::new(),
+            memberships: BTreeMap::new(),
             upstream_keys: BTreeMap::new(),
         }
     }

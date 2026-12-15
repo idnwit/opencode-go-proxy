@@ -6,5 +6,18 @@ edition.workspace = true
 
 [dependencies]
 ocp-console-usecases = { path = "../../../crates/console/usecases" }
+ocp-kernel-accounts = { path = "../../../crates/kernel/accounts" }
+ocp-kernel-metering = { path = "../../../crates/kernel/metering" }
+ocp-kernel-quota = { path = "../../../crates/kernel/quota" }
+ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
 ocp-storage-contract = { path = "../../../crates/storage/contract" }
 ocp-upstream-contract = { path = "../../../crates/upstream/contract" }
+axum = { version = "0.8.1", features = ["macros"] }
+serde = { version = "1.0.210", features = ["derive"] }
+tokio = { version = "1.41", features = ["rt", "macros", "net", "sync"] }
+tracing = "0.1"
+
+[dev-dependencies]
+ocp-kernel-keypool = { path = "../../../crates/kernel/keypool" }
+ocp-storage-inmem = { path = "../../../crates/storage/inmem" }
+tower = { version = "0.5", features = ["util"] }

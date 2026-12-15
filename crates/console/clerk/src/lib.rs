@@ -1,11 +1,24 @@
 #![doc = include_str!("../README.md")]
 
+mod directory;
+mod handshake;
+mod jwks;
+#[cfg(test)]
+mod tests;
+mod verify;
+
 use std::fmt;
 
-use ocp_console_usecases::{
-    ConsoleError, ConsoleIdentity, IdentityDirectory, IdentityProfile, SessionToken,
-    SessionVerifier,
-};
+pub use handshake::{HandshakeDecision, decide_handshake, handshake_url};
+pub use jwks::JwksCache;
+pub use verify::{Claims, VerifyOutcome};
+
+use ocp_console_usecases::{ConsoleIdentity, SessionVerdict};
+
+/// Clock leeway in seconds accepted on `nbf` and `exp`.
+///
+/// `docs/specs/console/01-identity.md` verification rule 2.
+pub const CLOCK_LEEWAY_SECS: u64 = 30;
 
 /// Clerk backend secret used for profile lookup and session revocation.
 pub struct ClerkSecret {
@@ -40,14 +53,32 @@ pub struct ClerkConfig {
 
 impl ClerkConfig {
     /// Creates validated Clerk configuration.
+    ///
+    /// `docs/specs/console/01-identity.md` rule 3: the console refuses to
+    /// start without at least one bootstrap admin email in config.
     pub fn new(
         frontend_api: String,
         backend_api: String,
         secret: ClerkSecret,
         bootstrap_admin_emails: Vec<String>,
     ) -> Result<Self, ClerkConfigError> {
-        let _ = (frontend_api, backend_api, secret, bootstrap_admin_emails);
-        todo!()
+        let valid_url = |url: &str| url.starts_with("https://") || url.starts_with("http://");
+        if !valid_url(&frontend_api) || !valid_url(&backend_api) {
+            return Err(ClerkConfigError::InvalidUrl);
+        }
+        if bootstrap_admin_emails.is_empty()
+            || bootstrap_admin_emails
+                .iter()
+                .any(|email| !email.contains('@'))
+        {
+            return Err(ClerkConfigError::MissingBootstrapAdmin);
+        }
+        Ok(Self {
+            frontend_api: frontend_api.trim_end_matches('/').to_owned(),
+            backend_api: backend_api.trim_end_matches('/').to_owned(),
+            secret,
+            bootstrap_admin_emails,
+        })
     }
 
     /// Returns the Clerk frontend API base URL.
@@ -77,38 +108,99 @@ pub enum ClerkConfigError {
     MissingBootstrapAdmin,
 }
 
-/// Concrete Clerk identity adapter.
+impl ClerkConfigError {
+    /// Returns the stable error code used at boundaries.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidUrl => "invalid_clerk_url",
+            Self::MissingBootstrapAdmin => "missing_bootstrap_admin",
+        }
+    }
+}
+
+/// Concrete Clerk identity adapter: JWKS verification plus backend directory.
 pub struct ClerkClient {
     config: ClerkConfig,
+    jwks: JwksCache,
+    http: reqwest::Client,
 }
 
 impl ClerkClient {
     /// Creates a Clerk client handle; no network call is made eagerly.
     pub fn new(config: ClerkConfig) -> Self {
-        Self { config }
+        let http = reqwest::Client::new();
+        let jwks = JwksCache::new(config.frontend_api().to_owned(), http.clone());
+        Self { config, jwks, http }
     }
 
     /// Returns adapter configuration.
     pub fn config(&self) -> &ClerkConfig {
         &self.config
     }
-}
 
-impl SessionVerifier for ClerkClient {
-    async fn verify(&self, token: &SessionToken) -> Result<Option<ConsoleIdentity>, ConsoleError> {
-        let _ = token;
-        todo!()
+    /// Returns the JWKS cache.
+    pub fn jwks(&self) -> &JwksCache {
+        &self.jwks
+    }
+
+    /// Verifies one session token with expiry classification.
+    ///
+    /// Richer than the port verdict: the handshake decision in the web
+    /// adapter needs expiry distinguished from absence and invalidity.
+    pub async fn verify_detailed(
+        &self,
+        token: &ocp_console_usecases::SessionToken,
+    ) -> Result<verify::VerifyOutcome, ocp_console_usecases::ConsoleError> {
+        verify::verify_token(&self.jwks, token.expose(), &self.config).await
     }
 }
 
-impl IdentityDirectory for ClerkClient {
-    async fn profile(&self, subject: &str) -> Result<IdentityProfile, ConsoleError> {
-        let _ = subject;
-        todo!()
+impl ocp_console_usecases::SessionVerifier for ClerkClient {
+    async fn verify(
+        &self,
+        token: &ocp_console_usecases::SessionToken,
+    ) -> Result<SessionVerdict, ocp_console_usecases::ConsoleError> {
+        match self.verify_detailed(token).await? {
+            verify::VerifyOutcome::Valid(identity) => Ok(SessionVerdict::Valid(identity)),
+            verify::VerifyOutcome::Expired => Ok(SessionVerdict::Expired),
+            verify::VerifyOutcome::Invalid => Ok(SessionVerdict::Invalid),
+        }
     }
+}
 
-    async fn revoke_session(&self, session_id: &str) -> Result<(), ConsoleError> {
-        let _ = session_id;
-        todo!()
+/// Resolves the local role from bootstrap config and the Clerk org role.
+///
+/// `docs/specs/console/01-identity.md` users-and-roles rule 2: a user whose
+/// verified email matches bootstrap config becomes admin regardless of Clerk
+/// role state. The organization role `admin` also grants the admin role.
+pub fn resolve_role(
+    email: &str,
+    org_role: Option<&str>,
+    bootstrap_admin_emails: &[String],
+) -> ocp_kernel_accounts::Role {
+    use ocp_kernel_accounts::Role;
+    if bootstrap_admin_emails
+        .iter()
+        .any(|bootstrap| bootstrap.eq_ignore_ascii_case(email))
+    {
+        return Role::Admin;
     }
+    if org_role == Some("admin") {
+        return Role::Admin;
+    }
+    Role::Member
+}
+
+/// Builds the session cookie extraction result for middleware.
+pub(crate) fn identity_from_claims(
+    claims: &verify::Claims,
+    bootstrap_admin_emails: &[String],
+) -> Option<ConsoleIdentity> {
+    let email = claims.email.as_deref().unwrap_or("");
+    let role = resolve_role(email, claims.org_role.as_deref(), bootstrap_admin_emails);
+    Some(ConsoleIdentity::new(
+        ocp_kernel_accounts::UserId::new(claims.sub.clone()),
+        role,
+        claims.sid.clone(),
+    ))
 }

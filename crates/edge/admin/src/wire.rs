@@ -7,9 +7,8 @@
 //! `YYYY-MM-DD`; everything malformed fails closed with 400.
 
 use ocp_edge_api::{AdminRequest, AdminResponse, DownstreamHeader};
-use ocp_kernel_accounts::{DownstreamKeyId, TeamId, TokenName, UserId};
+use ocp_kernel_accounts::{DownstreamKeyId, TokenName, UserId};
 use ocp_kernel_keypool::KeyId;
-use ocp_kernel_quota::QuotaPolicy;
 use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageGroup, UsageStore};
 use serde_json::Value;
 
@@ -17,6 +16,7 @@ use crate::date::parse_utc_date_ms;
 use crate::error::AdminError;
 use crate::json;
 use crate::service::AdminService;
+use crate::wire_directory as directory;
 
 /// Routes one authenticated machine admin request to its typed operation.
 ///
@@ -51,31 +51,28 @@ where
         }
         ["admin", "users", id, "policy"] => set_private_policy(service, id, body).await,
         ["admin", "users", id, "quota"] => effective_quota(service, id).await,
-        ["admin", "users", _id, action @ ("disable" | "enable")] => {
-            Err(AdminError::UnsupportedByStorage(if action == &"disable" {
-                "member disable needs a member read port"
-            } else {
-                "member enable needs a member read port"
-            }))
+        ["admin", "users", id, "disable"] => {
+            directory::set_member_enabled(service, id, false).await
         }
-        ["admin", "users"] => Err(AdminError::UnsupportedByStorage(
-            "member listing needs a member list port",
-        )),
-        ["admin", "teams"] if body.is_empty() => Err(AdminError::UnsupportedByStorage(
-            "team listing needs a team list port",
-        )),
-        ["admin", "teams"] => create_team(service, body).await,
-        ["admin", "teams", id] if !body.is_empty() => replace_team(service, id, body).await,
+        ["admin", "users", id, "enable"] => directory::set_member_enabled(service, id, true).await,
+        ["admin", "users"] => directory::list_members(service).await,
+        ["admin", "users", id] => directory::member_detail(service, id).await,
+        ["admin", "teams"] if body.is_empty() => directory::list_teams(service).await,
+        ["admin", "teams"] => directory::create_team(service, body).await,
+        ["admin", "teams", id] if body.is_empty() => directory::team_detail(service, id).await,
+        ["admin", "teams", id] => directory::replace_team(service, id, body).await,
         ["admin", "teams", id, "members"] if !body.is_empty() => {
-            add_team_member(service, id, body).await
+            directory::add_team_member(service, id, body).await
         }
-        ["admin", "teams", id, "members", user] => remove_team_member(service, id, user).await,
+        ["admin", "teams", id, "members", user] => {
+            directory::remove_team_member(service, id, user).await
+        }
         _ => Err(AdminError::NotFound("admin route")),
     }
 }
 
 /// Builds one JSON response with the json content type.
-fn respond(status: u16, value: Value) -> Result<AdminResponse, AdminError> {
+pub(crate) fn respond(status: u16, value: Value) -> Result<AdminResponse, AdminError> {
     let body = serde_json::to_vec(&value).map_err(|_| AdminError::BackendUnavailable)?;
     Ok(AdminResponse::new(
         status,
@@ -109,12 +106,12 @@ pub fn error_response(error: &AdminError) -> AdminResponse {
 }
 
 /// Parses a JSON request body.
-fn parse_body(body: &[u8]) -> Result<Value, AdminError> {
+pub(crate) fn parse_body(body: &[u8]) -> Result<Value, AdminError> {
     serde_json::from_slice(body).map_err(|_| AdminError::InvalidInput("body must be valid JSON"))
 }
 
 /// Reads one required string field from a JSON object body.
-fn required_string<'a>(body: &'a Value, field: &str) -> Result<&'a str, AdminError> {
+pub(crate) fn required_string<'a>(body: &'a Value, field: &str) -> Result<&'a str, AdminError> {
     body.get(field)
         .and_then(Value::as_str)
         .ok_or(AdminError::InvalidInput("missing required string field"))
@@ -337,79 +334,5 @@ where
             "source_count": quota.source_count(),
             "dimensions": Value::Object(dimensions),
         }),
-    )
-}
-
-async fn create_team<S>(service: &AdminService<S>, body: &[u8]) -> Result<AdminResponse, AdminError>
-where
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
-{
-    let body = parse_body(body)?;
-    let name = required_string(&body, "name")?.to_owned();
-    let policy = team_policy(&body)?;
-    let id = service.create_team(name, policy).await?;
-    respond(201, serde_json::json!({ "id": id.as_str() }))
-}
-
-async fn replace_team<S>(
-    service: &AdminService<S>,
-    id: &str,
-    body: &[u8],
-) -> Result<AdminResponse, AdminError>
-where
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
-{
-    let body = parse_body(body)?;
-    let name = required_string(&body, "name")?.to_owned();
-    let policy = team_policy(&body)?;
-    // Team replacement uses the current time as created-at because the v1
-    // storage ports expose no team read; created-at is informational only.
-    let team = ocp_kernel_accounts::Team::new(TeamId::new(id), name, policy, service.now_unix())
-        .map_err(|_| AdminError::InvalidInput("team name must be 1–64 characters"))?;
-    service.upsert_team(&team).await?;
-    respond(200, serde_json::json!({ "id": id, "updated": true }))
-}
-
-/// Reads the optional `policy` field of a team body; absent means empty.
-fn team_policy(body: &Value) -> Result<QuotaPolicy, AdminError> {
-    match body.get("policy") {
-        Some(value) => json::policy_from_json(value),
-        None => Ok(QuotaPolicy::empty()),
-    }
-}
-
-async fn add_team_member<S>(
-    service: &AdminService<S>,
-    id: &str,
-    body: &[u8],
-) -> Result<AdminResponse, AdminError>
-where
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
-{
-    let body = parse_body(body)?;
-    let user = required_string(&body, "user")?;
-    service
-        .add_team_member(&TeamId::new(id), &UserId::new(user))
-        .await?;
-    respond(
-        200,
-        serde_json::json!({ "team": id, "user": user, "added": true }),
-    )
-}
-
-async fn remove_team_member<S>(
-    service: &AdminService<S>,
-    id: &str,
-    user: &str,
-) -> Result<AdminResponse, AdminError>
-where
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
-{
-    service
-        .remove_team_member(&TeamId::new(id), &UserId::new(user))
-        .await?;
-    respond(
-        200,
-        serde_json::json!({ "team": id, "user": user, "removed": true }),
     )
 }

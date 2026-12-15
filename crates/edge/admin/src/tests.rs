@@ -218,3 +218,46 @@ fn service_with_pool(
         crate::testsupport::fixed_clock(),
     )
 }
+
+#[test]
+fn member_toggle_preserves_identity_and_drops_authentication() {
+    let service = service();
+    block_on(
+        service
+            .storage()
+            .upsert_member(&member_fixture("user-alice")),
+    )
+    .expect("member upsert");
+    let creation = block_on(service.create_user_token(&owner(), token_name("laptop")))
+        .expect("creation succeeds");
+    let hash = *creation.metadata().hash();
+
+    block_on(service.set_member_enabled(&owner(), false)).expect("disable succeeds");
+    let member = block_on(service.read_member(&owner())).expect("read succeeds");
+    assert!(!member.enabled());
+    assert_eq!(
+        member.email(),
+        "user-alice@example.com",
+        "identity preserved"
+    );
+    assert_eq!(member.clerk_subject(), "clerk_user-alice");
+    assert_eq!(member.display_name(), "Member user-alice");
+    assert!(
+        block_on(service.storage().find_token(&hash))
+            .expect("lookup succeeds")
+            .is_none(),
+        "disabled member no longer authenticates"
+    );
+
+    block_on(service.set_member_enabled(&owner(), true)).expect("enable succeeds");
+    assert!(
+        block_on(service.storage().find_token(&hash))
+            .expect("lookup succeeds")
+            .is_some(),
+        "re-enabled member authenticates again"
+    );
+
+    let missing = block_on(service.set_member_enabled(&UserId::new("ghost"), false))
+        .expect_err("unknown member");
+    assert_eq!(missing, AdminError::NotFound("member"));
+}
