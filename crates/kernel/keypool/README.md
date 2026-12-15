@@ -4,4 +4,24 @@ Sticky upstream-key selection, cooldown, and failover state machine.
 
 ## Quick start
 
-Create a [`KeyPool`], call selection for a session, and report failures as pure inputs. The public interface is a typed skeleton in this revision; behavior is intentionally unimplemented.
+Create a [`KeyPool`], call selection for a session, and report failures as pure inputs.
+
+## Tested behaviors
+
+Selection and stickiness:
+- New sessions rotate round-robin in order and distribute selections evenly.
+- Sticky sessions reuse their key without advancing rotation.
+- A session maps to at most one key at a time.
+- Sticky mappings refresh on requests, expire after the TTL, and rebind off cooling keys.
+
+Failover and lifecycle:
+- Failover immediately moves a session to the next active key and reports the failover flag.
+- Rate limits cool keys for 300 seconds; server and network failures cool them for 60 seconds.
+- Cooling and admin-disabled keys receive no traffic until eligible again.
+- Invalid credentials disable keys until explicit admin re-enable.
+- Exhausted pools report pool exhaustion while still recording the failure state.
+
+Meters and status:
+- Fresh rate-limited meters exclude keys; stale meters and healthy meters do not.
+- Unknown-key operations return unknown-key errors; error codes remain stable.
+- Status reports lifecycle and live sticky-session counts.

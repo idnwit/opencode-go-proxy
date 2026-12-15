@@ -1,103 +1,61 @@
 #![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
 
-use ocp_edge_api::{
-    InferenceExchange, InferenceHandler, InferenceRequest, InferenceResponseHead, ProxyError,
-};
-use ocp_pipeline_transforms::EgressMetering;
-use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
-use ocp_upstream_contract::{UpstreamClient, UpstreamExchange};
+mod attempt;
+mod authenticate;
+mod exchange;
+mod failover;
+mod service;
+mod shadow;
+mod upstream_req;
+mod usage;
 
-/// Inference forwarding service wired with provider and storage ports.
-pub struct Forwarder<U, S>
-where
-    U: UpstreamClient,
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
-{
-    upstream: U,
-    storage: S,
+pub use exchange::ForwardExchange;
+pub use service::{ClockFn, Forwarder, IdGenFn};
+pub use usage::UsageSink;
+
+/// Builds the standard [`UsageSink`] in concrete composition code.
+///
+/// The macro expands at the call site so the storage type is concrete there:
+/// the spawned append future is then provably `Send`, which generic library
+/// code cannot prove for `async fn` trait methods. Composition roots call it
+/// once with their `Arc` storage handle:
+///
+/// ```ignore
+/// let sink = ocp_edge_forward::spawn_usage_sink!(storage);
+/// ```
+#[macro_export]
+macro_rules! spawn_usage_sink {
+    ($storage:expr) => {{
+        let storage = ::std::sync::Arc::clone(&$storage);
+        ::std::sync::Arc::new(move |record| {
+            let storage = ::std::sync::Arc::clone(&storage);
+            if let Ok(handle) = ::tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    let result =
+                        ocp_storage_contract::UsageStore::append_usage(&*storage, record).await;
+                    if let Err(error) = result {
+                        ::tracing::warn!(
+                            code = error.code(),
+                            "usage record append failed; dropping record"
+                        );
+                    }
+                });
+            } else {
+                ::tracing::warn!("usage record dropped: no tokio runtime at finalization");
+            }
+        }) as $crate::UsageSink
+    }};
 }
 
-impl<U, S> Forwarder<U, S>
-where
-    U: UpstreamClient,
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
-{
-    /// Creates the forwarding service from ports selected by the composition root.
-    pub fn new(upstream: U, storage: S) -> Self {
-        Self { upstream, storage }
-    }
+/// Maximum bytes held by the non-streaming metering shadow buffer. Larger
+/// non-streaming bodies still forward byte-identical; only metering extraction
+/// is skipped. docs/specs/core/04-metering.md: parse failure never breaks the
+/// stream.
+pub(crate) const NONSTREAM_SHADOW_CAP: usize = 1024 * 1024;
 
-    /// Returns the upstream port.
-    pub fn upstream(&self) -> &U {
-        &self.upstream
-    }
-
-    /// Returns the storage port implementation.
-    pub fn storage(&self) -> &S {
-        &self.storage
-    }
-}
-
-/// One live forwarding exchange.
-pub struct ForwardExchange<E>
-where
-    E: UpstreamExchange,
-{
-    head: InferenceResponseHead,
-    upstream: E,
-    metering: EgressMetering,
-}
-
-impl<E> ForwardExchange<E>
-where
-    E: UpstreamExchange,
-{
-    /// Creates an exchange shell from already established response metadata.
-    pub fn new(head: InferenceResponseHead, upstream: E, metering: EgressMetering) -> Self {
-        Self {
-            head,
-            upstream,
-            metering,
-        }
-    }
-
-    /// Returns the upstream exchange.
-    pub fn upstream(&self) -> &E {
-        &self.upstream
-    }
-
-    /// Returns the per-stream metering transform.
-    pub fn metering(&self) -> &EgressMetering {
-        &self.metering
-    }
-}
-
-impl<E> InferenceExchange for ForwardExchange<E>
-where
-    E: UpstreamExchange,
-{
-    fn head(&self) -> &InferenceResponseHead {
-        &self.head
-    }
-
-    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, ProxyError> {
-        todo!()
-    }
-
-    async fn cancel(self) -> Result<(), ProxyError> {
-        todo!()
-    }
-}
-
-impl<U, S> InferenceHandler for Forwarder<U, S>
-where
-    U: UpstreamClient,
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
-{
-    type Exchange = ForwardExchange<U::Exchange>;
-
-    async fn open(&self, request: InferenceRequest) -> Result<Self::Exchange, ProxyError> {
-        let _ = request;
-        todo!()
-    }
-}
+/// Upper bound of member usage records scanned for month-to-date quota
+/// enforcement. v1 computes totals at query time per
+/// docs/specs/core/04-metering.md aggregation rule 2; a member beyond this
+/// many records in one month is a `TBD:` documented limitation.
+pub(crate) const QUOTA_SCAN_LIMIT: usize = 10_000;

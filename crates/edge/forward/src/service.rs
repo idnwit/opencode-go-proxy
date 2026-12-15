@@ -1,0 +1,270 @@
+//! The forwarding service: request lifecycle orchestration from downstream
+//! authentication to an established live exchange.
+//!
+//! Flow per docs/specs/core/01-downstream-api.md and 02-key-pool.md:
+//! authenticate → compose and enforce quota → select sticky key → rewrite and
+//! open upstream → probe the first byte so pre-first-byte failures fail over
+//! to the next key → return the direct-pull exchange.
+//!
+//! Key-pool ownership: `KeyPool` is a pure state machine needing `&mut`, while
+//! `open` is shared `&self`. v1 guards it with one `std::sync::Mutex` never
+//! held across an await point — an approved exception to the workspace
+//! no-locks rule, documented in the crate README. The upgrade path is a
+//! key-pool owner task answering bounded-channel selection messages.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use ocp_edge_api::{DownstreamHeader, ErrorCode, InferenceHandler, InferenceRequest, ProxyError};
+use ocp_kernel_keypool::{FailureKind, KeyId, KeyPool, KeyPoolError, KeySelection, SessionId};
+use ocp_kernel_quota::ModelId;
+use ocp_pipeline_core::ProtocolFamily;
+use ocp_pipeline_transforms::{IngressRewrite, IngressRewriteConfig};
+use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
+use ocp_upstream_contract::{UpstreamClient, UpstreamResponseHead};
+
+use crate::ForwardExchange;
+use crate::authenticate::{authenticate, enforce_member_quota};
+use crate::upstream_req::extract_model;
+use crate::usage::{UsageFacts, UsageSink};
+
+/// Injected proxy clock: returns Unix time in milliseconds.
+pub type ClockFn = Arc<dyn Fn() -> u64 + Send + Sync>;
+/// Injected usage-record id generator.
+pub type IdGenFn = Arc<dyn Fn() -> String + Send + Sync>;
+
+/// A model id that never matches per-model quota dimensions, used when the
+/// request body carries no parseable `model` field: total dimensions still
+/// enforce, per-model dimensions never apply.
+const UNKNOWN_MODEL: &str = "unknown";
+
+/// Inference forwarding service wired with provider and storage ports.
+pub struct Forwarder<U, S>
+where
+    U: UpstreamClient,
+    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
+{
+    pub(crate) upstream: U,
+    storage: Arc<S>,
+    keypool: Mutex<KeyPool>,
+    rewrite_config: IngressRewriteConfig,
+    pub(crate) clock: ClockFn,
+    pub(crate) ids: IdGenFn,
+    pub(crate) sink: UsageSink,
+}
+
+pub(crate) fn is_sse(head: &UpstreamResponseHead) -> bool {
+    head.headers().iter().any(|h| {
+        h.name().eq_ignore_ascii_case("content-type")
+            && h.value()
+                .to_ascii_lowercase()
+                .starts_with("text/event-stream")
+    })
+}
+
+/// Drops transport-managed headers; everything else passes through unchanged.
+pub(crate) fn downstream_headers(head: &UpstreamResponseHead) -> Vec<DownstreamHeader> {
+    const HOP_BY_HOP: [&str; 4] = [
+        "connection",
+        "transfer-encoding",
+        "content-length",
+        "keep-alive",
+    ];
+    head.headers()
+        .iter()
+        .filter(|h| !HOP_BY_HOP.contains(&h.name().to_ascii_lowercase().as_str()))
+        .map(|h| DownstreamHeader::new(h.name().to_owned(), h.value().to_owned()))
+        .collect()
+}
+
+impl<U, S> Forwarder<U, S>
+where
+    U: UpstreamClient,
+    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
+{
+    /// Creates the forwarding service from ports selected by the composition root.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "composition root injects each port once"
+    )]
+    pub fn new(
+        upstream: U,
+        storage: Arc<S>,
+        keypool: KeyPool,
+        rewrite_config: IngressRewriteConfig,
+        clock: ClockFn,
+        ids: IdGenFn,
+        sink: UsageSink,
+    ) -> Self {
+        Self {
+            upstream,
+            storage,
+            keypool: Mutex::new(keypool),
+            rewrite_config,
+            clock,
+            ids,
+            sink,
+        }
+    }
+
+    /// Returns the upstream port.
+    pub fn upstream(&self) -> &U {
+        &self.upstream
+    }
+
+    /// Returns the storage port implementation.
+    pub fn storage(&self) -> &Arc<S> {
+        &self.storage
+    }
+
+    pub(crate) fn rewrite(&self) -> IngressRewrite {
+        let config = &self.rewrite_config;
+        IngressRewrite::new(IngressRewriteConfig::new(
+            config.upstream_path_prefix().to_owned(),
+            config.user_agent().to_owned(),
+            config.inject_include_usage(),
+        ))
+    }
+
+    pub(crate) fn pool(&self) -> std::sync::MutexGuard<'_, KeyPool> {
+        self.keypool.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn facts(
+        &self,
+        auth: &crate::authenticate::Authenticated,
+        request: &InferenceRequest,
+        session: &SessionId,
+        request_model: Option<String>,
+        started_at_unix_ms: u64,
+    ) -> UsageFactsSeed {
+        UsageFactsSeed {
+            user_id: auth.member.id().clone(),
+            downstream_key_id: auth.token.id().clone(),
+            session_id: session.clone(),
+            protocol: request.protocol(),
+            request_model,
+            started_at_unix_ms,
+        }
+    }
+
+    pub(crate) fn finalize_facts(&self, seed: &UsageFactsSeed, key_id: KeyId) -> UsageFacts {
+        UsageFacts {
+            user_id: seed.user_id.clone(),
+            downstream_key_id: seed.downstream_key_id.clone(),
+            upstream_key_id: key_id,
+            session_id: seed.session_id.clone(),
+            protocol: seed.protocol,
+            request_model: seed.request_model.clone(),
+            started_at_unix_ms: seed.started_at_unix_ms,
+            first_byte_ms: None,
+        }
+    }
+
+    /// Reads upstream key material for the configured pool. Key ids, never
+    /// secrets, may cross this boundary into logs.
+    async fn load_key_secrets(&self) -> Result<HashMap<String, String>, ProxyError> {
+        let keys = self.storage.list_upstream_keys().await.map_err(|error| {
+            tracing::warn!(code = error.code(), "upstream key store unreadable");
+            pool_exhausted()
+        })?;
+        Ok(keys
+            .into_iter()
+            .map(|k| (k.id().as_str().to_owned(), k.secret().expose().to_owned()))
+            .collect())
+    }
+
+    pub(crate) fn select_key(
+        &self,
+        session: &SessionId,
+        now: u64,
+    ) -> Result<KeySelection, ProxyError> {
+        self.pool()
+            .select(session, now)
+            .map_err(|error| map_pool_error(&error))
+    }
+
+    pub(crate) fn failover(
+        &self,
+        session: &SessionId,
+        selection: &KeySelection,
+        kind: FailureKind,
+        now: u64,
+    ) -> Option<KeySelection> {
+        let failed = selection.key_id().clone();
+        match self.pool().failover(session, &failed, kind, now) {
+            Ok(next) => Some(next),
+            Err(error) => {
+                tracing::info!(code = error.code(), "failover exhausted the key pool");
+                None
+            }
+        }
+    }
+}
+
+/// Request-fixed usage facts before the serving key is known.
+pub(crate) struct UsageFactsSeed {
+    pub(crate) user_id: ocp_kernel_accounts::UserId,
+    pub(crate) downstream_key_id: ocp_kernel_accounts::DownstreamKeyId,
+    pub(crate) session_id: SessionId,
+    pub(crate) protocol: ProtocolFamily,
+    pub(crate) request_model: Option<String>,
+    pub(crate) started_at_unix_ms: u64,
+}
+
+pub(crate) fn pool_exhausted() -> ProxyError {
+    ProxyError::new(
+        ErrorCode::PoolExhaustedError,
+        "no upstream key eligible after failover",
+    )
+}
+
+fn map_pool_error(error: &KeyPoolError) -> ProxyError {
+    tracing::info!(code = error.code(), "key pool selection failed");
+    pool_exhausted()
+}
+
+impl<U, S> InferenceHandler for Forwarder<U, S>
+where
+    U: UpstreamClient,
+    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
+{
+    type Exchange = ForwardExchange<U::Exchange>;
+
+    async fn open(&self, request: InferenceRequest) -> Result<Self::Exchange, ProxyError> {
+        let started_at_unix_ms = (self.clock)();
+        let now_secs = started_at_unix_ms / 1000;
+
+        let auth = authenticate(self.storage.as_ref(), request.credential()).await?;
+        // Last-use tracking is operator convenience, never worth failing a
+        // request over.
+        if let Err(error) = self.storage.touch_token(auth.token.id(), now_secs).await {
+            tracing::debug!(code = error.code(), "token touch failed; continuing");
+        }
+
+        let request_model = extract_model(request.body());
+        let model = request_model
+            .as_deref()
+            .and_then(|m| ModelId::new(m).ok())
+            .or_else(|| ModelId::new(UNKNOWN_MODEL).ok())
+            .ok_or_else(|| ProxyError::new(ErrorCode::ValidationError, "model id invalid"))?;
+        enforce_member_quota(self.storage.as_ref(), &auth.member, &model, now_secs).await?;
+
+        let session = request.session_id().map(str::to_owned).unwrap_or_else(|| {
+            // docs/specs/core/02-key-pool.md selection rule 3: synthesized
+            // session per downstream key and hourly bucket.
+            format!("proxy-{}-{}", auth.token.id().as_str(), now_secs / 3600)
+        });
+        let session_id = SessionId::new(session);
+        let seed = self.facts(
+            &auth,
+            &request,
+            &session_id,
+            request_model,
+            started_at_unix_ms,
+        );
+        let secrets = self.load_key_secrets().await?;
+        tracing::debug!(protocol = ?request.protocol(), "opening inference exchange");
+        self.open_with_failover(&request, &seed, &secrets).await
+    }
+}

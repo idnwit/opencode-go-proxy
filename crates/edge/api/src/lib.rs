@@ -70,8 +70,20 @@ impl InferenceRequest {
         credential: DownstreamCredential,
         session_id: Option<String>,
     ) -> Result<Self, ProxyError> {
-        let _ = (protocol, path, headers, body, credential, session_id);
-        todo!()
+        if !path.starts_with('/') {
+            return Err(ProxyError::new(
+                ErrorCode::ValidationError,
+                "inference path must be absolute",
+            ));
+        }
+        Ok(Self {
+            protocol,
+            path,
+            headers,
+            body,
+            credential,
+            session_id,
+        })
     }
 
     /// Returns the protocol family.
@@ -276,13 +288,26 @@ pub struct ErrorEnvelope {
 impl ErrorEnvelope {
     /// Builds the upstream-compatible envelope for one proxy error.
     pub fn from_error(error: &ProxyError) -> Self {
-        let _ = error;
-        todo!()
+        Self {
+            kind: "error",
+            error: ErrorBody::from_error(error),
+        }
     }
 
     /// Returns the nested error body.
     pub fn error(&self) -> &ErrorBody {
         &self.error
+    }
+}
+
+/// The stable wire type string of one proxy error code.
+fn error_kind_name(code: ErrorCode) -> &'static str {
+    match code {
+        ErrorCode::UnauthenticatedError => "UnauthenticatedError",
+        ErrorCode::PoolExhaustedError => "PoolExhaustedError",
+        ErrorCode::UpstreamUnreachableError => "UpstreamUnreachableError",
+        ErrorCode::QuotaExceededError => "QuotaExceededError",
+        ErrorCode::ValidationError => "ValidationError",
     }
 }
 
@@ -297,8 +322,10 @@ pub struct ErrorBody {
 impl ErrorBody {
     /// Builds one error body from a proxy error.
     pub fn from_error(error: &ProxyError) -> Self {
-        let _ = error;
-        todo!()
+        Self {
+            kind: error_kind_name(error.code()).to_owned(),
+            message: error.message().to_owned(),
+        }
     }
 
     /// Returns the stable wire type string.

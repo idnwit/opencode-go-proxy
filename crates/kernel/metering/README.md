@@ -4,4 +4,20 @@ Usage normalization and append-only usage records.
 
 ## Quick start
 
-Convert pipeline observations and attribution into [`UsageRecord`] values. The public interface is a typed skeleton in this revision; behavior is intentionally unimplemented.
+Convert pipeline observations and attribution into [`UsageRecord`] values.
+
+## Tested behaviors
+
+Cost normalization:
+- Decimal costs normalize exactly to micro-USD, including zero and the largest exact `u64` value.
+- Sub-micro precision rounds half-up; harmless trailing zeros stay exact.
+- Negative, malformed, overflowing, and rounding-overflowing cost lexemes reject.
+
+Record construction:
+- Records preserve protocol, model, all token dimensions, cost, billing source, allowance, and status.
+- Records preserve timestamp, first-byte/total timing, and user/downstream-key/upstream-key/session attribution.
+- Token-only observations leave cost absent.
+- Incomplete streams retain absent token fields.
+- Missing models reject.
+- Invalid observed costs propagate as invalid usage costs.
+- Metering error codes remain stable.

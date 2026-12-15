@@ -1,0 +1,159 @@
+//! The failover loop of docs/specs/core/02-key-pool.md and the terminal
+//! outcomes of a request that no key could serve.
+
+use std::collections::HashMap;
+
+use ocp_edge_api::{ErrorCode, InferenceRequest, InferenceResponseHead, ProxyError};
+use ocp_kernel_keypool::{FailureKind, KeySelection, MAX_FAILOVER_ATTEMPTS};
+use ocp_kernel_metering::UsageStatus;
+use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
+use ocp_upstream_contract::{UpstreamClient, UpstreamCredential, UpstreamResponseHead};
+
+use crate::attempt::Probe;
+use crate::service::{UsageFactsSeed, downstream_headers, is_sse, pool_exhausted};
+use crate::upstream_req::build_upstream_request;
+use crate::usage::{UsageFacts, finalize};
+use crate::{ForwardExchange, service::Forwarder};
+use std::sync::Arc;
+
+impl<U, S> Forwarder<U, S>
+where
+    U: UpstreamClient,
+    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
+{
+    /// Runs the failover loop of docs/specs/core/02-key-pool.md: at most
+    /// `MAX_FAILOVER_ATTEMPTS` keys are tried, all before the first downstream
+    /// byte.
+    pub(crate) async fn open_with_failover(
+        &self,
+        request: &InferenceRequest,
+        seed: &UsageFactsSeed,
+        secrets: &HashMap<String, String>,
+    ) -> Result<ForwardExchange<U::Exchange>, ProxyError> {
+        let now_secs = seed.started_at_unix_ms / 1000;
+        let mut selection = self.select_key(&seed.session_id, now_secs)?;
+        let mut rewrite = self.rewrite();
+        for attempt in 1..=MAX_FAILOVER_ATTEMPTS {
+            let final_attempt = attempt == MAX_FAILOVER_ATTEMPTS;
+            let outcome = match secrets.get(selection.key_id().as_str()) {
+                Some(secret) => {
+                    let upstream_request = build_upstream_request(
+                        request,
+                        &mut rewrite,
+                        seed.session_id.as_str(),
+                        secret,
+                    )?;
+                    let credential = UpstreamCredential::new(secret.clone());
+                    crate::attempt::probe(
+                        &self.upstream,
+                        upstream_request,
+                        &credential,
+                        !final_attempt,
+                    )
+                    .await
+                }
+                // A pool key missing from storage is a configuration race;
+                // treat it as network-class so other keys serve the session.
+                None => Probe::Retryable(FailureKind::Network),
+            };
+            match outcome {
+                Probe::Live(head, exchange, first_chunk) => {
+                    let first_byte_ms = first_chunk
+                        .as_ref()
+                        .map(|_| (self.clock)().saturating_sub(seed.started_at_unix_ms));
+                    let mut facts = self.finalize_facts(seed, selection.key_id().clone());
+                    facts.first_byte_ms = first_byte_ms;
+                    return Ok(self.establish(head, exchange, first_chunk, facts));
+                }
+                Probe::Retryable(kind) => {
+                    tracing::info!(?kind, attempt, "upstream attempt failed before first byte");
+                    if final_attempt {
+                        return self.terminal_failure(kind, seed, &selection);
+                    }
+                    match self.failover(&seed.session_id, &selection, kind, now_secs) {
+                        Some(next) => selection = next,
+                        // No further key is eligible: the last failure becomes
+                        // the terminal outcome per failover rule 4.
+                        None => return self.terminal_failure(kind, seed, &selection),
+                    }
+                }
+                Probe::FinalFailure(kind) => {
+                    return self.terminal_failure(kind, seed, &selection);
+                }
+            }
+        }
+        Err(pool_exhausted())
+    }
+
+    /// Builds the downstream-facing direct-pull exchange over one established
+    /// upstream stream.
+    fn establish(
+        &self,
+        head: UpstreamResponseHead,
+        exchange: U::Exchange,
+        first_chunk: Option<Vec<u8>>,
+        facts: UsageFacts,
+    ) -> ForwardExchange<U::Exchange> {
+        let sse = is_sse(&head);
+        let downstream_head = InferenceResponseHead::new(head.status(), downstream_headers(&head));
+        ForwardExchange::new(
+            downstream_head,
+            exchange,
+            first_chunk,
+            sse,
+            facts,
+            Arc::clone(&self.clock),
+            Arc::clone(&self.ids),
+            Arc::clone(&self.sink),
+        )
+    }
+
+    /// The terminal outcome of a request that failed on every key it could
+    /// try: network failure everywhere is the explicit
+    /// `UpstreamUnreachableError` of the downstream spec; every other class is
+    /// a synthesized status-mirroring response (see `attempt.rs` docs). The
+    /// failed request still yields exactly one usage record, flagged `failed`
+    /// per docs/specs/core/04-metering.md.
+    fn terminal_failure(
+        &self,
+        kind: FailureKind,
+        seed: &UsageFactsSeed,
+        selection: &KeySelection,
+    ) -> Result<ForwardExchange<U::Exchange>, ProxyError> {
+        if kind == FailureKind::Network {
+            return Err(ProxyError::new(
+                ErrorCode::UpstreamUnreachableError,
+                "network failure on every attempted key",
+            ));
+        }
+        let facts = self.finalize_facts(seed, selection.key_id().clone());
+        Ok(self.synthesize_failure(kind, facts))
+    }
+
+    /// Synthesizes the terminal failure response for attempts whose error
+    /// bodies the upstream adapter consumed; see `attempt.rs` module docs.
+    fn synthesize_failure(
+        &self,
+        kind: FailureKind,
+        facts: UsageFacts,
+    ) -> ForwardExchange<U::Exchange> {
+        let status = crate::attempt::synthesized_failure_status(kind);
+        let body = crate::attempt::synthesized_failure_body(kind);
+        finalize(
+            &facts,
+            None,
+            UsageStatus::Failed,
+            &self.clock,
+            &self.ids,
+            &self.sink,
+        );
+        ForwardExchange::preloaded(
+            InferenceResponseHead::new(status, vec![]),
+            body,
+            facts,
+            Arc::clone(&self.clock),
+            Arc::clone(&self.ids),
+            Arc::clone(&self.sink),
+        )
+    }
+}

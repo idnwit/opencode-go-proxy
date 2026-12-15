@@ -19,7 +19,11 @@ pub type ProductionForwarder = Forwarder<ProductionUpstream, ProductionStorage>;
 /// Concrete machine admin service.
 pub type ProductionAdmin = AdminService<ProductionStorage>;
 /// Concrete inference and admin HTTP edge.
-pub type ProductionEdge = HttpServer<ProductionForwarder, ProductionAdmin>;
+///
+/// The edge transport is type-erased at the composition boundary (see
+/// `ocp-edge-http` docs): composition glues concrete services with the
+/// `erase_inference!` macro, so the server type carries no generics.
+pub type ProductionEdge = HttpServer;
 /// Concrete server-rendered console.
 pub type ProductionConsole = ConsoleWeb<ProductionStorage, ProductionUpstream, ClerkClient>;
 

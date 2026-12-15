@@ -14,3 +14,12 @@ ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
 ocp-pipeline-transforms = { path = "../../../crates/pipeline/transforms" }
 ocp-storage-contract = { path = "../../../crates/storage/contract" }
 ocp-upstream-contract = { path = "../../../crates/upstream/contract" }
+ocp-pipeline-frames = { path = "../../../crates/pipeline/frames" }
+serde_json = "1.0.128"
+tokio = { version = "1.41", features = ["rt", "macros", "sync"] }
+tracing = "0.1"
+
+[dev-dependencies]
+serde_json = "1.0.128"
+ocp-storage-inmem = { path = "../../../crates/storage/inmem" }
+tokio = { version = "1.41", features = ["macros", "rt-multi-thread", "time"] }
