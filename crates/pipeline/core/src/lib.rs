@@ -57,15 +57,50 @@ impl BodyChunk {
 }
 
 /// One complete server-sent event.
+///
+/// Carries the exact wire bytes of the event block (including the terminating
+/// blank line) so transforms can forward events byte-identical without ever
+/// reserializing them.
 pub struct SseEvent {
     event: Option<String>,
     data: Vec<u8>,
+    raw: Vec<u8>,
 }
 
 impl SseEvent {
     /// Creates one complete event with optional event type and exact data payload.
+    ///
+    /// The wire representation is synthesized canonically (`event:` line, one
+    /// `data:` line per `\n`-separated payload line, LF endings, blank-line
+    /// terminator). Frame decoders use [`SseEvent::from_raw`] instead, which
+    /// preserves the exact observed bytes.
     pub fn new(event: Option<String>, data: Vec<u8>) -> Self {
-        Self { event, data }
+        let mut raw = Vec::new();
+        if let Some(event) = &event {
+            raw.extend_from_slice(b"event: ");
+            raw.extend_from_slice(event.as_bytes());
+            raw.push(b'\n');
+        }
+        if data.is_empty() {
+            raw.extend_from_slice(b"data:\n");
+        } else {
+            for line in data.split(|b| *b == b'\n') {
+                raw.extend_from_slice(b"data: ");
+                raw.extend_from_slice(line);
+                raw.push(b'\n');
+            }
+        }
+        raw.push(b'\n');
+        Self { event, data, raw }
+    }
+
+    /// Creates one event from its exact observed wire bytes.
+    ///
+    /// `raw` must be the complete event block including its terminating blank
+    /// line. `event` and `data` are the parsed fields; they are metadata only
+    /// and never affect forwarding.
+    pub fn from_raw(event: Option<String>, data: Vec<u8>, raw: Vec<u8>) -> Self {
+        Self { event, data, raw }
     }
 
     /// Returns the SSE event type when present.
@@ -74,8 +109,16 @@ impl SseEvent {
     }
 
     /// Returns the exact event data payload.
+    ///
+    /// Multi-line `data:` fields are joined with `\n` per the SSE spec.
     pub fn data(&self) -> &[u8] {
         &self.data
+    }
+
+    /// Returns the exact wire bytes of the event block, including the
+    /// terminating blank line.
+    pub fn raw_bytes(&self) -> &[u8] {
+        &self.raw
     }
 }
 
@@ -87,6 +130,21 @@ pub enum Frame {
     BodyChunk(BodyChunk),
     /// One complete server-sent event.
     ServerSentEvent(SseEvent),
+}
+
+impl Frame {
+    /// Returns the exact wire bytes carried by this frame.
+    ///
+    /// Concatenating these bytes over the frames emitted for one stream
+    /// reconstructs the stream byte-identical, which is the passthrough
+    /// invariant of `docs/architecture/02-transform-pipeline.md`.
+    pub fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Headers(headers) => headers.as_bytes(),
+            Self::BodyChunk(chunk) => chunk.as_bytes(),
+            Self::ServerSentEvent(event) => event.raw_bytes(),
+        }
+    }
 }
 
 /// A secret header value carried only for the duration of one rewrite.

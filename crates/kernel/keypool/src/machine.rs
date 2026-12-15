@@ -1,0 +1,225 @@
+//! The pure key-pool state machine: sticky-session round-robin selection,
+//! failover, cooldowns, and quota-aware skipping. No time source is read
+//! here; every decision is a function of the explicit `now` input.
+
+use std::collections::HashMap;
+
+use crate::types::{
+    KeyId, KeyLifecycle, KeyPoolError, KeySelection, KeyState, KeyStatus, MeterStatus, SessionId,
+    UpstreamMeters,
+};
+use crate::{
+    FAILURE_COOLDOWN_SECS, FailureKind, RATE_LIMIT_COOLDOWN_SECS, STICKY_SESSION_TTL_SECS,
+    UnixSeconds,
+};
+
+/// Meter observations older than this many seconds are stale and ignored.
+/// docs/specs/core/02-key-pool.md, "Quota awareness" rule 3.
+pub const METER_STALENESS_SECS: u64 = 600;
+
+struct KeyEntry {
+    id: KeyId,
+    state: KeyState,
+    meters: UpstreamMeters,
+}
+
+struct StickyEntry {
+    key_index: usize,
+    last_seen: UnixSeconds,
+}
+
+impl StickyEntry {
+    fn live(&self, now: UnixSeconds) -> bool {
+        now.saturating_sub(self.last_seen) < STICKY_SESSION_TTL_SECS
+    }
+}
+
+/// Pure sticky-session round-robin key-pool state machine.
+pub struct KeyPool {
+    keys: Vec<KeyEntry>,
+    sticky: HashMap<SessionId, StickyEntry>,
+    cursor: usize,
+}
+
+impl KeyPool {
+    /// Creates a pool whose configured keys start active.
+    pub fn new(keys: Vec<KeyId>) -> Self {
+        Self {
+            keys: keys
+                .into_iter()
+                .map(|id| KeyEntry {
+                    id,
+                    state: KeyState::Active,
+                    meters: UpstreamMeters::new(None, None, None),
+                })
+                .collect(),
+            sticky: HashMap::new(),
+            cursor: 0,
+        }
+    }
+
+    /// Returns the number of configured keys.
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// Returns whether no keys are configured.
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// Returns the current round-robin cursor position.
+    pub fn cursor(&self) -> usize {
+        self.cursor
+    }
+
+    /// Selects or reuses a key for one session at the supplied time.
+    ///
+    /// A live sticky mapping wins when its key is still eligible; a mapping
+    /// whose key is cooling or disabled is rebound, because the request would
+    /// fail upstream anyway (spec: "existing sticky sessions may still
+    /// failover away"). Otherwise the next eligible key in round-robin order
+    /// is bound to the session.
+    pub fn select(
+        &mut self,
+        session: &SessionId,
+        now: UnixSeconds,
+    ) -> Result<KeySelection, KeyPoolError> {
+        if let Some(entry) = self.sticky.get(session) {
+            if entry.live(now) {
+                let key_index = entry.key_index;
+                if self.eligible(key_index, now) {
+                    if let Some(entry) = self.sticky.get_mut(session) {
+                        entry.last_seen = now;
+                    }
+                    return Ok(KeySelection::new(self.keys[key_index].id.clone(), false));
+                }
+                // Sticky key ineligible: fall through and rebind.
+            } else {
+                self.sticky.remove(session);
+            }
+        }
+        let picked = self
+            .pick_round_robin(now)
+            .ok_or(KeyPoolError::PoolExhausted)?;
+        self.bind(session, picked, now);
+        Ok(KeySelection::new(self.keys[picked].id.clone(), false))
+    }
+
+    /// Moves a session after a pre-first-byte failure and selects another
+    /// eligible key. The failure is recorded even when no other key is
+    /// available, so exhaustion never erases health information.
+    pub fn failover(
+        &mut self,
+        session: &SessionId,
+        failed_key: &KeyId,
+        failure: FailureKind,
+        now: UnixSeconds,
+    ) -> Result<KeySelection, KeyPoolError> {
+        let index = self.index_of(failed_key).ok_or(KeyPoolError::UnknownKey)?;
+        self.keys[index].state = match failure {
+            FailureKind::RateLimited => KeyState::Cooldown {
+                until: now.saturating_add(RATE_LIMIT_COOLDOWN_SECS),
+            },
+            FailureKind::ServerError | FailureKind::Network => KeyState::Cooldown {
+                until: now.saturating_add(FAILURE_COOLDOWN_SECS),
+            },
+            FailureKind::InvalidCredential => KeyState::Disabled,
+        };
+        let picked = self
+            .pick_round_robin(now)
+            .ok_or(KeyPoolError::PoolExhausted)?;
+        self.bind(session, picked, now);
+        Ok(KeySelection::new(self.keys[picked].id.clone(), true))
+    }
+
+    /// Records upstream meter observations for one key.
+    pub fn update_meters(
+        &mut self,
+        key: &KeyId,
+        meters: UpstreamMeters,
+        now: UnixSeconds,
+    ) -> Result<(), KeyPoolError> {
+        let _ = now; // snapshots carry their own observation instant
+        let index = self.index_of(key).ok_or(KeyPoolError::UnknownKey)?;
+        self.keys[index].meters = meters;
+        Ok(())
+    }
+
+    /// Sets operator-controlled enablement for one key.
+    pub fn set_enabled(&mut self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError> {
+        let index = self.index_of(key).ok_or(KeyPoolError::UnknownKey)?;
+        self.keys[index].state = if enabled {
+            KeyState::Active
+        } else {
+            KeyState::Disabled
+        };
+        Ok(())
+    }
+
+    /// Returns operator-visible status for one key.
+    pub fn status(&self, key: &KeyId, now: UnixSeconds) -> Result<KeyStatus, KeyPoolError> {
+        let index = self.index_of(key).ok_or(KeyPoolError::UnknownKey)?;
+        let entry = &self.keys[index];
+        let sticky_sessions = self
+            .sticky
+            .values()
+            .filter(|s| s.key_index == index && s.live(now))
+            .count();
+        Ok(KeyStatus::new(
+            entry.id.clone(),
+            entry.state.at(now),
+            sticky_sessions,
+            entry.meters.clone(),
+        ))
+    }
+
+    fn index_of(&self, key: &KeyId) -> Option<usize> {
+        self.keys.iter().position(|k| &k.id == key)
+    }
+
+    fn bind(&mut self, session: &SessionId, key_index: usize, now: UnixSeconds) {
+        self.sticky.insert(
+            session.clone(),
+            StickyEntry {
+                key_index,
+                last_seen: now,
+            },
+        );
+        if !self.keys.is_empty() {
+            self.cursor = (key_index + 1) % self.keys.len();
+        }
+    }
+
+    /// Next eligible key in round-robin order starting at the cursor.
+    fn pick_round_robin(&mut self, now: UnixSeconds) -> Option<usize> {
+        let len = self.keys.len();
+        if len == 0 {
+            return None;
+        }
+        (0..len)
+            .map(|offset| (self.cursor + offset) % len)
+            .find(|&index| self.eligible(index, now))
+    }
+
+    /// A key is eligible when lifecycle-active at `now` and no fresh rolling
+    /// or monthly meter reports `rate-limited` (spec: quota awareness).
+    fn eligible(&self, index: usize, now: UnixSeconds) -> bool {
+        let entry = &self.keys[index];
+        if entry.state.at(now) != KeyLifecycle::Active {
+            return false;
+        }
+        !meter_rate_limited(entry.meters.rolling(), now)
+            && !meter_rate_limited(entry.meters.monthly(), now)
+    }
+}
+
+fn meter_rate_limited(snapshot: Option<&crate::MeterSnapshot>, now: UnixSeconds) -> bool {
+    match snapshot {
+        Some(snap) => {
+            snap.status() == MeterStatus::RateLimited
+                && now.saturating_sub(snap.observed_at_unix()) < METER_STALENESS_SECS
+        }
+        None => false,
+    }
+}

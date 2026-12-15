@@ -4,7 +4,7 @@ Defines the synchronous pure transform contract used by both forwarding directio
 
 ## Quick start
 
-A transform consumes one [`Frame`] and returns [`Action`] values; implementers perform no I/O. The public interface is a typed skeleton in this revision; behavior is intentionally unimplemented.
+A transform consumes one [`Frame`] and returns [`Action`] values; implementers perform no I/O. This crate is contracts only: behavior lives in the `frames` and `transforms` crates.
 
 ## Mock implementation
 
