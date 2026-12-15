@@ -28,6 +28,16 @@ impl AccountStore for InMemoryStorage {
         Ok(Some((rebuild::member(member)?, rebuild::token(token))))
     }
 
+    async fn find_member(&self, id: &UserId) -> Result<Option<Member>, StorageError> {
+        let state = self.read()?;
+        state.members.get(id).map(rebuild::member).transpose()
+    }
+
+    async fn list_members(&self) -> Result<Vec<Member>, StorageError> {
+        let state = self.read()?;
+        state.members.values().map(rebuild::member).collect()
+    }
+
     async fn upsert_member(&self, member: &Member) -> Result<(), StorageError> {
         let copy = rebuild::member(member)?;
         self.write()?.members.insert(copy.id().clone(), copy);

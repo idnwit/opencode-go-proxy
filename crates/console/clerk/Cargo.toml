@@ -6,3 +6,12 @@ edition.workspace = true
 
 [dependencies]
 ocp-console-usecases = { path = "../../../crates/console/usecases" }
+ocp-kernel-accounts = { path = "../../../crates/kernel/accounts" }
+ocp-storage-contract = { path = "../../../crates/storage/contract" }
+jsonwebtoken = "9.3"
+reqwest = { version = "0.12.12", default-features = false, features = ["rustls-tls", "json"] }
+serde = { version = "1.0.210", features = ["derive"] }
+
+[dev-dependencies]
+axum = "0.8.1"
+tokio = { version = "1.41", features = ["macros", "rt-multi-thread", "net"] }

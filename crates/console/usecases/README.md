@@ -4,16 +4,21 @@ Console member/admin operations, view models, and identity ports.
 
 ## Quick start
 
-Construct [`ConsoleUseCases`] with storage supplied by the composition root. The public interface is a typed skeleton in this revision; behavior is intentionally unimplemented.
+Construct [`ConsoleUseCases`] with storage, upstream, injected randomness, and
+injected clock supplied by the composition root. All view assemblies are
+pure-ish functions over the storage ports; time and randomness are never read
+directly.
 
 ## Mock implementation
 
-A session verifier that rejects every token, and an identity directory echoing the requested subject into a fixed profile; useful for testing console-adjacent adapters without Clerk.
+A session verifier rejecting every token, and an identity directory echoing
+the requested subject into a fixed profile; useful for testing
+console-adjacent adapters without Clerk.
 
 ```rust
 use ocp_console_usecases::{
     ConsoleError, ConsoleIdentity, IdentityDirectory, IdentityProfile, SessionToken,
-    SessionVerifier,
+    SessionVerdict, SessionVerifier,
 };
 
 /// A verifier that finds no session valid.
@@ -23,8 +28,8 @@ impl SessionVerifier for RejectAll {
     async fn verify(
         &self,
         _token: &SessionToken,
-    ) -> Result<Option<ConsoleIdentity>, ConsoleError> {
-        Ok(None)
+    ) -> Result<SessionVerdict, ConsoleError> {
+        Ok(SessionVerdict::Invalid)
     }
 }
 
@@ -45,3 +50,33 @@ impl IdentityDirectory for StubDirectory {
     }
 }
 ```
+
+## Tested behaviors
+
+Quota composition and enforcement-adjacent logic:
+
+- virtual quota composition cross-checked against the kernel `virtual_quota` oracle, including unlimited-dominates and finite-sums cases
+- zero-source members surface as blocked in dashboard summaries
+- cache-read tokens count toward token dimensions at face value in usage totals
+- quota meter thresholds: green under 80%, amber from 80%, red at 100%
+
+Token lifecycle:
+
+- token creation returns shaped plaintext once and listings never contain it
+- the 20-active-token bound rejects the 21st creation
+- duplicate active names conflict per member
+- revocation is ownership-checked: foreign members get not-found
+- revoked tokens stay visible inside the 30-day window, dimmed
+
+History and pagination:
+
+- cursor pagination walks pages without overlap and ends cursor-less
+- malformed cursors restart from the newest record
+- model, status, token, and date filters apply to every row
+
+Admin flows:
+
+- fleet views rank members by tokens with shares summing to fleet totals
+- admin endpoints forbid members with `console_forbidden`
+- team add/remove moves effective quota immediately, including remove-twice not-found
+- private policy editing round-trips through storage and requires admin

@@ -165,3 +165,62 @@ fn upsert_member_replaces_existing_identity() {
     assert_eq!(found.0.display_name(), "Alice Renamed");
     assert_eq!(found.0.role(), ocp_kernel_accounts::Role::Admin);
 }
+
+#[test]
+fn find_member_returns_none_for_unknown_id() {
+    let storage = InMemoryStorage::new();
+    let found = block_on(storage.find_member(&UserId::new("ghost"))).expect("read succeeds");
+    assert!(found.is_none());
+}
+
+#[test]
+fn find_member_roundtrips_all_fields() {
+    let storage = InMemoryStorage::new();
+    block_on(storage.upsert_member(&member("alice"))).expect("upsert member");
+    let found = block_on(storage.find_member(&UserId::new("alice")))
+        .expect("read succeeds")
+        .expect("member exists");
+    assert_eq!(found.id().as_str(), "alice");
+    assert_eq!(found.clerk_subject(), "clerk_alice");
+    assert_eq!(found.email(), "alice@example.com");
+    assert_eq!(found.display_name(), "Member alice");
+    assert!(found.enabled());
+}
+
+#[test]
+fn find_member_includes_disabled_members() {
+    let storage = InMemoryStorage::new();
+    let disabled = ocp_kernel_accounts::Member::new(
+        UserId::new("bob"),
+        "clerk_bob".to_owned(),
+        "bob@example.com".to_owned(),
+        "Member bob".to_owned(),
+        ocp_kernel_accounts::Role::Member,
+        false,
+        None,
+    )
+    .expect("valid member");
+    block_on(storage.upsert_member(&disabled)).expect("upsert member");
+    let found = block_on(storage.find_member(&UserId::new("bob")))
+        .expect("read succeeds")
+        .expect("disabled member is still readable");
+    assert!(!found.enabled());
+}
+
+#[test]
+fn list_members_is_empty_before_any_upsert() {
+    let storage = InMemoryStorage::new();
+    let members = block_on(storage.list_members()).expect("list succeeds");
+    assert!(members.is_empty());
+}
+
+#[test]
+fn list_members_returns_all_in_deterministic_id_order() {
+    let storage = InMemoryStorage::new();
+    for id in ["carol", "alice", "bob"] {
+        block_on(storage.upsert_member(&member(id))).expect("upsert member");
+    }
+    let members = block_on(storage.list_members()).expect("list succeeds");
+    let ids: Vec<&str> = members.iter().map(|m| m.id().as_str()).collect();
+    assert_eq!(ids, vec!["alice", "bob", "carol"], "sorted by member id");
+}

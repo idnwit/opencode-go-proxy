@@ -32,6 +32,12 @@ impl AccountStore for StubStore {
     ) -> Result<Option<(Member, DownstreamToken)>, StorageError> {
         Ok(None)
     }
+    async fn find_member(&self, _id: &UserId) -> Result<Option<Member>, StorageError> {
+        Ok(None)
+    }
+    async fn list_members(&self) -> Result<Vec<Member>, StorageError> {
+        Ok(vec![])
+    }
     async fn upsert_member(&self, _member: &Member) -> Result<(), StorageError> {
         Ok(())
     }
@@ -85,11 +91,29 @@ impl QuotaStore for StubStore {
     async fn upsert_team(&self, _team: &Team) -> Result<(), StorageError> {
         Ok(())
     }
+    async fn find_team(&self, _id: &TeamId) -> Result<Option<Team>, StorageError> {
+        Ok(None)
+    }
+    async fn list_teams(&self) -> Result<Vec<Team>, StorageError> {
+        Ok(vec![])
+    }
     async fn upsert_membership(&self, _membership: &TeamMembership) -> Result<(), StorageError> {
         Ok(())
     }
     async fn remove_membership(&self, _team: &TeamId, _user: &UserId) -> Result<(), StorageError> {
         Ok(())
+    }
+    async fn memberships_for_member(
+        &self,
+        _user: &UserId,
+    ) -> Result<Vec<TeamMembership>, StorageError> {
+        Ok(vec![])
+    }
+    async fn memberships_for_team(
+        &self,
+        _team: &TeamId,
+    ) -> Result<Vec<TeamMembership>, StorageError> {
+        Ok(vec![])
     }
 }
 
@@ -109,3 +133,10 @@ impl KeyPoolStore for StubStore {
     }
 }
 ```
+
+## Tested behaviors
+
+- The mock implementation above compiles against every port method as a
+  doctest, proving the trait surface stays implementable with no state.
+- Behavioral port coverage lives in the in-memory adapter's contract tests,
+  including member and team reads and both membership listing directions.

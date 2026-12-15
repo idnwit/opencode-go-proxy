@@ -35,13 +35,6 @@ and a mutation the presence of a request body selects the mutation.
   in static configuration (`docs/specs/core/03-accounts.md` rule 3), so the
   transport validates the credential before dispatching here.
 
-## Storage port gaps
-
-The v1 storage contract exposes no member read or listing port and no team
-read or listing port. `GET /admin/users` and member disable/enable therefore
-answer `501` with the stable code `admin_unsupported_operation` rather than
-failing silently, and team replacement writes a fresh creation timestamp.
-
 ## Tested behaviors
 
 Key provisioning:
@@ -61,6 +54,16 @@ Upstream keys:
 - toggling an unknown key fails with 404
 - enablement propagates to the live pool inspector in order
 - key material never appears in add or list responses
+
+Members and teams:
+
+- member listing returns provisioned members sorted by id with enabled flags
+- member detail reads one member with their team ids; unknown members 404
+- disable and enable persist, and toggling an unknown member fails with 404
+- a disabled member stops authenticating by token hash; re-enable restores it
+- team listing carries policy and member counts; detail lists member ids
+- team replacement applies the new policy while preserving creation time
+- identity-provider internals stay out of every member response
 
 Quota and teams:
 

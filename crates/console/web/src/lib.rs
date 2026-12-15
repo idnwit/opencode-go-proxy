@@ -1,5 +1,23 @@
 #![doc = include_str!("../README.md")]
 
+mod escape;
+mod fmt;
+mod handlers;
+mod handlers_teams;
+mod ops;
+#[cfg(test)]
+mod page_tests;
+mod pages;
+mod routes;
+mod shell;
+mod svg;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod testsupport;
+
+pub use ops::{ConsoleOps, OpFuture};
+
 use ocp_console_usecases::{ConsoleUseCases, IdentityDirectory, SessionVerifier};
 use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
 use ocp_upstream_contract::UpstreamClient;
@@ -8,13 +26,32 @@ use ocp_upstream_contract::UpstreamClient;
 pub struct WebConfig {
     bind: String,
     public_base_url: String,
+    clerk_frontend_api: String,
+    sign_in_url: String,
 }
 
 impl WebConfig {
     /// Creates validated console listener configuration.
     pub fn new(bind: String, public_base_url: String) -> Result<Self, WebError> {
-        let _ = (bind, public_base_url);
-        todo!()
+        if bind.trim().is_empty() || !bind.contains(':') {
+            return Err(WebError::InvalidConfig);
+        }
+        if !(public_base_url.starts_with("https://") || public_base_url.starts_with("http://")) {
+            return Err(WebError::InvalidConfig);
+        }
+        Ok(Self {
+            bind,
+            public_base_url: public_base_url.trim_end_matches('/').to_owned(),
+            clerk_frontend_api: String::new(),
+            sign_in_url: "/sign-in".to_owned(),
+        })
+    }
+
+    /// Sets Clerk endpoints used by the handshake flow.
+    pub fn with_clerk(mut self, frontend_api: &str, sign_in_url: &str) -> Self {
+        self.clerk_frontend_api = frontend_api.trim_end_matches('/').to_owned();
+        self.sign_in_url = sign_in_url.to_owned();
+        self
     }
 
     /// Returns the bind address.
@@ -24,6 +61,14 @@ impl WebConfig {
     /// Returns the public base URL used in redirects.
     pub fn public_base_url(&self) -> &str {
         &self.public_base_url
+    }
+    /// Returns the Clerk frontend API used in handshake redirects.
+    pub fn clerk_frontend_api(&self) -> &str {
+        &self.clerk_frontend_api
+    }
+    /// Returns the Clerk-hosted sign-in URL.
+    pub fn sign_in_url(&self) -> &str {
+        &self.sign_in_url
     }
 }
 
@@ -46,9 +91,16 @@ where
     V: SessionVerifier + IdentityDirectory,
 {
     /// Creates the console transport around ports supplied by the composition root.
-    pub fn new(storage: S, upstream: U, identity: V, config: WebConfig) -> Self {
+    pub fn new(
+        storage: S,
+        upstream: U,
+        identity: V,
+        config: WebConfig,
+        randomness: ocp_console_usecases::RandomnessSource,
+        clock: ocp_console_usecases::ClockSource,
+    ) -> Self {
         Self {
-            usecases: ConsoleUseCases::new(storage, upstream),
+            usecases: ConsoleUseCases::new(storage, upstream, randomness, clock),
             identity,
             config,
         }
@@ -66,11 +118,41 @@ where
     pub fn config(&self) -> &WebConfig {
         &self.config
     }
+}
 
-    /// Serves server-rendered console HTTP until shutdown.
-    pub async fn serve(self) -> Result<(), WebError> {
-        todo!()
+/// Builds the axum router from erased console operations; exposed for
+/// in-process testing.
+///
+/// Composition roots erase a concrete [`ConsoleWeb`] through
+/// [`crate::erase_console!`] and pass the result here.
+pub fn console_router(ops: ConsoleOps, config: WebConfig) -> axum::Router {
+    routes::build(ops, config)
+}
+
+/// Serves server-rendered console HTTP until shutdown.
+pub async fn serve_console(ops: ConsoleOps, config: WebConfig) -> Result<(), WebError> {
+    let bind = config.bind().to_owned();
+    let router = console_router(ops, config);
+    let listener = tokio::net::TcpListener::bind(&bind)
+        .await
+        .map_err(|_| WebError::ListenFailed)?;
+    axum::serve(listener, router)
+        .await
+        .map_err(|_| WebError::ListenFailed)
+}
+
+/// Percent-encodes one URL query value.
+pub(crate) fn url_encode(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len() + 8);
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(byte as char);
+            }
+            other => encoded.push_str(&format!("%{other:02X}")),
+        }
     }
+    encoded
 }
 
 /// Console transport startup and rendering failures.
