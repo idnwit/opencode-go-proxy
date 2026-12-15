@@ -1,0 +1,9 @@
+[package]
+name = "ocp-edge-admin"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ocp-edge-api = { path = "../../../crates/edge/api" }
+ocp-storage-contract = { path = "../../../crates/storage/contract" }

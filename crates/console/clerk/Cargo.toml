@@ -1,0 +1,8 @@
+[package]
+name = "ocp-console-clerk"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ocp-console-usecases = { path = "../../../crates/console/usecases" }

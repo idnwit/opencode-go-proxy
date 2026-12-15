@@ -1,0 +1,8 @@
+[package]
+name = "ocp-edge-http"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ocp-edge-api = { path = "../../../crates/edge/api" }

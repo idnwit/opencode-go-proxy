@@ -1,0 +1,16 @@
+[package]
+name = "ocp-app"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ocp-console-clerk = { path = "../../crates/console/clerk" }
+ocp-console-web = { path = "../../crates/console/web" }
+ocp-edge-admin = { path = "../../crates/edge/admin" }
+ocp-edge-forward = { path = "../../crates/edge/forward" }
+ocp-edge-http = { path = "../../crates/edge/http" }
+ocp-storage-contract = { path = "../../crates/storage/contract" }
+ocp-storage-inmem = { path = "../../crates/storage/inmem" }
+ocp-upstream-contract = { path = "../../crates/upstream/contract" }
+ocp-upstream-opencode-go = { path = "../../crates/upstream/opencode-go" }

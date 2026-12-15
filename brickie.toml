@@ -1,0 +1,194 @@
+[[brick]]
+name = "pipeline"
+tags = ["kit"]
+path = "crates/pipeline"
+desc = "Turns transport frames into forwarding, rewrite, and usage actions without I/O"
+independent = true
+
+[[brick]]
+name = "kernel"
+tags = ["kit"]
+path = "crates/kernel"
+desc = "Decides key selection, usage meaning, quota, and membership without I/O"
+independent = true
+
+[[brick]]
+name = "edge"
+tags = ["feature"]
+path = "crates/edge"
+desc = "Accepts downstream inference and admin requests and forwards them upstream"
+
+[[brick]]
+name = "storage"
+tags = ["adapter"]
+path = "crates/storage"
+desc = "Persists accounts, usage, quota, and upstream-key records behind ports"
+
+[[brick]]
+name = "upstream"
+tags = ["adapter"]
+path = "crates/upstream"
+desc = "Reaches opencode-go while hiding provider transport and credentials"
+
+[[brick]]
+name = "console"
+tags = ["feature"]
+path = "crates/console"
+desc = "Serves member and admin quota, token, team, and usage pages"
+
+[[brick]]
+name = "app"
+members = ["path:crates/app/"]
+tags = ["app"]
+desc = "Chooses adapters, wires capabilities, and exposes the runnable application"
+
+[[brick]]
+name = "proxy"
+members = ["path:bins/proxy/"]
+tags = ["bin"]
+desc = "Boots the proxy process and delegates to the application library"
+
+[[rule]]
+from = "tag:feature"
+to = "storage"
+reason = "Features reach persistence only through explicitly linked storage ports"
+
+[[rule]]
+from = "tag:feature"
+to = "upstream"
+reason = "Features reach providers only through explicitly linked upstream ports"
+
+[[rule]]
+from = "kernel"
+to = "pipeline"
+reason = "Metering interprets frame-pipeline usage observations"
+
+[[rule]]
+from = "tag:app"
+to = "tag:feature"
+reason = "The composition root assembles feature subsystems"
+
+[[rule]]
+from = "tag:app"
+to = "tag:adapter"
+reason = "Only the composition root selects concrete I/O adapters"
+
+[[rule]]
+from = "tag:bin"
+to = "tag:app"
+reason = "A binary only boots the application library"
+
+[[link]]
+from = "edge"
+to = "storage/contract"
+kinds = ["uses"]
+reason = "Forwarding and admin authenticate accounts and read or append usage through the storage port"
+
+[[link]]
+from = "edge"
+to = "upstream/contract"
+kinds = ["uses"]
+reason = "Forwarding opens upstream exchanges and reads catalog data through the provider port"
+
+[[link]]
+from = "console"
+to = "storage/contract"
+kinds = ["uses"]
+reason = "Console use cases read and write members, tokens, teams, policies, and usage through the storage port"
+
+[[link]]
+from = "console"
+to = "upstream/contract"
+kinds = ["uses"]
+reason = "Console use cases read the live model catalog and upstream meters through the provider port"
+
+[[link]]
+from = "kernel"
+to = "pipeline/core"
+kinds = ["uses"]
+reason = "Metering consumes usage observations produced by egress transforms"
+
+[[link]]
+from = "app"
+to = "edge/http"
+kinds = ["uses"]
+reason = "The composition root serves the inference and admin HTTP edge"
+
+[[link]]
+from = "app"
+to = "edge/forward"
+kinds = ["uses"]
+reason = "The composition root constructs the inference forwarding service"
+
+[[link]]
+from = "app"
+to = "edge/admin"
+kinds = ["uses"]
+reason = "The composition root constructs the machine admin service"
+
+[[link]]
+from = "app"
+to = "console/web"
+kinds = ["uses"]
+reason = "The composition root serves the web console"
+
+[[link]]
+from = "app"
+to = "console/clerk"
+kinds = ["uses"]
+reason = "The composition root selects Clerk for console identity"
+
+[[link]]
+from = "app"
+to = "storage/inmem"
+kinds = ["uses"]
+reason = "The v1 composition root selects the in-memory storage adapter"
+
+[[link]]
+from = "app"
+to = "storage/contract"
+kinds = ["uses"]
+reason = "The composition root passes storage through port types"
+
+[[link]]
+from = "app"
+to = "upstream/opencode-go"
+kinds = ["uses"]
+reason = "The composition root selects the opencode-go upstream adapter"
+
+[[link]]
+from = "app"
+to = "upstream/contract"
+kinds = ["uses"]
+reason = "The composition root passes upstream clients through port types"
+
+[[link]]
+from = "proxy"
+to = "app"
+kinds = ["uses"]
+reason = "The proxy binary boots the application library"
+
+[[complexity]]
+bricks = "tag:kit"
+cognitive = 15
+nesting = 4
+
+[[complexity]]
+bricks = "tag:feature"
+cognitive = 10
+nesting = 3
+
+[[complexity]]
+bricks = "tag:adapter"
+cognitive = 8
+nesting = 3
+
+[[complexity]]
+bricks = "tag:app"
+cognitive = 5
+lines = 60
+
+[[complexity]]
+bricks = "tag:bin"
+cognitive = 3
+lines = 20

@@ -1,0 +1,38 @@
+exports = ["keypool", "metering", "quota", "accounts"]
+[[brick]]
+name = "keypool"
+members = ["path:keypool/"]
+tags = ["kit"]
+desc = "Sticky upstream-key selection, cooldown, and failover state machine"
+independent = true
+
+[[brick]]
+name = "metering"
+members = ["path:metering/"]
+tags = ["kit"]
+desc = "Usage extraction, normalization, and append-only usage record model"
+
+[[brick]]
+name = "quota"
+members = ["path:quota/"]
+tags = ["kit"]
+desc = "Quota dimensions, policies, virtual composition, and enforcement"
+independent = true
+
+[[brick]]
+name = "accounts"
+members = ["path:accounts/"]
+tags = ["kit"]
+desc = "Member, downstream-token, team, and role invariants"
+independent = true
+
+[[rule]]
+from = "accounts"
+to = "quota"
+reason = "Account and team entities carry quota policies as values"
+
+[[link]]
+from = "accounts"
+to = "quota"
+kinds = ["uses"]
+reason = "Member and team entities store quota policies"

@@ -1,0 +1,13 @@
+exports = ["contract", "inmem"]
+[[brick]]
+name = "contract"
+members = ["path:contract/"]
+tags = ["contract"]
+desc = "Hexagonal storage ports for accounts, usage, quota, and upstream keys"
+independent = true
+
+[[brick]]
+name = "inmem"
+members = ["path:inmem/"]
+tags = ["adapter"]
+desc = "In-memory storage adapter for bootstrap and contract tests"

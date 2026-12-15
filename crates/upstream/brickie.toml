@@ -1,0 +1,13 @@
+exports = ["contract", "opencode-go"]
+[[brick]]
+name = "contract"
+members = ["path:contract/"]
+tags = ["contract"]
+desc = "Provider-neutral upstream streaming, catalog, and meter ports"
+independent = true
+
+[[brick]]
+name = "opencode-go"
+members = ["path:opencode-go/"]
+tags = ["adapter"]
+desc = "opencode-go upstream HTTP adapter"

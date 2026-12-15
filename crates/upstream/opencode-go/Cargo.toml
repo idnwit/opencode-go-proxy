@@ -1,0 +1,8 @@
+[package]
+name = "ocp-upstream-opencode-go"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ocp-upstream-contract = { path = "../../../crates/upstream/contract" }

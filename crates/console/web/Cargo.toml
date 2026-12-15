@@ -1,0 +1,10 @@
+[package]
+name = "ocp-console-web"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ocp-console-usecases = { path = "../../../crates/console/usecases" }
+ocp-storage-contract = { path = "../../../crates/storage/contract" }
+ocp-upstream-contract = { path = "../../../crates/upstream/contract" }

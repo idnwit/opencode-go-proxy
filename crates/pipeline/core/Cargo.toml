@@ -1,0 +1,8 @@
+[package]
+name = "ocp-pipeline-core"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+

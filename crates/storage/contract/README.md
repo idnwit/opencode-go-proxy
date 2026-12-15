@@ -1,0 +1,111 @@
+# Storage contract
+
+Hexagonal storage ports for accounts, usage, quota, and upstream keys.
+
+## Quick start
+
+Implement the narrow store traits for a persistence backend. The public interface is a typed skeleton in this revision; behavior is intentionally unimplemented.
+
+## Mock implementation
+
+A canned stub store implementing all four ports: reads return empty results, writes succeed and drop the data. Simpler than the in-memory adapter; useful when a consumer only needs the ports to exist.
+
+```rust
+use ocp_kernel_accounts::{
+    DownstreamKeyId, DownstreamToken, Member, Team, TeamId, TeamMembership, TokenHash, UserId,
+};
+use ocp_kernel_keypool::KeyId;
+use ocp_kernel_metering::UsageRecord;
+use ocp_kernel_quota::QuotaPolicy;
+use ocp_storage_contract::{
+    AccountStore, KeyPoolStore, QuotaStore, StorageError, StoredUpstreamKey, UsageAggregate,
+    UsageQuery, UsageStore,
+};
+
+/// A fixed-value store: every read is empty, every write is a no-op success.
+pub struct StubStore;
+
+impl AccountStore for StubStore {
+    async fn find_token(
+        &self,
+        _hash: &TokenHash,
+    ) -> Result<Option<(Member, DownstreamToken)>, StorageError> {
+        Ok(None)
+    }
+    async fn upsert_member(&self, _member: &Member) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn create_token(&self, _token: &DownstreamToken) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn revoke_token(&self, _id: &DownstreamKeyId) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn list_tokens(&self, _owner: &UserId) -> Result<Vec<DownstreamToken>, StorageError> {
+        Ok(vec![])
+    }
+    async fn touch_token(&self, _id: &DownstreamKeyId, _used_at_unix: u64) -> Result<(), StorageError> {
+        Ok(())
+    }
+}
+
+impl UsageStore for StubStore {
+    async fn append_usage(&self, _record: UsageRecord) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn query_usage(&self, _query: &UsageQuery) -> Result<Vec<UsageAggregate>, StorageError> {
+        Ok(vec![])
+    }
+    async fn member_usage(
+        &self,
+        _user: &UserId,
+        _limit: usize,
+    ) -> Result<Vec<UsageRecord>, StorageError> {
+        Ok(vec![])
+    }
+}
+
+impl QuotaStore for StubStore {
+    async fn private_policy(&self, _user: &UserId) -> Result<Option<QuotaPolicy>, StorageError> {
+        Ok(None)
+    }
+    async fn set_private_policy(
+        &self,
+        _user: &UserId,
+        _policy: Option<QuotaPolicy>,
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn team_policies_for_member(
+        &self,
+        _user: &UserId,
+    ) -> Result<Vec<QuotaPolicy>, StorageError> {
+        Ok(vec![])
+    }
+    async fn upsert_team(&self, _team: &Team) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn upsert_membership(&self, _membership: &TeamMembership) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn remove_membership(&self, _team: &TeamId, _user: &UserId) -> Result<(), StorageError> {
+        Ok(())
+    }
+}
+
+impl KeyPoolStore for StubStore {
+    async fn list_upstream_keys(&self) -> Result<Vec<StoredUpstreamKey>, StorageError> {
+        Ok(vec![])
+    }
+    async fn upsert_upstream_key(&self, _key: &StoredUpstreamKey) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn set_upstream_key_enabled(
+        &self,
+        _id: &KeyId,
+        _enabled: bool,
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+}
+```

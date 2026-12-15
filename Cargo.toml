@@ -1,6 +1,28 @@
-[package]
-name = "opencode-go-proxy"
+[workspace]
+resolver = "3"
+members = [
+    "bins/proxy",
+    "crates/app",
+    "crates/console/clerk",
+    "crates/console/usecases",
+    "crates/console/web",
+    "crates/edge/admin",
+    "crates/edge/api",
+    "crates/edge/forward",
+    "crates/edge/http",
+    "crates/kernel/accounts",
+    "crates/kernel/keypool",
+    "crates/kernel/metering",
+    "crates/kernel/quota",
+    "crates/pipeline/core",
+    "crates/pipeline/frames",
+    "crates/pipeline/transforms",
+    "crates/storage/contract",
+    "crates/storage/inmem",
+    "crates/upstream/contract",
+    "crates/upstream/opencode-go",
+]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
-
-[dependencies]

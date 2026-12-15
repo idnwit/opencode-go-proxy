@@ -1,0 +1,8 @@
+[package]
+name = "ocp-upstream-contract"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+

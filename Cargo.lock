@@ -3,5 +3,228 @@
 version = 4
 
 [[package]]
+name = "ocp-app"
+version = "0.1.0"
+dependencies = [
+ "ocp-console-clerk",
+ "ocp-console-web",
+ "ocp-edge-admin",
+ "ocp-edge-forward",
+ "ocp-edge-http",
+ "ocp-storage-contract",
+ "ocp-storage-inmem",
+ "ocp-upstream-contract",
+ "ocp-upstream-opencode-go",
+]
+
+[[package]]
+name = "ocp-console-clerk"
+version = "0.1.0"
+dependencies = [
+ "ocp-console-usecases",
+]
+
+[[package]]
+name = "ocp-console-usecases"
+version = "0.1.0"
+dependencies = [
+ "ocp-kernel-accounts",
+ "ocp-kernel-keypool",
+ "ocp-kernel-metering",
+ "ocp-kernel-quota",
+ "ocp-storage-contract",
+ "ocp-upstream-contract",
+]
+
+[[package]]
+name = "ocp-console-web"
+version = "0.1.0"
+dependencies = [
+ "ocp-console-usecases",
+ "ocp-storage-contract",
+ "ocp-upstream-contract",
+]
+
+[[package]]
+name = "ocp-edge-admin"
+version = "0.1.0"
+dependencies = [
+ "ocp-edge-api",
+ "ocp-storage-contract",
+]
+
+[[package]]
+name = "ocp-edge-api"
+version = "0.1.0"
+dependencies = [
+ "ocp-pipeline-core",
+ "serde",
+]
+
+[[package]]
+name = "ocp-edge-forward"
+version = "0.1.0"
+dependencies = [
+ "ocp-edge-api",
+ "ocp-kernel-accounts",
+ "ocp-kernel-keypool",
+ "ocp-kernel-metering",
+ "ocp-kernel-quota",
+ "ocp-pipeline-core",
+ "ocp-pipeline-transforms",
+ "ocp-storage-contract",
+ "ocp-upstream-contract",
+]
+
+[[package]]
+name = "ocp-edge-http"
+version = "0.1.0"
+dependencies = [
+ "ocp-edge-api",
+]
+
+[[package]]
+name = "ocp-kernel-accounts"
+version = "0.1.0"
+dependencies = [
+ "ocp-kernel-quota",
+]
+
+[[package]]
+name = "ocp-kernel-keypool"
+version = "0.1.0"
+
+[[package]]
+name = "ocp-kernel-metering"
+version = "0.1.0"
+dependencies = [
+ "ocp-kernel-accounts",
+ "ocp-kernel-keypool",
+ "ocp-pipeline-core",
+]
+
+[[package]]
+name = "ocp-kernel-quota"
+version = "0.1.0"
+
+[[package]]
+name = "ocp-pipeline-core"
+version = "0.1.0"
+
+[[package]]
+name = "ocp-pipeline-frames"
+version = "0.1.0"
+dependencies = [
+ "ocp-pipeline-core",
+]
+
+[[package]]
+name = "ocp-pipeline-transforms"
+version = "0.1.0"
+dependencies = [
+ "ocp-pipeline-core",
+]
+
+[[package]]
+name = "ocp-storage-contract"
+version = "0.1.0"
+dependencies = [
+ "ocp-kernel-accounts",
+ "ocp-kernel-keypool",
+ "ocp-kernel-metering",
+ "ocp-kernel-quota",
+]
+
+[[package]]
+name = "ocp-storage-inmem"
+version = "0.1.0"
+dependencies = [
+ "ocp-kernel-accounts",
+ "ocp-kernel-keypool",
+ "ocp-kernel-metering",
+ "ocp-kernel-quota",
+ "ocp-storage-contract",
+]
+
+[[package]]
+name = "ocp-upstream-contract"
+version = "0.1.0"
+
+[[package]]
+name = "ocp-upstream-opencode-go"
+version = "0.1.0"
+dependencies = [
+ "ocp-upstream-contract",
+]
+
+[[package]]
 name = "opencode-go-proxy"
 version = "0.1.0"
+dependencies = [
+ "ocp-app",
+]
+
+[[package]]
+name = "proc-macro2"
+version = "1.0.107"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+dependencies = [
+ "unicode-ident",
+]
+
+[[package]]
+name = "quote"
+version = "1.0.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
+dependencies = [
+ "proc-macro2",
+]
+
+[[package]]
+name = "serde"
+version = "1.0.230"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
+dependencies = [
+ "serde_core",
+ "serde_derive",
+]
+
+[[package]]
+name = "serde_core"
+version = "1.0.230"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
+dependencies = [
+ "serde_derive",
+]
+
+[[package]]
+name = "serde_derive"
+version = "1.0.230"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+]
+
+[[package]]
+name = "syn"
+version = "3.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "unicode-ident",
+]
+
+[[package]]
+name = "unicode-ident"
+version = "1.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"

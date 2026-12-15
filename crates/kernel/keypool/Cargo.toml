@@ -1,0 +1,8 @@
+[package]
+name = "ocp-kernel-keypool"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+

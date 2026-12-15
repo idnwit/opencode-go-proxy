@@ -1,0 +1,19 @@
+exports = ["core", "frames", "transforms"]
+[[brick]]
+name = "core"
+members = ["path:core/"]
+tags = ["contract"]
+desc = "Frame, action, transform, and usage-observation contracts"
+independent = true
+
+[[brick]]
+name = "frames"
+members = ["path:frames/"]
+tags = ["engine"]
+desc = "Sans-I/O transport frame reader state machines"
+
+[[brick]]
+name = "transforms"
+members = ["path:transforms/"]
+tags = ["engine"]
+desc = "Pure ingress rewrite and egress metering transforms"

@@ -1,0 +1,40 @@
+exports = ["web", "clerk"]
+[[brick]]
+name = "usecases"
+members = ["path:usecases/"]
+tags = ["service"]
+desc = "Console member/admin operations, view models, and identity ports"
+
+[[brick]]
+name = "web"
+members = ["path:web/"]
+tags = ["transport"]
+desc = "Server-rendered htmx console HTTP adapter"
+
+[[brick]]
+name = "clerk"
+members = ["path:clerk/"]
+tags = ["adapter"]
+desc = "Clerk session verification and identity-directory adapter"
+
+[[rule]]
+from = "web"
+to = "usecases"
+reason = "Console transport renders use-case view models"
+
+[[rule]]
+from = "clerk"
+to = "usecases"
+reason = "Clerk implements the console identity port"
+
+[[link]]
+from = "web"
+to = "usecases"
+kinds = ["uses"]
+reason = "Console routes render use-case view models and invoke operations"
+
+[[link]]
+from = "clerk"
+to = "usecases"
+kinds = ["uses", "implements"]
+reason = "Clerk implements and uses the console identity port"

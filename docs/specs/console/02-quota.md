@@ -35,7 +35,7 @@ Dimension-wise, for each of `tokens.total`, `tokens.models.<id>`, `cost.total`, 
 Cost dimensions measure the upstream-reported cost normalized to micro-USD — see `../../core/04-metering.md`. opencode-go reports cost on every response, so no proxy-side price computation exists in v1.
 
 1. Composition is additive over face values; there are no overrides, and other members' usage never enters the computation.
-2. A member with no source carrying any finite dimension is unmetered for enforcement but still metered for stats.
+2. A member with zero quota sources is fully blocked — every request rejects. A member with sources that carry no finite dimension (all unlimited or empty) is unmetered for enforcement but still metered for stats.
 3. The virtual quota is derived, never stored; it is recomputed from sources on every check. `TBD: cache invalidation budget — 5 s as before?`
 
 ## Enforcement
