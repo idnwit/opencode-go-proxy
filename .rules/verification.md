@@ -25,6 +25,13 @@ How we prove protocol, streaming, and state code correct. Applies to the compone
 | Config loading | Invalid config fails closed. Secret fields redact in debug output. Unknown fields behavior is explicit | table tests, snapshot tests without secrets | first config loader |
 | No shared mutable state | No forbidden lock or unbounded channel in project code | clippy configuration and review | always after workspace lints land |
 
+## Test evidence in READMEs
+
+- Every crate README carries a `## Tested behaviors` section once the crate has tests.
+- The section lists representative test cases in one line each — behavior names, not test function names — grouped by theme when long. Aim for 5-12 lines: proof coverage at a glance, not an exhaustive index.
+- Update it in the same commit as the tests it describes. A test that cannot be named in one honest line is too vague — split or rename it.
+- Reviewers read this section first to judge what the crate proves and what it does not.
+
 ## CI
 
 - Tests must run without network access to real providers.
