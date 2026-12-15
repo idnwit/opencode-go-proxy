@@ -1,0 +1,73 @@
+//! `QuotaStore` implementation: private policies, teams, memberships.
+
+use ocp_kernel_accounts::{Team, TeamId, TeamMembership, UserId};
+use ocp_kernel_quota::QuotaPolicy;
+use ocp_storage_contract::{QuotaStore, StorageError};
+
+use crate::{InMemoryStorage, rebuild};
+
+impl QuotaStore for InMemoryStorage {
+    async fn private_policy(&self, user: &UserId) -> Result<Option<QuotaPolicy>, StorageError> {
+        let state = self.read()?;
+        Ok(state.private_policies.get(user).map(rebuild::policy))
+    }
+
+    async fn set_private_policy(
+        &self,
+        user: &UserId,
+        policy: Option<QuotaPolicy>,
+    ) -> Result<(), StorageError> {
+        let mut state = self.write()?;
+        match policy {
+            Some(policy) => {
+                state
+                    .private_policies
+                    .insert(user.clone(), rebuild::policy(&policy));
+            }
+            None => {
+                state.private_policies.remove(user);
+            }
+        }
+        Ok(())
+    }
+
+    async fn team_policies_for_member(
+        &self,
+        user: &UserId,
+    ) -> Result<Vec<QuotaPolicy>, StorageError> {
+        let state = self.read()?;
+        Ok(state
+            .teams
+            .values()
+            .filter(|team| {
+                state
+                    .memberships
+                    .contains(&(team.id().clone(), user.clone()))
+            })
+            .map(|team| rebuild::policy(team.policy()))
+            .collect())
+    }
+
+    async fn upsert_team(&self, team: &Team) -> Result<(), StorageError> {
+        let copy = rebuild::team(team)?;
+        self.write()?.teams.insert(copy.id().clone(), copy);
+        Ok(())
+    }
+
+    async fn upsert_membership(&self, membership: &TeamMembership) -> Result<(), StorageError> {
+        self.write()?
+            .memberships
+            .insert((membership.team_id().clone(), membership.user_id().clone()));
+        Ok(())
+    }
+
+    async fn remove_membership(&self, team: &TeamId, user: &UserId) -> Result<(), StorageError> {
+        let mut state = self.write()?;
+        let removed = state.memberships.remove(&(team.clone(), user.clone()));
+        if removed {
+            Ok(())
+        } else {
+            Err(StorageError::NotFound)
+        }
+    }
+}

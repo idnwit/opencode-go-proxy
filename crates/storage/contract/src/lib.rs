@@ -96,8 +96,15 @@ impl UsageQuery {
         to_unix_ms: u64,
         group: UsageGroup,
     ) -> Result<Self, StorageError> {
-        let _ = (user_id, from_unix_ms, to_unix_ms, group);
-        todo!()
+        if from_unix_ms >= to_unix_ms {
+            return Err(StorageError::InvalidInput);
+        }
+        Ok(Self {
+            user_id,
+            from_unix_ms,
+            to_unix_ms,
+            group,
+        })
     }
 
     /// Returns the optional member filter.
