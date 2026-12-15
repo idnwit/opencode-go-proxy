@@ -39,6 +39,8 @@ The forwarding lifecycle of one request:
 - The exchange itself is the single owner of upstream stream state: `&mut` on
   `next_chunk`, consumed by `cancel`. No pump task exists, which also keeps the
   crate free of `Send`-unprovable generic async-trait futures.
+- `pool_status` and `set_pool_enabled` are the narrow synchronous inspection
+  surface used by the composition root for machine-admin pool wiring.
 
 ### Usage finalization and the usage sink
 
