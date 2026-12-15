@@ -1,0 +1,445 @@
+//! Rule-named tests for the key-pool state machine (docs/specs/core/02-key-pool.md).
+
+use crate::*;
+
+fn keys(names: &[&str]) -> Vec<KeyId> {
+    names.iter().map(|n| KeyId::new(*n)).collect()
+}
+
+fn pool3() -> KeyPool {
+    KeyPool::new(keys(&["a", "b", "c"]))
+}
+
+fn session(name: &str) -> SessionId {
+    SessionId::new(name)
+}
+
+fn select_key(pool: &mut KeyPool, sess: &str, now: u64) -> String {
+    pool.select(&session(sess), now)
+        .expect("select")
+        .key_id()
+        .as_str()
+        .to_owned()
+}
+
+// ---- Round-robin selection ----
+
+#[test]
+fn new_sessions_rotate_round_robin_in_order() {
+    let mut pool = pool3();
+    assert_eq!(select_key(&mut pool, "s1", 0), "a");
+    assert_eq!(select_key(&mut pool, "s2", 0), "b");
+    assert_eq!(select_key(&mut pool, "s3", 0), "c");
+    assert_eq!(select_key(&mut pool, "s4", 0), "a");
+}
+
+#[test]
+fn round_robin_is_fair_over_many_sessions() {
+    let mut pool = pool3();
+    let mut counts = [0usize; 3];
+    for i in 0..99 {
+        let name = format!("s{i}");
+        let got = select_key(&mut pool, &name, 0);
+        let idx = match got.as_str() {
+            "a" => 0,
+            "b" => 1,
+            "c" => 2,
+            other => panic!("unexpected key {other}"),
+        };
+        counts[idx] += 1;
+    }
+    assert_eq!(counts, [33, 33, 33], "fair rotation");
+}
+
+// ---- Stickiness ----
+
+#[test]
+fn sticky_session_reuses_same_key_without_advancing_rotation() {
+    let mut pool = pool3();
+    let first = select_key(&mut pool, "s1", 0);
+    for t in 1..10 {
+        assert_eq!(select_key(&mut pool, "s1", t), first, "sticky at t={t}");
+    }
+    // A different session continues round-robin where the first pick left off.
+    assert_eq!(select_key(&mut pool, "s2", 10), "b");
+}
+
+#[test]
+fn one_session_maps_to_at_most_one_key_at_a_time() {
+    let mut pool = pool3();
+    let first = select_key(&mut pool, "s1", 0);
+    let moved = pool
+        .failover(
+            &session("s1"),
+            &KeyId::new(first.clone()),
+            FailureKind::RateLimited,
+            1,
+        )
+        .expect("failover")
+        .key_id()
+        .as_str()
+        .to_owned();
+    assert_ne!(first, moved);
+    for t in 2..10 {
+        assert_eq!(
+            select_key(&mut pool, "s1", t),
+            moved,
+            "single mapping after failover"
+        );
+    }
+}
+
+#[test]
+fn sticky_mapping_expires_after_ttl_without_requests() {
+    let mut pool = pool3();
+    assert_eq!(select_key(&mut pool, "s1", 0), "a");
+    // Still sticky just inside the TTL.
+    assert_eq!(
+        select_key(&mut pool, "s1", STICKY_SESSION_TTL_SECS - 1),
+        "a"
+    );
+    // One full TTL after the last touch, the mapping is gone and RR picks next.
+    let t = (STICKY_SESSION_TTL_SECS - 1) + STICKY_SESSION_TTL_SECS;
+    assert_eq!(select_key(&mut pool, "s1", t), "b");
+}
+
+#[test]
+fn sticky_refreshes_last_seen_on_each_request() {
+    let mut pool = pool3();
+    assert_eq!(select_key(&mut pool, "s1", 0), "a");
+    // Keep touching just before expiry; never lapses.
+    let mut t = 0;
+    for _ in 0..5 {
+        t += STICKY_SESSION_TTL_SECS - 1;
+        assert_eq!(select_key(&mut pool, "s1", t), "a", "refreshed at {t}");
+    }
+}
+
+#[test]
+fn sticky_key_in_cooldown_rebinds_to_active_key() {
+    let mut pool = pool3();
+    assert_eq!(select_key(&mut pool, "s1", 0), "a");
+    assert_eq!(select_key(&mut pool, "s2", 0), "b");
+    // Knock key a into cooldown via an unrelated failover report.
+    pool.failover(
+        &session("sx"),
+        &KeyId::new("a"),
+        FailureKind::RateLimited,
+        1,
+    )
+    .expect("failover");
+    // s1's sticky key is in cooldown: select must rebind to an active key.
+    let rebound = select_key(&mut pool, "s1", 2);
+    assert_ne!(rebound, "a", "must not select cooling key");
+    // And the new mapping sticks.
+    assert_eq!(select_key(&mut pool, "s1", 3), rebound);
+}
+
+// ---- Failover and cooldowns ----
+
+#[test]
+fn failover_restickies_session_to_next_active_key_immediately() {
+    let mut pool = pool3();
+    assert_eq!(select_key(&mut pool, "s1", 0), "a");
+    let sel = pool
+        .failover(
+            &session("s1"),
+            &KeyId::new("a"),
+            FailureKind::RateLimited,
+            1,
+        )
+        .expect("failover");
+    assert!(sel.failover(), "flagged as failover");
+    assert_eq!(sel.key_id().as_str(), "b");
+    assert_eq!(
+        select_key(&mut pool, "s1", 2),
+        "b",
+        "sticky moved immediately"
+    );
+}
+
+#[test]
+fn rate_limit_cooldown_last_300_seconds() {
+    let mut pool = pool3();
+    pool.failover(
+        &session("sx"),
+        &KeyId::new("a"),
+        FailureKind::RateLimited,
+        100,
+    )
+    .expect("failover");
+    let during = pool
+        .status(&KeyId::new("a"), 100 + RATE_LIMIT_COOLDOWN_SECS - 1)
+        .expect("status");
+    assert_eq!(
+        during.lifecycle(),
+        KeyLifecycle::Cooldown,
+        "still cooling at +299"
+    );
+    let after = pool
+        .status(&KeyId::new("a"), 100 + RATE_LIMIT_COOLDOWN_SECS)
+        .expect("status");
+    assert_eq!(
+        after.lifecycle(),
+        KeyLifecycle::Active,
+        "active again at +300"
+    );
+}
+
+#[test]
+fn server_error_cooldown_last_60_seconds() {
+    let mut pool = pool3();
+    pool.failover(
+        &session("sx"),
+        &KeyId::new("a"),
+        FailureKind::ServerError,
+        100,
+    )
+    .expect("failover");
+    let during = pool.status(&KeyId::new("a"), 159).expect("status");
+    assert_eq!(during.lifecycle(), KeyLifecycle::Cooldown);
+    let after = pool.status(&KeyId::new("a"), 160).expect("status");
+    assert_eq!(after.lifecycle(), KeyLifecycle::Active);
+}
+
+#[test]
+fn network_error_cooldown_last_60_seconds() {
+    let mut pool = pool3();
+    pool.failover(&session("sx"), &KeyId::new("a"), FailureKind::Network, 0)
+        .expect("failover");
+    assert_eq!(
+        pool.status(&KeyId::new("a"), FAILURE_COOLDOWN_SECS - 1)
+            .expect("status")
+            .lifecycle(),
+        KeyLifecycle::Cooldown
+    );
+    assert_eq!(
+        pool.status(&KeyId::new("a"), FAILURE_COOLDOWN_SECS)
+            .expect("status")
+            .lifecycle(),
+        KeyLifecycle::Active
+    );
+}
+
+#[test]
+fn cooling_key_receives_no_new_sessions_until_expiry() {
+    let mut pool = KeyPool::new(keys(&["a", "b"]));
+    pool.failover(
+        &session("sx"),
+        &KeyId::new("a"),
+        FailureKind::ServerError,
+        0,
+    )
+    .expect("failover");
+    for i in 0..5 {
+        let name = format!("n{i}");
+        assert_eq!(select_key(&mut pool, &name, 1), "b", "cooling key skipped");
+    }
+    // After expiry, rotation uses both keys again.
+    let seen: Vec<String> = (0..4)
+        .map(|i| select_key(&mut pool, &format!("post{i}"), FAILURE_COOLDOWN_SECS + 1))
+        .collect();
+    assert!(
+        seen.iter().any(|k| k == "a"),
+        "key a back in rotation: {seen:?}"
+    );
+}
+
+#[test]
+fn invalid_credential_disables_key_until_admin_enables() {
+    let mut pool = pool3();
+    pool.failover(
+        &session("sx"),
+        &KeyId::new("a"),
+        FailureKind::InvalidCredential,
+        0,
+    )
+    .expect("failover");
+    assert_eq!(
+        pool.status(&KeyId::new("a"), 999_999)
+            .expect("status")
+            .lifecycle(),
+        KeyLifecycle::Disabled,
+        "never recovers on its own"
+    );
+    for i in 0..6 {
+        assert_ne!(select_key(&mut pool, &format!("s{i}"), 1), "a");
+    }
+    pool.set_enabled(&KeyId::new("a"), true).expect("enable");
+    assert_eq!(
+        pool.status(&KeyId::new("a"), 1_000_000)
+            .expect("status")
+            .lifecycle(),
+        KeyLifecycle::Active
+    );
+}
+
+// ---- Admin enable/disable ----
+
+#[test]
+fn disabled_key_receives_no_traffic() {
+    let mut pool = pool3();
+    pool.set_enabled(&KeyId::new("a"), false).expect("disable");
+    assert_eq!(
+        pool.status(&KeyId::new("a"), 0)
+            .expect("status")
+            .lifecycle(),
+        KeyLifecycle::Disabled
+    );
+    for i in 0..8 {
+        assert_ne!(select_key(&mut pool, &format!("s{i}"), 0), "a");
+    }
+}
+
+#[test]
+fn admin_enable_restores_disabled_key_to_rotation() {
+    let mut pool = KeyPool::new(keys(&["a", "b"]));
+    pool.set_enabled(&KeyId::new("a"), false).expect("disable");
+    pool.set_enabled(&KeyId::new("a"), true).expect("enable");
+    let seen: Vec<String> = (0..4)
+        .map(|i| select_key(&mut pool, &format!("s{i}"), 0))
+        .collect();
+    assert!(seen.iter().any(|k| k == "a"), "key a in rotation: {seen:?}");
+}
+
+// ---- Exhaustion ----
+
+#[test]
+fn pool_exhausted_when_no_keys_configured() {
+    let mut pool = KeyPool::new(vec![]);
+    assert_eq!(
+        pool.select(&session("s1"), 0).expect_err("empty pool"),
+        KeyPoolError::PoolExhausted
+    );
+}
+
+#[test]
+fn pool_exhausted_when_all_keys_ineligible() {
+    let mut pool = KeyPool::new(keys(&["a"]));
+    pool.set_enabled(&KeyId::new("a"), false).expect("disable");
+    assert_eq!(
+        pool.select(&session("s1"), 0).expect_err("all disabled"),
+        KeyPoolError::PoolExhausted
+    );
+}
+
+#[test]
+fn failover_marks_failure_even_when_pool_exhausted() {
+    let mut pool = KeyPool::new(keys(&["a"]));
+    let err = pool
+        .failover(
+            &session("s1"),
+            &KeyId::new("a"),
+            FailureKind::RateLimited,
+            0,
+        )
+        .expect_err("no other key");
+    assert_eq!(err, KeyPoolError::PoolExhausted);
+    // The failure state was still recorded.
+    assert_eq!(
+        pool.status(&KeyId::new("a"), 1)
+            .expect("status")
+            .lifecycle(),
+        KeyLifecycle::Cooldown
+    );
+}
+
+// ---- Quota awareness ----
+
+fn metered(status: MeterStatus, observed_at: u64) -> UpstreamMeters {
+    let snap = MeterSnapshot::new(status, 100, 0, observed_at);
+    UpstreamMeters::new(Some(snap.clone()), None, Some(snap))
+}
+
+#[test]
+fn round_robin_skips_rate_limited_meter() {
+    let mut pool = KeyPool::new(keys(&["a", "b"]));
+    pool.update_meters(&KeyId::new("a"), metered(MeterStatus::RateLimited, 0), 0)
+        .expect("meters");
+    for i in 0..4 {
+        assert_eq!(
+            select_key(&mut pool, &format!("s{i}"), 1),
+            "b",
+            "metered key skipped"
+        );
+    }
+}
+
+#[test]
+fn meter_older_than_600_seconds_is_stale_and_ignored() {
+    let mut pool = KeyPool::new(keys(&["a", "b"]));
+    pool.update_meters(&KeyId::new("a"), metered(MeterStatus::RateLimited, 0), 0)
+        .expect("meters");
+    let now = 601;
+    let seen: Vec<String> = (0..4)
+        .map(|i| select_key(&mut pool, &format!("s{i}"), now))
+        .collect();
+    assert!(
+        seen.iter().any(|k| k == "a"),
+        "stale meter ignored: {seen:?}"
+    );
+}
+
+#[test]
+fn healthy_meter_does_not_skip_key() {
+    let mut pool = KeyPool::new(keys(&["a", "b"]));
+    pool.update_meters(&KeyId::new("a"), metered(MeterStatus::Ok, 0), 0)
+        .expect("meters");
+    assert_eq!(select_key(&mut pool, "s1", 1), "a");
+}
+
+// ---- Unknown keys and error codes ----
+
+#[test]
+fn unknown_key_operations_error() {
+    let mut pool = pool3();
+    let unknown = KeyId::new("nope");
+    assert_eq!(
+        pool.failover(&session("s"), &unknown, FailureKind::Network, 0)
+            .expect_err("failover"),
+        KeyPoolError::UnknownKey
+    );
+    assert_eq!(
+        pool.update_meters(&unknown, metered(MeterStatus::Ok, 0), 0)
+            .expect_err("meters"),
+        KeyPoolError::UnknownKey
+    );
+    assert_eq!(
+        pool.set_enabled(&unknown, false).expect_err("enable"),
+        KeyPoolError::UnknownKey
+    );
+    assert_eq!(
+        pool.status(&unknown, 0).expect_err("status"),
+        KeyPoolError::UnknownKey
+    );
+}
+
+#[test]
+fn error_codes_are_stable() {
+    assert_eq!(KeyPoolError::PoolExhausted.code(), "pool_exhausted");
+    assert_eq!(KeyPoolError::UnknownKey.code(), "unknown_upstream_key");
+}
+
+// ---- Status reporting ----
+
+#[test]
+fn status_reports_sticky_session_count() {
+    let mut pool = pool3();
+    select_key(&mut pool, "s1", 0);
+    select_key(&mut pool, "s2", 0);
+    select_key(&mut pool, "s3", 0);
+    let a = pool.status(&KeyId::new("a"), 1).expect("status");
+    assert_eq!(a.sticky_sessions(), 1, "one sticky on key a");
+    // After expiry, the count drops.
+    let a = pool
+        .status(&KeyId::new("a"), STICKY_SESSION_TTL_SECS + 1)
+        .expect("status");
+    assert_eq!(a.sticky_sessions(), 0, "expired stickies not counted");
+}
+
+#[test]
+fn key_selection_reports_failover_flag() {
+    let mut pool = pool3();
+    let first = pool.select(&session("s1"), 0).expect("select");
+    assert!(!first.failover(), "plain select is not a failover");
+}

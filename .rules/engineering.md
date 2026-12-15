@@ -14,6 +14,13 @@
 - Use plain `cargo` in CI. Locally, `cargo gc` may be used if installed to prune build artifacts.
 - Lints live in `Cargo.toml` or workspace lints once the workspace exists. Never weaken them to pass.
 
+### Files and modules
+
+- One `.rs` file carries one responsibility; target under 300 lines, hard ceiling 500.
+- A file approaching the ceiling is split by abstraction, never arbitrarily: types in `types.rs`, the state machine in `machine.rs`, tests in `tests.rs` or a `tests/` module.
+- Modules stay small and independent; a module needing "and" to describe its job is two modules.
+- Re-exports gather at the crate root; deep module paths are internal structure, not public API.
+
 ### Types
 
 - Invariant types have private fields and validated constructors. No `pub` fields on wire or state types.

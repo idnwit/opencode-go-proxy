@@ -1,8 +1,16 @@
 #![doc = include_str!("../README.md")]
 
+mod cost;
+mod record;
+#[cfg(test)]
+mod tests;
+
 use ocp_kernel_accounts::{DownstreamKeyId, UserId};
 use ocp_kernel_keypool::{KeyId, SessionId};
-use ocp_pipeline_core::{ObservedCost, ProtocolFamily, UsageObservation};
+use ocp_pipeline_core::ProtocolFamily;
+
+pub use cost::normalize_cost;
+pub use record::record_from_observation;
 
 /// Integer micro-USD; floating point never enters metering or quota paths.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -213,28 +221,10 @@ impl UsageRecord {
     }
 }
 
-/// Normalizes the exact upstream decimal cost representation to integer micro-USD.
-pub fn normalize_cost(cost: &ObservedCost) -> Result<MicroUsd, MeteringError> {
-    let _ = cost;
-    todo!()
-}
-
-/// Builds exactly one append-only record from one terminal usage observation.
-pub fn record_from_observation(
-    id: UsageRecordId,
-    observation: &UsageObservation,
-    attribution: Attribution,
-    timing: RequestTiming,
-    status: UsageStatus,
-) -> Result<UsageRecord, MeteringError> {
-    let _ = (id, observation, attribution, timing, status);
-    todo!()
-}
-
 /// Metering validation and normalization failures.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MeteringError {
-    /// The upstream cost decimal cannot be represented exactly as micro-USD.
+    /// The upstream cost decimal is negative, malformed, or overflows micro-USD.
     InvalidCost,
     /// A required attribution or usage field is absent.
     MissingField,

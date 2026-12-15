@@ -1,6 +1,12 @@
 #![doc = include_str!("../README.md")]
 
-use ocp_pipeline_core::Frame;
+mod machine;
+
+#[cfg(test)]
+mod tests;
+
+use machine::{SseSplitter, chunk_bounds};
+use ocp_pipeline_core::{BodyChunk, Frame};
 
 /// The transport framing mode selected for one response body.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -12,9 +18,14 @@ pub enum FrameDecoderMode {
 }
 
 /// A sans-I/O decoder that turns ordered bytes into ordered frames.
+///
+/// The decoder is synchronous and pure: feed bytes with [`FrameDecoder::accept`],
+/// collect completed frames, and call [`FrameDecoder::finish`] at end of input.
+/// It never performs I/O, never blocks, and tolerates partial input split at
+/// arbitrary byte positions.
 pub struct FrameDecoder {
     mode: FrameDecoderMode,
-    buffer: Vec<u8>,
+    splitter: SseSplitter,
 }
 
 impl FrameDecoder {
@@ -22,7 +33,7 @@ impl FrameDecoder {
     pub fn new(mode: FrameDecoderMode) -> Self {
         Self {
             mode,
-            buffer: Vec::new(),
+            splitter: SseSplitter::new(),
         }
     }
 
@@ -33,17 +44,47 @@ impl FrameDecoder {
 
     /// Returns the number of bytes held while waiting for a complete frame.
     pub fn buffered_len(&self) -> usize {
-        self.buffer.len()
+        match self.mode {
+            FrameDecoderMode::BodyChunks => 0,
+            FrameDecoderMode::ServerSentEvents => self.splitter.buffered_len(),
+        }
     }
 
     /// Accepts transport bytes and returns every frame completed by them.
+    ///
+    /// In `BodyChunks` mode every accepted byte is emitted immediately in
+    /// bounded chunks. In `ServerSentEvents` mode frames complete only at
+    /// blank-line event boundaries.
     pub fn accept(&mut self, bytes: &[u8]) -> Vec<Frame> {
-        let _ = bytes;
-        todo!()
+        match self.mode {
+            FrameDecoderMode::BodyChunks => chunk_bounds(bytes.len())
+                .into_iter()
+                .map(|(start, end)| {
+                    Frame::BodyChunk(BodyChunk::from_bytes(bytes[start..end].to_vec()))
+                })
+                .collect(),
+            FrameDecoderMode::ServerSentEvents => self
+                .splitter
+                .feed(bytes)
+                .into_iter()
+                .map(Frame::ServerSentEvent)
+                .collect(),
+        }
     }
 
     /// Finishes the stream and returns frames completed by end-of-input.
+    ///
+    /// In `ServerSentEvents` mode a trailing partial event is dropped: it is
+    /// incomplete input, and emitting it could forward or meter corrupt data.
     pub fn finish(&mut self) -> Vec<Frame> {
-        todo!()
+        match self.mode {
+            FrameDecoderMode::BodyChunks => Vec::new(),
+            FrameDecoderMode::ServerSentEvents => self
+                .splitter
+                .finish()
+                .into_iter()
+                .map(Frame::ServerSentEvent)
+                .collect(),
+        }
     }
 }

@@ -6,3 +6,4 @@ edition.workspace = true
 
 [dependencies]
 ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
+serde_json = { version = "1", features = ["arbitrary_precision"] }

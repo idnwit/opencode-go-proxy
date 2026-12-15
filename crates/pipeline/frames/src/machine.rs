@@ -1,0 +1,154 @@
+//! Sans-I/O frame splitting state machines.
+//!
+//! Two machines live here: a bounded body chunker and a server-sent-events
+//! splitter. Both are tolerant of partial input across `feed` boundaries and
+//! preserve exact bytes for passthrough reconstruction.
+
+use ocp_pipeline_core::SseEvent;
+
+/// Maximum bytes one body chunk frame carries.
+///
+/// Named bound per `.rules/engineering.md`; the chunker never accumulates,
+/// this only splits oversized single writes. See
+/// `docs/architecture/02-transform-pipeline.md` model rule 1.
+pub(crate) const MAX_BODY_CHUNK_BYTES: usize = 16 * 1024;
+
+/// Maximum bytes buffered while waiting for one SSE event to complete.
+///
+/// A partial event crossing this bound is force-emitted as one frame so a
+/// malformed upstream cannot grow memory without limit. Named bound per
+/// `.rules/engineering.md`.
+pub(crate) const MAX_SSE_EVENT_BYTES: usize = 4 * 1024 * 1024;
+
+/// Splits body bytes into bounded chunk frames, emitting immediately.
+///
+/// Returns the chunk boundaries as byte ranges of the concatenated input;
+/// callers copy the bytes out. Nothing is buffered between calls: latency of
+/// body forwarding is a transport concern, not a framing one.
+pub(crate) fn chunk_bounds(len: usize) -> Vec<(usize, usize)> {
+    let mut bounds = Vec::new();
+    let mut start = 0;
+    while start < len {
+        let end = (start + MAX_BODY_CHUNK_BYTES).min(len);
+        bounds.push((start, end));
+        start = end;
+    }
+    bounds
+}
+
+/// Incremental server-sent-events splitter.
+///
+/// Events are terminated by a blank line. Line endings may be LF or CRLF,
+/// mixed within one stream. Every blank-line-terminated block becomes exactly
+/// one frame, including comment-only keepalives, so concatenating
+/// [`SseEvent::raw_bytes`] over emitted frames reconstructs the input
+/// byte-identical.
+pub(crate) struct SseSplitter {
+    buffer: Vec<u8>,
+}
+
+impl SseSplitter {
+    pub(crate) fn new() -> Self {
+        Self { buffer: Vec::new() }
+    }
+
+    pub(crate) fn buffered_len(&self) -> usize {
+        self.buffer.len()
+    }
+
+    /// Appends bytes and returns every completed event.
+    ///
+    /// A partial event that crosses [`MAX_SSE_EVENT_BYTES`] is force-emitted
+    /// as a best-effort frame rather than buffered without bound.
+    pub(crate) fn feed(&mut self, bytes: &[u8]) -> Vec<SseEvent> {
+        self.buffer.extend_from_slice(bytes);
+        let mut events = Vec::new();
+        while let Some(end) = find_event_end(&self.buffer) {
+            let raw: Vec<u8> = self.buffer.drain(..end).collect();
+            events.push(parse_event(raw));
+        }
+        if self.buffer.len() > MAX_SSE_EVENT_BYTES {
+            let raw: Vec<u8> = self.buffer.drain(..).collect();
+            events.push(parse_event(raw));
+        }
+        events
+    }
+
+    /// Ends the stream. A trailing partial event is incomplete input, not an
+    /// event: emitting it could corrupt metering or forwarding, so it is
+    /// dropped here. The bytes were never framed, and the connection is
+    /// closing regardless.
+    pub(crate) fn finish(&mut self) -> Vec<SseEvent> {
+        self.buffer.clear();
+        Vec::new()
+    }
+}
+
+/// Finds the end index (exclusive) of the first complete event in `buffer`,
+/// meaning the position just past its terminating blank line.
+fn find_event_end(buffer: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while i < buffer.len() {
+        if buffer[i] != b'\n' {
+            i += 1;
+            continue;
+        }
+        // `i` is at the end of a line. A blank line starts right after it.
+        let next = i + 1;
+        if next >= buffer.len() {
+            return None;
+        }
+        if buffer[next] == b'\n' {
+            return Some(next + 1);
+        }
+        if buffer[next] == b'\r' {
+            if next + 1 >= buffer.len() {
+                return None;
+            }
+            if buffer[next + 1] == b'\n' {
+                return Some(next + 2);
+            }
+        }
+        i = next;
+    }
+    None
+}
+
+/// Parses one raw event block into an [`SseEvent`], tolerantly.
+///
+/// Only `data:` and `event:` fields are interpreted; comments and unknown
+/// fields still round-trip through the raw bytes. Multi-line `data:` fields
+/// are joined with `\n` per the SSE spec.
+fn parse_event(raw: Vec<u8>) -> SseEvent {
+    let mut event: Option<String> = None;
+    let mut data_lines: Vec<&[u8]> = Vec::new();
+    for line in raw.split(|b| *b == b'\n') {
+        let line = match line.last() {
+            Some(b'\r') => &line[..line.len() - 1],
+            _ => line,
+        };
+        if line.is_empty() || line.starts_with(b":") {
+            continue;
+        }
+        if let Some(value) = line.strip_prefix(b"data:") {
+            data_lines.push(strip_one_space(value));
+        } else if let Some(value) = line.strip_prefix(b"event:") {
+            event = Some(String::from_utf8_lossy(strip_one_space(value)).into_owned());
+        }
+    }
+    let mut data = Vec::new();
+    for (index, line) in data_lines.iter().enumerate() {
+        if index > 0 {
+            data.push(b'\n');
+        }
+        data.extend_from_slice(line);
+    }
+    SseEvent::from_raw(event, data, raw)
+}
+
+fn strip_one_space(value: &[u8]) -> &[u8] {
+    match value.first() {
+        Some(b' ') => &value[1..],
+        _ => value,
+    }
+}
