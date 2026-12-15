@@ -16,7 +16,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ocp_edge_api::{DownstreamHeader, ErrorCode, InferenceHandler, InferenceRequest, ProxyError};
-use ocp_kernel_keypool::{FailureKind, KeyId, KeyPool, KeyPoolError, KeySelection, SessionId};
+use ocp_kernel_keypool::{
+    FailureKind, KeyId, KeyPool, KeyPoolError, KeySelection, KeyStatus, SessionId,
+};
 use ocp_kernel_quota::ModelId;
 use ocp_pipeline_core::ProtocolFamily;
 use ocp_pipeline_transforms::{IngressRewrite, IngressRewriteConfig};
@@ -128,6 +130,21 @@ where
 
     pub(crate) fn pool(&self) -> std::sync::MutexGuard<'_, KeyPool> {
         self.keypool.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Returns one runtime key status for composition-root admin wiring.
+    ///
+    /// The guard is synchronous and never crosses an await point, preserving
+    /// the single-owner mutation rules documented for the forwarding pool.
+    pub fn pool_status(&self, key: &KeyId, now: u64) -> Option<KeyStatus> {
+        self.pool().status(key, now).ok()
+    }
+
+    /// Propagates operator-controlled key enablement to the live pool.
+    pub fn set_pool_enabled(&self, key: &KeyId, enabled: bool) {
+        if let Err(error) = self.pool().set_enabled(key, enabled) {
+            tracing::info!(code = error.code(), "runtime key enablement ignored");
+        }
     }
 
     fn facts(
