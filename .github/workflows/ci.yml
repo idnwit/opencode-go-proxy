@@ -30,6 +30,6 @@ jobs:
           components: rust-analyzer
       - uses: Swatinem/rust-cache@v2
       - name: install brickie
-        run: cargo install --locked brickie
+        run: cargo install --locked --git https://github.com/idnwit/brickie
       - name: measure and check
         run: brickie check --measure --format short
