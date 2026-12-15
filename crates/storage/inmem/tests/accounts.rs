@@ -1,0 +1,167 @@
+//! AccountStore contract tests for the in-memory adapter.
+
+mod util;
+
+use ocp_kernel_accounts::{TokenStatus, UserId};
+use ocp_storage_inmem::InMemoryStorage;
+use util::{block_on, member, secret, token};
+
+use ocp_storage_contract::AccountStore;
+
+#[test]
+fn find_token_returns_none_for_unknown_hash() {
+    let storage = InMemoryStorage::new();
+    let unknown = ocp_kernel_accounts::hash_token(
+        &ocp_kernel_accounts::PlaintextToken::new(secret('z')).expect("shape valid"),
+    );
+    let found = block_on(storage.find_token(&unknown)).expect("lookup succeeds");
+    assert!(found.is_none());
+}
+
+#[test]
+fn upserted_member_and_token_are_found_by_hash() {
+    let storage = InMemoryStorage::new();
+    let owner = UserId::new("alice");
+    block_on(storage.upsert_member(&member("alice"))).expect("upsert member");
+    let plaintext_secret = secret('a');
+    let tok = token("tok-1", &owner, &plaintext_secret);
+    let hash = *tok.hash();
+    block_on(storage.create_token(&tok)).expect("create token");
+
+    let found = block_on(storage.find_token(&hash))
+        .expect("lookup succeeds")
+        .expect("token exists");
+    assert_eq!(found.0.id().as_str(), "alice");
+    assert_eq!(found.1.id().as_str(), "tok-1");
+    assert_eq!(found.1.status(), TokenStatus::Active);
+}
+
+#[test]
+fn find_token_returns_none_when_member_disabled() {
+    let storage = InMemoryStorage::new();
+    let owner = UserId::new("bob");
+    let mut disabled = member("bob");
+    // A member constructed with enabled=false must not authenticate.
+    disabled = ocp_kernel_accounts::Member::new(
+        disabled.id().clone(),
+        disabled.clerk_subject().to_owned(),
+        disabled.email().to_owned(),
+        disabled.display_name().to_owned(),
+        disabled.role(),
+        false,
+        None,
+    )
+    .expect("valid member");
+    block_on(storage.upsert_member(&disabled)).expect("upsert member");
+    let tok = token("tok-b", &owner, &secret('b'));
+    let hash = *tok.hash();
+    block_on(storage.create_token(&tok)).expect("create token");
+
+    let found = block_on(storage.find_token(&hash)).expect("lookup succeeds");
+    assert!(found.is_none(), "disabled member must not be returned");
+}
+
+#[test]
+fn find_token_returns_none_when_owner_missing() {
+    let storage = InMemoryStorage::new();
+    let owner = UserId::new("ghost");
+    let tok = token("tok-g", &owner, &secret('g'));
+    let hash = *tok.hash();
+    block_on(storage.create_token(&tok)).expect("create token");
+    let found = block_on(storage.find_token(&hash)).expect("lookup succeeds");
+    assert!(found.is_none(), "token without member never authenticates");
+}
+
+#[test]
+fn create_token_conflicts_on_duplicate_id() {
+    let storage = InMemoryStorage::new();
+    let owner = UserId::new("alice");
+    block_on(storage.upsert_member(&member("alice"))).expect("upsert member");
+    let first = token("tok-1", &owner, &secret('a'));
+    let second = token("tok-1", &owner, &secret('b'));
+    block_on(storage.create_token(&first)).expect("first insert");
+    let error = block_on(storage.create_token(&second)).expect_err("duplicate id conflicts");
+    assert_eq!(error, ocp_storage_contract::StorageError::Conflict);
+}
+
+#[test]
+fn revoke_token_marks_status_revoked() {
+    let storage = InMemoryStorage::new();
+    let owner = UserId::new("alice");
+    block_on(storage.upsert_member(&member("alice"))).expect("upsert member");
+    let tok = token("tok-1", &owner, &secret('a'));
+    let id = tok.id().clone();
+    let hash = *tok.hash();
+    block_on(storage.create_token(&tok)).expect("create token");
+    block_on(storage.revoke_token(&id)).expect("revoke");
+
+    let found = block_on(storage.find_token(&hash))
+        .expect("lookup succeeds")
+        .expect("token metadata still visible");
+    assert_eq!(found.1.status(), TokenStatus::Revoked);
+}
+
+#[test]
+fn revoke_unknown_token_is_not_found() {
+    let storage = InMemoryStorage::new();
+    let error = block_on(storage.revoke_token(&ocp_kernel_accounts::DownstreamKeyId::new("nope")))
+        .expect_err("missing token");
+    assert_eq!(error, ocp_storage_contract::StorageError::NotFound);
+}
+
+#[test]
+fn touch_token_updates_last_used() {
+    let storage = InMemoryStorage::new();
+    let owner = UserId::new("alice");
+    block_on(storage.upsert_member(&member("alice"))).expect("upsert member");
+    let tok = token("tok-1", &owner, &secret('a'));
+    let id = tok.id().clone();
+    block_on(storage.create_token(&tok)).expect("create token");
+    block_on(storage.touch_token(&id, 4_200)).expect("touch");
+
+    let tokens = block_on(storage.list_tokens(&owner)).expect("list");
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].last_used_at_unix(), Some(4_200));
+}
+
+#[test]
+fn list_tokens_returns_only_owner_tokens() {
+    let storage = InMemoryStorage::new();
+    let alice = UserId::new("alice");
+    let bob = UserId::new("bob");
+    block_on(storage.upsert_member(&member("alice"))).expect("upsert");
+    block_on(storage.upsert_member(&member("bob"))).expect("upsert");
+    block_on(storage.create_token(&token("tok-a1", &alice, &secret('a')))).expect("create");
+    block_on(storage.create_token(&token("tok-a2", &alice, &secret('c')))).expect("create");
+    block_on(storage.create_token(&token("tok-b1", &bob, &secret('b')))).expect("create");
+
+    let alice_tokens = block_on(storage.list_tokens(&alice)).expect("list");
+    assert_eq!(alice_tokens.len(), 2);
+    assert!(alice_tokens.iter().all(|t| t.owner().as_str() == "alice"));
+}
+
+#[test]
+fn upsert_member_replaces_existing_identity() {
+    let storage = InMemoryStorage::new();
+    block_on(storage.upsert_member(&member("alice"))).expect("first");
+    let updated = ocp_kernel_accounts::Member::new(
+        UserId::new("alice"),
+        "clerk_alice".to_owned(),
+        "alice@example.com".to_owned(),
+        "Alice Renamed".to_owned(),
+        ocp_kernel_accounts::Role::Admin,
+        true,
+        None,
+    )
+    .expect("valid");
+    block_on(storage.upsert_member(&updated)).expect("replace");
+    block_on(storage.create_token(&token("tok-1", &UserId::new("alice"), &secret('a'))))
+        .expect("create");
+    let plaintext = ocp_kernel_accounts::PlaintextToken::new(secret('a')).expect("shape");
+    let hash = ocp_kernel_accounts::hash_token(&plaintext);
+    let found = block_on(storage.find_token(&hash))
+        .expect("lookup")
+        .expect("found");
+    assert_eq!(found.0.display_name(), "Alice Renamed");
+    assert_eq!(found.0.role(), ocp_kernel_accounts::Role::Admin);
+}

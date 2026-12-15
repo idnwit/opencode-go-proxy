@@ -65,8 +65,31 @@ impl UpstreamRequest {
         session_id: String,
         user_agent: String,
     ) -> Result<Self, UpstreamError> {
-        let _ = (path, headers, body, session_id, user_agent);
-        todo!()
+        if !path.starts_with('/') {
+            return Err(UpstreamError::MalformedResponse);
+        }
+        let valid_value = |v: &str| {
+            v.bytes()
+                .all(|b| b == b'\t' || (0x20..=0x7e).contains(&b) || b >= 0x80)
+        };
+        let valid_name = |n: &str| {
+            !n.is_empty()
+                && n.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-!#$%&'*+-.^_`|~".contains(&b))
+        };
+        let headers_ok = headers
+            .iter()
+            .all(|h| valid_name(h.name()) && valid_value(h.value()));
+        if !headers_ok || !valid_value(&session_id) || !valid_value(&user_agent) {
+            return Err(UpstreamError::MalformedResponse);
+        }
+        Ok(Self {
+            path,
+            headers,
+            body,
+            session_id,
+            user_agent,
+        })
     }
 
     /// Returns the upstream path.

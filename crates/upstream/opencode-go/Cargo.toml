@@ -6,3 +6,19 @@ edition.workspace = true
 
 [dependencies]
 ocp-upstream-contract = { path = "../../../crates/upstream/contract" }
+reqwest = { version = "0.12.12", default-features = false, features = [
+    "rustls-tls",
+    "stream",
+] }
+serde = { version = "1.0.210", features = ["derive"] }
+serde_json = "1.0.128"
+
+[dev-dependencies]
+tokio = { version = "1.41", features = [
+    "macros",
+    "rt-multi-thread",
+    "net",
+    "time",
+    "io-util",
+    "sync",
+] }
