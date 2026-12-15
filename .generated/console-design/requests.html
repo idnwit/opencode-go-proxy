@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Requests · opencode-go-proxy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="components.css">
+</head>
+<body>
+<div class="app-shell">
+<aside class="sidebar" aria-label="Console navigation">
+  <div class="wordmark">opencode-go-proxy</div>
+  <nav class="nav">
+    <div class="nav-section">
+      <div class="nav-label">Personal</div>
+      <a class="nav-item" href="index.html">Dashboard</a>
+      <a class="nav-item" href="tokens.html">Tokens</a>
+      <a class="nav-item active" href="requests.html">Requests</a>
+    </div>
+    <div class="nav-section">
+      <div class="nav-label">Admin</div>
+      <a class="nav-item" href="admin-usage.html">Usage</a>
+      <a class="nav-item" href="admin-members.html">Members</a>
+      <a class="nav-item" href="admin-teams.html">Teams</a>
+    </div>
+  </nav>
+  <div class="sidebar-user">
+    <div class="email">giang@company.com</div>
+    <a href="#" hx-post="/logout" hx-target="body">Sign out</a>
+  </div>
+</aside>
+<main class="content">
+  <div class="page">
+
+    <header class="title-row">
+      <h1>Requests</h1>
+    </header>
+    <div class="filter-bar">
+      <select class="select-filter" hx-get="/requests" hx-trigger="change" hx-target="main" aria-label="Filter by token"><option>Token: all</option><option>ci-bot</option><option>laptop</option></select>
+      <select class="select-filter" hx-get="/requests" hx-trigger="change" hx-target="main" aria-label="Filter by model"><option>Model: all</option><option>kimi-k3</option><option>glm-5.3</option></select>
+      <select class="select-filter" hx-get="/requests" hx-trigger="change" hx-target="main" aria-label="Filter by status"><option>Status: all</option><option>200</option><option>429</option><option>500</option></select>
+      <div class="pill-group" role="group" aria-label="Period filter"><button class="pill-option active" type="button" hx-get="?period=24h" hx-target="main" aria-label="Filter period 24h">24h</button><button class="pill-option" type="button" hx-get="?period=7d" hx-target="main" aria-label="Filter period 7d">7d</button><button class="pill-option" type="button" hx-get="?period=30d" hx-target="main" aria-label="Filter period 30d">30d</button><button class="pill-option" type="button" hx-get="?period=MTD" hx-target="main" aria-label="Filter period MTD">MTD</button></div>
+      <span class="filter-spacer"></span><span class="filter-note">filters persist in URL</span>
+    </div>
+    <section class="panel" style="margin-bottom:20px"><div class="panel-body" style="padding:10px 14px"><svg viewBox="0 0 299 40" preserveAspectRatio="none" role="img" aria-label="Request volume histogram" style="width:100%;height:40px;display:block"><rect x="0" y="31" width="3" height="9" fill="var(--accent)" opacity=".4"><title>9 requests</title></rect><rect x="5" y="26" width="3" height="14" fill="var(--accent)" opacity=".4"><title>14 requests</title></rect><rect x="10" y="22" width="3" height="18" fill="var(--accent)" opacity=".4"><title>18 requests</title></rect><rect x="15" y="28" width="3" height="12" fill="var(--accent)" opacity=".4"><title>12 requests</title></rect><rect x="20" y="20" width="3" height="20" fill="var(--accent)" opacity=".4"><title>20 requests</title></rect><rect x="25" y="25" width="3" height="15" fill="var(--accent)" opacity=".4"><title>15 requests</title></rect><rect x="30" y="16" width="3" height="24" fill="var(--accent)" opacity=".4"><title>24 requests</title></rect><rect x="35" y="12" width="3" height="28" fill="var(--accent)" opacity=".4"><title>28 requests</title></rect><rect x="40" y="23" width="3" height="17" fill="var(--accent)" opacity=".4"><title>17 requests</title></rect><rect x="45" y="27" width="3" height="13" fill="var(--accent)" opacity=".4"><title>13 requests</title></rect><rect x="50" y="18" width="3" height="22" fill="var(--accent)" opacity=".4"><title>22 requests</title></rect><rect x="55" y="9" width="3" height="31" fill="var(--accent)" opacity=".4"><title>31 requests</title></rect><rect x="60" y="14" width="3" height="26" fill="var(--accent)" opacity=".4"><title>26 requests</title></rect><rect x="65" y="21" width="3" height="19" fill="var(--accent)" opacity=".4"><title>19 requests</title></rect><rect x="70" y="24" width="3" height="16" fill="var(--accent)" opacity=".4"><title>16 requests</title></rect><rect x="75" y="16" width="3" height="24" fill="var(--accent)" opacity=".4"><title>24 requests</title></rect><rect x="80" y="5" width="3" height="35" fill="var(--accent)" opacity=".4"><title>35 requests</title></rect><rect x="85" y="11" width="3" height="29" fill="var(--accent)" opacity=".4"><title>29 requests</title></rect><rect x="90" y="19" width="3" height="21" fill="var(--accent)" opacity=".4"><title>21 requests</title></rect><rect x="95" y="22" width="3" height="18" fill="var(--accent)" opacity=".4"><title>18 requests</title></rect><rect x="100" y="15" width="3" height="25" fill="var(--accent)" opacity=".4"><title>25 requests</title></rect><rect x="105" y="7" width="3" height="33" fill="var(--accent)" opacity=".4"><title>33 requests</title></rect><rect x="110" y="12" width="3" height="28" fill="var(--accent)" opacity=".4"><title>28 requests</title></rect><rect x="115" y="24" width="3" height="16" fill="var(--accent)" opacity=".4"><title>16 requests</title></rect><rect x="120" y="28" width="3" height="12" fill="var(--accent)" opacity=".4"><title>12 requests</title></rect><rect x="125" y="21" width="3" height="19" fill="var(--accent)" opacity=".4"><title>19 requests</title></rect><rect x="130" y="13" width="3" height="27" fill="var(--accent)" opacity=".4"><title>27 requests</title></rect><rect x="135" y="4" width="3" height="36" fill="var(--accent)" opacity=".4"><title>36 requests</title></rect><rect x="140" y="16" width="3" height="24" fill="var(--accent)" opacity=".4"><title>24 requests</title></rect><rect x="145" y="26" width="3" height="14" fill="var(--accent)" opacity=".4"><title>14 requests</title></rect><rect x="150" y="29" width="3" height="11" fill="var(--accent)" opacity=".4"><title>11 requests</title></rect><rect x="155" y="22" width="3" height="18" fill="var(--accent)" opacity=".4"><title>18 requests</title></rect><rect x="160" y="14" width="3" height="26" fill="var(--accent)" opacity=".4"><title>26 requests</title></rect><rect x="165" y="8" width="3" height="32" fill="var(--accent)" opacity=".4"><title>32 requests</title></rect><rect x="170" y="18" width="3" height="22" fill="var(--accent)" opacity=".4"><title>22 requests</title></rect><rect x="175" y="25" width="3" height="15" fill="var(--accent)" opacity=".4"><title>15 requests</title></rect><rect x="180" y="20" width="3" height="20" fill="var(--accent)" opacity=".4"><title>20 requests</title></rect><rect x="185" y="10" width="3" height="30" fill="var(--accent)" opacity=".4"><title>30 requests</title></rect><rect x="190" y="15" width="3" height="25" fill="var(--accent)" opacity=".4"><title>25 requests</title></rect><rect x="195" y="23" width="3" height="17" fill="var(--accent)" opacity=".4"><title>17 requests</title></rect><rect x="200" y="27" width="3" height="13" fill="var(--accent)" opacity=".4"><title>13 requests</title></rect><rect x="205" y="19" width="3" height="21" fill="var(--accent)" opacity=".4"><title>21 requests</title></rect><rect x="210" y="6" width="3" height="34" fill="var(--accent)" opacity=".4"><title>34 requests</title></rect><rect x="215" y="11" width="3" height="29" fill="var(--accent)" opacity=".4"><title>29 requests</title></rect><rect x="220" y="21" width="3" height="19" fill="var(--accent)" opacity=".4"><title>19 requests</title></rect><rect x="225" y="24" width="3" height="16" fill="var(--accent)" opacity=".4"><title>16 requests</title></rect><rect x="230" y="17" width="3" height="23" fill="var(--accent)" opacity=".4"><title>23 requests</title></rect><rect x="235" y="12" width="3" height="28" fill="var(--accent)" opacity=".4"><title>28 requests</title></rect><rect x="240" y="20" width="3" height="20" fill="var(--accent)" opacity=".4"><title>20 requests</title></rect><rect x="245" y="26" width="3" height="14" fill="var(--accent)" opacity=".4"><title>14 requests</title></rect><rect x="250" y="22" width="3" height="18" fill="var(--accent)" opacity=".4"><title>18 requests</title></rect><rect x="255" y="14" width="3" height="26" fill="var(--accent)" opacity=".4"><title>26 requests</title></rect><rect x="260" y="9" width="3" height="31" fill="var(--accent)" opacity=".4"><title>31 requests</title></rect><rect x="265" y="18" width="3" height="22" fill="var(--accent)" opacity=".4"><title>22 requests</title></rect><rect x="270" y="25" width="3" height="15" fill="var(--accent)" opacity=".4"><title>15 requests</title></rect><rect x="275" y="21" width="3" height="19" fill="var(--accent)" opacity=".4"><title>19 requests</title></rect><rect x="280" y="16" width="3" height="24" fill="var(--accent)" opacity=".4"><title>24 requests</title></rect><rect x="285" y="23" width="3" height="17" fill="var(--accent)" opacity=".4"><title>17 requests</title></rect><rect x="290" y="28" width="3" height="12" fill="var(--accent)" opacity=".4"><title>12 requests</title></rect><rect x="295" y="30" width="3" height="10" fill="var(--accent)" opacity=".4"><title>10 requests</title></rect></svg></div></section>
+    <section class="panel table-panel">
+      <div class="table-scroll"><table class="data-table">
+        <thead><tr><th>Time</th><th>Status</th><th>Model</th><th class="num">Latency</th><th class="num">In/out</th><th class="num">Cost</th><th>Token</th></tr></thead>
+        <tbody><tr class="selected" hx-get="/requests/req_9aa7f2c0" hx-target="#request-drawer" hx-trigger="click"><td class="mono tnum">14:32:08</td><td><span class="pill pill-ok">200</span></td><td class="mono">kimi-k3</td><td class="num">3.24s</td><td class="num">8.1k/1.2k</td><td class="num">$0.0121</td><td>ci-bot</td></tr><tr hx-get="/requests/req_9aa7f2c1" hx-target="#request-drawer" hx-trigger="click"><td class="mono tnum">14:31:41</td><td><span class="pill pill-ok">200</span></td><td class="mono">glm-5.3</td><td class="num">1.91s</td><td class="num">3.2k/640</td><td class="num">$0.0054</td><td>laptop</td></tr><tr hx-get="/requests/req_9aa7f2c2" hx-target="#request-drawer" hx-trigger="click"><td class="mono tnum">14:29:15</td><td><span class="pill pill-ok">200</span></td><td class="mono">deepseek-v4-pro</td><td class="num">2.88s</td><td class="num">11.7k/2.1k</td><td class="num">$0.0208</td><td>experiments</td></tr><tr hx-get="/requests/req_9aa7f2c3" hx-target="#request-drawer" hx-trigger="click"><td class="mono tnum">14:26:53</td><td><span class="pill pill-warn">429</span></td><td class="mono">kimi-k3</td><td class="num">0.42s</td><td class="num">2.8k/0</td><td class="num">$0.0000</td><td>ci-bot</td></tr><tr hx-get="/requests/req_9aa7f2c4" hx-target="#request-drawer" hx-trigger="click"><td class="mono tnum">14:22:30</td><td><span class="pill pill-ok">200</span></td><td class="mono">minimax-m3</td><td class="num">1.38s</td><td class="num">3.3k/540</td><td class="num">$0.0048</td><td>laptop</td></tr><tr hx-get="/requests/req_9aa7f2c5" hx-target="#request-drawer" hx-trigger="click"><td class="mono tnum">14:17:04</td><td><span class="pill pill-ok">200</span></td><td class="mono">glm-5.3</td><td class="num">2.11s</td><td class="num">4.4k/860</td><td class="num">$0.0067</td><td>ci-bot</td></tr><tr hx-get="/requests/req_9aa7f2c6" hx-target="#request-drawer" hx-trigger="click"><td class="mono tnum">14:12:59</td><td><span class="pill pill-err">500</span></td><td class="mono">kimi-k3</td><td class="num">5.02s</td><td class="num">7.9k/180</td><td class="num">$0.0092</td><td>experiments</td></tr><tr hx-get="/requests/req_9aa7f2c7" hx-target="#request-drawer" hx-trigger="click"><td class="mono tnum">14:08:23</td><td><span class="pill pill-ok">200</span></td><td class="mono">kimi-k3</td><td class="num">1.64s</td><td class="num">6.2k/980</td><td class="num">$0.0098</td><td>laptop</td></tr></tbody>
+      </table></div>
+      <div class="table-footer"><button class="btn btn-ghost" type="button" hx-get="/requests?cursor=next" hx-target="tbody" hx-swap="beforeend">Load more</button></div>
+    </section>
+
+  </div>
+</main>
+</div>
+<div class="drawer-backdrop" aria-hidden="true"></div>
+<aside class="detail-drawer" id="request-drawer" aria-label="Request detail drawer">
+  <header class="drawer-header"><h2 class="drawer-title">Request detail</h2><button class="icon-btn" type="button" data-close-drawer aria-label="Close request detail">×</button></header>
+  <div class="drawer-body">
+    <div class="drawer-status"><span class="pill pill-ok">200</span><span class="mono tnum dim">2025-03-28 14:32:08 UTC</span></div>
+    <dl class="detail-list">
+      <div class="detail-row"><dt>request id</dt><dd class="with-copy"><span class="mono">req_9aa7f2c18d44</span><button class="copy-btn" type="button" data-copy="req_9aa7f2c18d44" aria-label="Copy request id">copy</button></dd></div>
+      <div class="detail-row"><dt>model</dt><dd class="mono">kimi-k3</dd></div>
+      <div class="detail-row"><dt>token</dt><dd>ci-bot</dd></div>
+      <div class="detail-row"><dt>protocol</dt><dd class="mono">anthropic/messages</dd></div>
+      <div class="detail-row"><dt>latency total</dt><dd class="mono tnum">3.24s</dd></div>
+      <div class="detail-row"><dt>time to first token</dt><dd class="mono tnum">0.8s</dd></div>
+      <div class="detail-row"><dt>tokens in / out</dt><dd class="mono tnum">8,102 / 1,238</dd></div>
+      <div class="detail-row"><dt>reasoning tokens</dt><dd class="mono tnum">412</dd></div>
+      <div class="detail-row"><dt>cache read</dt><dd class="mono tnum">12,400</dd></div>
+      <div class="detail-row"><dt>est. cost</dt><dd class="mono tnum">~$0.0121</dd></div>
+      <div class="detail-row"><dt>upstream key id</dt><dd class="mono">key-…a3f9</dd></div>
+      <div class="detail-row"><dt>session id</dt><dd class="mono">ses_71bd9e02c4…</dd></div>
+    </dl>
+  </div>
+  <footer class="drawer-footer">Prompt and completion content is never stored.</footer>
+</aside>
+<script>
+document.addEventListener('click', async (event) => {
+  const copyButton = event.target.closest('[data-copy]');
+  if (copyButton) {
+    const text = copyButton.getAttribute('data-copy');
+    try { await navigator.clipboard.writeText(text); } catch (_) {
+      const input = document.createElement('textarea');
+      input.value = text; document.body.appendChild(input); input.select();
+      document.execCommand('copy'); input.remove();
+    }
+    copyButton.classList.add('copied');
+    const old = copyButton.textContent;
+    copyButton.textContent = 'copied';
+    setTimeout(() => { copyButton.classList.remove('copied'); copyButton.textContent = old; }, 1200);
+  }
+  const dialogClose = event.target.closest('[data-close-dialog]');
+  if (dialogClose) dialogClose.closest('dialog').close();
+  if (event.target.matches('dialog')) event.target.close();
+  if (event.target.closest('[data-close-drawer]') || event.target.classList.contains('drawer-backdrop')) {
+    document.querySelector('.detail-drawer')?.remove();
+    document.querySelector('.drawer-backdrop')?.remove();
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  document.querySelector('dialog[open]')?.close();
+  document.querySelector('.detail-drawer')?.remove();
+  document.querySelector('.drawer-backdrop')?.remove();
+});
+</script>
+</body>
+</html>

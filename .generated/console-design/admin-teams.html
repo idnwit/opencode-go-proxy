@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teams · opencode-go-proxy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="components.css">
+</head>
+<body>
+<div class="app-shell">
+<aside class="sidebar" aria-label="Console navigation">
+  <div class="wordmark">opencode-go-proxy</div>
+  <nav class="nav">
+    <div class="nav-section">
+      <div class="nav-label">Personal</div>
+      <a class="nav-item" href="index.html">Dashboard</a>
+      <a class="nav-item" href="tokens.html">Tokens</a>
+      <a class="nav-item" href="requests.html">Requests</a>
+    </div>
+    <div class="nav-section">
+      <div class="nav-label">Admin</div>
+      <a class="nav-item" href="admin-usage.html">Usage</a>
+      <a class="nav-item" href="admin-members.html">Members</a>
+      <a class="nav-item active" href="admin-teams.html">Teams</a>
+    </div>
+  </nav>
+  <div class="sidebar-user">
+    <div class="email">giang@company.com</div>
+    <a href="#" hx-post="/logout" hx-target="body">Sign out</a>
+  </div>
+</aside>
+<main class="content">
+  <div class="page">
+
+    <header class="title-row">
+      <h1>Teams</h1>
+      <button class="btn btn-primary" type="button" hx-get="/admin/teams/new" hx-target="#team-dialog">Create team</button>
+    </header>
+    <section class="panel table-panel">
+      <div class="table-scroll"><table class="data-table">
+        <thead><tr><th>Name</th><th>Members</th><th>Granted per month</th><th>This month burn</th><th>Actions</th></tr></thead>
+        <tbody><tr>
+  <td><strong style="color:var(--text-strong);font-weight:500">Engineering</strong></td><td class="mono tnum">8</td><td>12M tokens</td><td><div class="month-usage"><div class="month-top"><div class="mini-meter ok"><span style="width:62%"></span></div><span class="month-percent">62%</span></div><div class="month-tokens">7.4M / 12M</div></div></td><td><a href="admin-team-detail.html" hx-get="/admin/teams/engineering" hx-target="#team-drawer">view</a></td>
+</tr>
+<tr>
+  <td><strong style="color:var(--text-strong);font-weight:500">Data</strong></td><td class="mono tnum">4</td><td>6M tokens</td><td><div class="month-usage"><div class="month-top"><div class="mini-meter warn"><span style="width:89%"></span></div><span class="month-percent">89%</span></div><div class="month-tokens">5.3M / 6M</div></div></td><td><a href="#" hx-get="/admin/teams/data" hx-target="#team-drawer">view</a></td>
+</tr>
+<tr>
+  <td><strong style="color:var(--text-strong);font-weight:500">Research</strong></td><td class="mono tnum">3</td><td>4M tokens</td><td><div class="month-usage"><div class="month-top"><div class="mini-meter ok"><span style="width:34%"></span></div><span class="month-percent">34%</span></div><div class="month-tokens">1.4M / 4M</div></div></td><td><a href="#" hx-get="/admin/teams/research" hx-target="#team-drawer">view</a></td>
+</tr>
+<tr>
+  <td><strong style="color:var(--text-strong);font-weight:500">contractors</strong></td><td class="mono tnum">2</td><td>1M tokens</td><td><div class="month-usage"><div class="month-top"><div class="mini-meter err"><span style="width:100%"></span></div><span class="month-percent">100%</span> <span class="pill pill-err">exhausted</span></div><div class="month-tokens">1M / 1M</div></div></td><td><a href="#" hx-get="/admin/teams/contractors" hx-target="#team-drawer">view</a></td>
+</tr></tbody>
+      </table></div>
+    </section>
+    <p class="table-note">Each team allocates one policy to every member individually — nothing is shared. Burn is the sum of current members’ usage, informational only.</p>
+
+  </div>
+</main>
+</div>
+
+<script>
+document.addEventListener('click', async (event) => {
+  const copyButton = event.target.closest('[data-copy]');
+  if (copyButton) {
+    const text = copyButton.getAttribute('data-copy');
+    try { await navigator.clipboard.writeText(text); } catch (_) {
+      const input = document.createElement('textarea');
+      input.value = text; document.body.appendChild(input); input.select();
+      document.execCommand('copy'); input.remove();
+    }
+    copyButton.classList.add('copied');
+    const old = copyButton.textContent;
+    copyButton.textContent = 'copied';
+    setTimeout(() => { copyButton.classList.remove('copied'); copyButton.textContent = old; }, 1200);
+  }
+  const dialogClose = event.target.closest('[data-close-dialog]');
+  if (dialogClose) dialogClose.closest('dialog').close();
+  if (event.target.matches('dialog')) event.target.close();
+  if (event.target.closest('[data-close-drawer]') || event.target.classList.contains('drawer-backdrop')) {
+    document.querySelector('.detail-drawer')?.remove();
+    document.querySelector('.drawer-backdrop')?.remove();
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  document.querySelector('dialog[open]')?.close();
+  document.querySelector('.detail-drawer')?.remove();
+  document.querySelector('.drawer-backdrop')?.remove();
+});
+</script>
+</body>
+</html>

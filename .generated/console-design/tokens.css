@@ -1,0 +1,94 @@
+/* opencode-go-proxy console — design tokens
+   dark, dense, single-accent. inference-platform style. */
+
+:root {
+  /* surfaces — near-black neutral, slightly cool */
+  --bg: #0c0e11;
+  --bg-raised: #12161b;
+  --bg-overlay: #181e25;
+  --bg-hover: rgba(255, 255, 255, 0.03);
+  --bg-active: rgba(255, 255, 255, 0.05);
+
+  /* borders */
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-dashed: rgba(255, 255, 255, 0.16);
+
+  /* text */
+  --text: #d7dee6;
+  --text-strong: #f2f5f8;
+  --text-dim: #8598ab;
+  --text-faint: #5a6a7a;
+
+  /* single accent — cyan-teal */
+  --accent: #3bc9cf;
+  --accent-strong: #5fd9de;
+  --accent-dim: rgba(59, 201, 207, 0.12);
+  --accent-text: #0c0e11;
+
+  /* status — never decorative */
+  --ok: #4cc38a;
+  --ok-dim: rgba(76, 195, 138, 0.12);
+  --warn: #f0a832;
+  --warn-dim: rgba(240, 168, 50, 0.12);
+  --err: #e5534b;
+  --err-dim: rgba(229, 83, 75, 0.12);
+  --info: #9d8cff;
+  --info-dim: rgba(157, 140, 255, 0.12);
+
+  /* chart series — categorical, ordered, max 6 */
+  --chart-1: #3bc9cf;
+  --chart-2: #9d8cff;
+  --chart-3: #4cc38a;
+  --chart-4: #f0a832;
+  --chart-5: #e58bb1;
+  --chart-6: #8598ab;
+
+  /* typography */
+  --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --text-xs: 11px;
+  --text-sm: 12.5px;
+  --text-md: 13.5px;
+  --text-lg: 15px;
+  --text-xl: 20px;
+  --text-2xl: 26px;
+
+  /* density */
+  --row-h: 38px;
+  --pad-card: 16px;
+  --pad-page: 24px;
+  --gap: 12px;
+
+  /* shape */
+  --radius: 6px;
+  --radius-lg: 8px;
+
+  /* layout */
+  --sidebar-w: 220px;
+  --content-max: 1200px;
+
+  /* elevation — sparing */
+  --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.5);
+
+  /* motion */
+  --dur: 150ms;
+  --ease: ease-out;
+}
+
+/* type classes */
+.mono { font-family: var(--font-mono); font-size: var(--text-sm); }
+.tnum { font-variant-numeric: tabular-nums; }
+.dim { color: var(--text-dim); }
+.faint { color: var(--text-faint); }
+
+/* status pill */
+.pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-family: var(--font-mono); font-size: var(--text-xs);
+  padding: 2px 8px; border-radius: 99px; border: 1px solid transparent;
+}
+.pill-ok   { color: var(--ok);   background: var(--ok-dim);   border-color: rgba(76,195,138,.25); }
+.pill-warn { color: var(--warn); background: var(--warn-dim); border-color: rgba(240,168,50,.25); }
+.pill-err  { color: var(--err);  background: var(--err-dim);  border-color: rgba(229,83,75,.25); }
+.pill-dim  { color: var(--text-dim); background: var(--bg-active); border-color: var(--border); }

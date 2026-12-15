@@ -1,0 +1,65 @@
+# 01 — Identity
+
+Status: draft
+Owns: console sign-in, session verification, roles, user provisioning
+
+Abstract: Console users sign in with Clerk using Google or GitHub OAuth through Clerk-hosted pages; the console itself is server-rendered Rust with no JavaScript auth components. Sessions are Clerk JWTs verified against cached JWKS. The first admin is the email in static config. Users are provisioned lazily on first sign-in.
+
+## Sign-in flow
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant C as Console (Rust)
+    participant A as Clerk Account Portal
+    participant F as Clerk FAPI
+    B->>C: GET /console
+    C-->>B: no session → redirect /sign-in
+    B->>A: accounts.<domain>/sign-in?redirect_url=<console>
+    A-->>B: Google/GitHub OAuth, redirect back with __session cookie
+    B->>C: GET /console with __session
+    C->>C: verify JWT against cached JWKS
+```
+
+1. Sign-in and sign-up happen entirely on Clerk-hosted pages; the console only redirects.
+2. The session cookie `__session` is a short-lived JWT (about 60 seconds).
+3. When the token is expired or absent but Clerk client cookies exist, the console returns `307` to the Clerk handshake endpoint `<fapi>/v1/client/handshake` with the current URL as `redirect_url`; the handshake sets a fresh cookie and redirects back. Source: Clerk handshake documentation, verified 2026-12-15.
+4. Multi-session account switching is out of scope.
+
+## Session verification
+
+1. Verify RS256 signature against JWKS from `<fapi>/.well-known/jwks.json`; cache keys and refetch on unknown `kid`.
+2. Accept clock leeway of 30 seconds on `nbf` and `exp`.
+3. Required claims: `sub` (user id) and `sid` (session id).
+4. Every authenticated console request carries identity derived only from the verified JWT, never from request parameters.
+
+## Users and roles
+
+| Role | Capabilities |
+|---|---|
+| member | manage own tokens, view own usage and request history |
+| admin | all member capabilities, plus member list, quota editing, total usage, pool status |
+
+1. Role assignment: one Clerk Organization with `admin`/`member` roles, surfaced as the `o.rol` session claim. `TBD: fallback when org features are unavailable on the free tier — privateMetadata?`
+2. Bootstrap: the static config lists at least one admin email; a user whose verified email matches becomes admin regardless of Clerk role state.
+3. The console refuses to start without at least one bootstrap admin email in config.
+4. Provisioning is lazy: on first verified sign-in, the console upserts the local user keyed by Clerk `sub`, fetching profile data (email, name) through the Clerk backend API.
+5. No webhook is required for correctness; `user.updated` sync is optional hardening. `TBD: in scope for first milestone?`
+
+## Sign-out
+
+1. Sign-out revokes the session through the Clerk backend API using `sid`, clears `__session`, and redirects to `/sign-in`.
+2. Token exposure after revocation is bounded by the ~60 second JWT lifetime.
+
+## Invariants
+
+| Invariant | Check |
+|---|---|
+| No console page renders for an unverified session | auth middleware test |
+| A member never sees another member's data | authorization integration test |
+| Role changes take effect without console restart | role refresh test |
+
+## Open questions
+
+- TBD: exact session refresh policy for long-lived tabs (full-page navigation refreshes naturally; is that enough)?
+- TBD: does quota data need org-level (not just user-level) attribution later?

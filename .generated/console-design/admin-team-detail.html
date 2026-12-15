@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Engineering · Teams · opencode-go-proxy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="components.css">
+</head>
+<body>
+<div class="app-shell">
+<aside class="sidebar" aria-label="Console navigation">
+  <div class="wordmark">opencode-go-proxy</div>
+  <nav class="nav">
+    <div class="nav-section">
+      <div class="nav-label">Personal</div>
+      <a class="nav-item" href="index.html">Dashboard</a>
+      <a class="nav-item" href="tokens.html">Tokens</a>
+      <a class="nav-item" href="requests.html">Requests</a>
+    </div>
+    <div class="nav-section">
+      <div class="nav-label">Admin</div>
+      <a class="nav-item" href="admin-usage.html">Usage</a>
+      <a class="nav-item" href="admin-members.html">Members</a>
+      <a class="nav-item active" href="admin-teams.html">Teams</a>
+    </div>
+  </nav>
+  <div class="sidebar-user">
+    <div class="email">giang@company.com</div>
+    <a href="#" hx-post="/logout" hx-target="body">Sign out</a>
+  </div>
+</aside>
+<main class="content">
+  <div class="page">
+
+    <header class="title-row" style="align-items:flex-end">
+      <div>
+        <a class="back-link" href="admin-teams.html" hx-get="/admin/teams" hx-target="main">← Teams</a>
+        <h1>Engineering</h1>
+        <p class="page-subtitle">created Feb 3 · 8 members</p>
+      </div>
+    </header>
+    <section class="kpi-row" style="grid-template-columns:repeat(3,minmax(0,1fr))" aria-label="Team summary">
+      <article class="stat-card"><div class="stat-label">Members</div><div><span class="stat-value">8</span></div></article>
+      <article class="stat-card"><div class="stat-label">Allocation</div><div><span class="stat-value">12M</span></div><div class="stat-sub">per member · tokens/month · $500 cost</div></article>
+      <article class="stat-card"><div class="stat-label">Burned this month</div><div><span class="stat-value">7.4M</span></div><div class="quota-meter"><span style="width:62%"></span></div><div class="stat-sub">of members’ aggregate usage</div></article>
+    </section>
+    <section class="panel" style="margin-bottom:20px">
+      <div class="panel-header">
+        <h2 class="panel-title">Per-member allocation</h2>
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="mono dim">12M tokens · $500 cost · 1 model cap</span>
+          <button class="btn-text" type="button" hx-get="/admin/teams/engineering/policy-edit" hx-target="#policy-editor">edit</button>
+        </div>
+      </div>
+      <div class="panel-body" id="policy-editor">
+        <h3 class="panel-title" style="font-size:var(--text-md);margin:0 0 14px">Edit allocation — applies to every member</h3>
+        <div class="policy-field">
+          <label class="policy-label" for="pf-total">Total per month</label>
+          <div class="policy-row">
+            <input class="inline-input mono" id="pf-total" value="12000000" inputmode="numeric" aria-label="Total tokens per month">
+            <span class="dim mono">$</span><input class="inline-input mono policy-cost-input" value="500" inputmode="decimal" aria-label="Total cost per month in dollars">
+            <span class="dim" style="font-size:var(--text-sm)">tokens · usd</span>
+          </div>
+        </div>
+        <div class="policy-field" style="margin-bottom:10px">
+          <label class="policy-label">Per-model caps</label>
+          <div class="policy-row">
+            <select class="select-filter" aria-label="Model">
+              <option>deepseek-v4-pro</option><option>kimi-k3</option><option>glm-5.3</option><option>minimax-m3</option>
+            </select>
+            <input class="inline-input mono" value="500000" inputmode="numeric" aria-label="Tokens per month for deepseek-v4-pro">
+            <span class="dim mono">$</span><input class="inline-input mono policy-cost-input" value="30" inputmode="decimal" aria-label="Cost per month for deepseek-v4-pro in dollars">
+            <button class="btn-text" type="button" aria-label="Remove cap">remove</button>
+          </div>
+          <button class="btn btn-ghost" type="button" style="margin-top:4px">+ add model cap</button>
+          <p class="form-note" style="margin:10px 0 0">allocated to each member individually · empty = unlimited · cost in USD, stored as micro-USD</p>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" type="button" hx-get="/admin/teams/engineering" hx-target="#policy-editor">Cancel</button>
+          <button class="btn btn-primary" type="button" hx-put="/admin/teams/engineering/policy">Save</button>
+        </div>
+      </div>
+    </section>
+    <section class="panel table-panel">
+      <div class="panel-header"><h2 class="panel-title">Members</h2></div>
+      <div class="table-scroll"><table class="data-table">
+        <thead><tr><th>Member</th><th>Joined</th><th>This month</th><th>Actions</th></tr></thead>
+        <tbody><tr>
+  <td class="member-cell"><strong>An Nguyen</strong><span>an@company.com</span></td><td class="mono tnum dim">Feb 3</td><td><div class="month-usage"><div class="month-top"><div class="mini-meter ok"><span style="width:64%"></span></div><span class="month-percent">1.28M tokens</span></div></div></td><td><button class="btn-text" type="button" hx-delete="/admin/teams/engineering/members/an@company.com" hx-target="closest tr" hx-confirm="Remove An Nguyen from Engineering?">remove</button></td>
+</tr>
+<tr>
+  <td class="member-cell"><strong>Linh Tran</strong><span>linh@company.com</span></td><td class="mono tnum dim">Feb 3</td><td><div class="month-usage"><div class="month-top"><div class="mini-meter ok"><span style="width:7%"></span></div><span class="month-percent">490k tokens</span></div></div></td><td><button class="btn-text" type="button" hx-delete="/admin/teams/engineering/members/linh@company.com" hx-target="closest tr" hx-confirm="Remove Linh Tran from Engineering?">remove</button></td>
+</tr>
+<tr>
+  <td class="member-cell"><strong>Giang Nguyen</strong><span>giang@company.com</span></td><td class="mono tnum dim">Feb 3</td><td><div class="month-usage"><div class="month-top"><div class="mini-meter ok"><span style="width:10%"></span></div><span class="month-percent">720k tokens</span></div></div></td><td><button class="btn-text" type="button" hx-delete="/admin/teams/engineering/members/giang@company.com" hx-target="closest tr" hx-confirm="Remove Giang Nguyen from Engineering?">remove</button></td>
+</tr>
+<tr>
+  <td class="member-cell"><strong>Huy Pham</strong><span>huy@company.com</span></td><td class="mono tnum dim">Feb 10</td><td><div class="month-usage"><div class="month-top"><div class="mini-meter ok"><span style="width:14%"></span></div><span class="month-percent">1M tokens</span></div></div></td><td><button class="btn-text" type="button" hx-delete="/admin/teams/engineering/members/huy@company.com" hx-target="closest tr" hx-confirm="Remove Huy Pham from Engineering?">remove</button></td>
+</tr>
+<tr>
+  <td class="member-cell"><strong>Trang Le</strong><span>trang@company.com</span></td><td class="mono tnum dim">Feb 17</td><td><div class="month-usage"><div class="month-top"><div class="mini-meter ok"><span style="width:12%"></span></div><span class="month-percent">860k tokens</span></div></div></td><td><button class="btn-text" type="button" hx-delete="/admin/teams/engineering/members/trang@company.com" hx-target="closest tr" hx-confirm="Remove Trang Le from Engineering?">remove</button></td>
+</tr>
+<tr>
+  <td class="member-cell"><strong>Tuan Vu</strong><span>tuan@company.com</span></td><td class="mono tnum dim">Mar 2</td><td><div class="month-usage"><div class="month-top"><div class="mini-meter ok"><span style="width:14%"></span></div><span class="month-percent">1.02M tokens</span></div></div></td><td><button class="btn-text" type="button" hx-delete="/admin/teams/engineering/members/tuan@company.com" hx-target="closest tr" hx-confirm="Remove Tuan Vu from Engineering?">remove</button></td>
+</tr></tbody>
+      </table></div>
+    </section>
+    <section class="panel" style="margin-top:20px">
+      <div class="panel-body">
+        <div class="form-row">
+          <select class="select-filter" aria-label="Choose member" hx-get="/admin/members?not_in_team=engineering" hx-target="this"><option>choose member…</option><option>mai@company.com</option><option>duc@company.com</option></select>
+          <button class="btn btn-primary" type="button" hx-post="/admin/teams/engineering/members" hx-target="closest .panel">Add</button>
+          <span class="form-note">membership is bare — everyone gets the allocation above</span>
+        </div>
+      </div>
+    </section>
+    <section class="panel" style="margin-top:20px">
+      <div class="panel-header"><h2 class="panel-title">About team quota</h2></div>
+      <div class="panel-body">
+        <p class="chart-note" style="margin:0">The team is a configuration convenience: one policy edited here is allocated to every member individually. Nothing is shared — each member burns only against their own sum of private quota plus team allocations. Membership is bare: add or remove people, nothing else.</p>
+      </div>
+    </section>
+
+  </div>
+</main>
+</div>
+
+<script>
+document.addEventListener('click', async (event) => {
+  const copyButton = event.target.closest('[data-copy]');
+  if (copyButton) {
+    const text = copyButton.getAttribute('data-copy');
+    try { await navigator.clipboard.writeText(text); } catch (_) {
+      const input = document.createElement('textarea');
+      input.value = text; document.body.appendChild(input); input.select();
+      document.execCommand('copy'); input.remove();
+    }
+    copyButton.classList.add('copied');
+    const old = copyButton.textContent;
+    copyButton.textContent = 'copied';
+    setTimeout(() => { copyButton.classList.remove('copied'); copyButton.textContent = old; }, 1200);
+  }
+  const dialogClose = event.target.closest('[data-close-dialog]');
+  if (dialogClose) dialogClose.closest('dialog').close();
+  if (event.target.matches('dialog')) event.target.close();
+  if (event.target.closest('[data-close-drawer]') || event.target.classList.contains('drawer-backdrop')) {
+    document.querySelector('.detail-drawer')?.remove();
+    document.querySelector('.drawer-backdrop')?.remove();
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  document.querySelector('dialog[open]')?.close();
+  document.querySelector('.detail-drawer')?.remove();
+  document.querySelector('.drawer-backdrop')?.remove();
+});
+</script>
+</body>
+</html>

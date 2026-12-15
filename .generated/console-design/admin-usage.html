@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fleet usage · opencode-go-proxy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="components.css">
+</head>
+<body>
+<div class="app-shell">
+<aside class="sidebar" aria-label="Console navigation">
+  <div class="wordmark">opencode-go-proxy</div>
+  <nav class="nav">
+    <div class="nav-section">
+      <div class="nav-label">Personal</div>
+      <a class="nav-item" href="index.html">Dashboard</a>
+      <a class="nav-item" href="tokens.html">Tokens</a>
+      <a class="nav-item" href="requests.html">Requests</a>
+    </div>
+    <div class="nav-section">
+      <div class="nav-label">Admin</div>
+      <a class="nav-item active" href="admin-usage.html">Usage</a>
+      <a class="nav-item" href="admin-members.html">Members</a>
+      <a class="nav-item" href="admin-teams.html">Teams</a>
+    </div>
+  </nav>
+  <div class="sidebar-user">
+    <div class="email">giang@company.com</div>
+    <a href="#" hx-post="/logout" hx-target="body">Sign out</a>
+  </div>
+</aside>
+<main class="content">
+  <div class="page">
+
+    <header class="title-row">
+      <h1>Fleet usage</h1>
+      <a class="view-all" href="admin-members.html" hx-get="/admin/members" hx-target="main">Manage quotas →</a>
+    </header>
+    <div class="filter-bar"><div class="pill-group" role="group" aria-label="Period filter"><button class="pill-option" type="button" hx-get="?period=24h" hx-target="main" aria-label="Filter period 24h">24h</button><button class="pill-option" type="button" hx-get="?period=7d" hx-target="main" aria-label="Filter period 7d">7d</button><button class="pill-option" type="button" hx-get="?period=30d" hx-target="main" aria-label="Filter period 30d">30d</button><button class="pill-option active" type="button" hx-get="?period=MTD" hx-target="main" aria-label="Filter period MTD">MTD</button></div></div>
+    <section class="kpi-row" aria-label="Fleet usage summary">
+      <article class="stat-card"><div class="stat-label">Fleet tokens</div><div><span class="stat-value">18.4M</span><span class="stat-delta up">↑ +11%</span></div></article>
+      <article class="stat-card"><div class="stat-label">Requests</div><div><span class="stat-value">4,102</span><span class="stat-delta up">↑ +6%</span></div></article>
+      <article class="stat-card"><div class="stat-label">Active members</div><div><span class="stat-value">11</span></div></article>
+      <article class="stat-card warn-accent"><div class="stat-label">Members over 80% quota</div><div><span class="stat-value">2</span></div><div class="stat-sub">requires review</div></article>
+    </section>
+    <section class="panel chart-wrap">
+      <div class="panel-header"><h2 class="panel-title">Fleet usage over time</h2><span class="chart-note mono">March · tokens</span></div>
+      <div class="panel-body"><svg viewBox="0 0 1160 180" role="img" aria-label="Fleet token usage over March"><rect x="22" y="124" width="24" height="26" rx="2" fill="var(--chart-1)"><title>Mar 1: 34k fleet tokens</title></rect><rect x="22" y="109" width="24" height="15" rx="2" fill="var(--chart-2)"/><rect x="60" y="118" width="24" height="32" rx="2" fill="var(--chart-1)"></rect><rect x="60" y="100" width="24" height="18" rx="2" fill="var(--chart-2)"/><rect x="98" y="126" width="24" height="24" rx="2" fill="var(--chart-1)"></rect><rect x="98" y="112" width="24" height="14" rx="2" fill="var(--chart-2)"/><rect x="136" y="114" width="24" height="36" rx="2" fill="var(--chart-1)"></rect><rect x="136" y="93" width="24" height="21" rx="2" fill="var(--chart-2)"/><rect x="174" y="109" width="24" height="41" rx="2" fill="var(--chart-1)"><title>Mar 5: 53k fleet tokens</title></rect><rect x="174" y="86" width="24" height="23" rx="2" fill="var(--chart-2)"/><text x="186" y="169" text-anchor="middle" fill="var(--text-faint)" font-family="IBM Plex Mono" font-size="10">Mar 5</text><rect x="212" y="115" width="24" height="35" rx="2" fill="var(--chart-1)"></rect><rect x="212" y="95" width="24" height="20" rx="2" fill="var(--chart-2)"/><rect x="250" y="120" width="24" height="30" rx="2" fill="var(--chart-1)"></rect><rect x="250" y="103" width="24" height="17" rx="2" fill="var(--chart-2)"/><rect x="288" y="110" width="24" height="40" rx="2" fill="var(--chart-1)"></rect><rect x="288" y="88" width="24" height="22" rx="2" fill="var(--chart-2)"/><rect x="326" y="103" width="24" height="47" rx="2" fill="var(--chart-1)"></rect><rect x="326" y="76" width="24" height="27" rx="2" fill="var(--chart-2)"/><rect x="364" y="107" width="24" height="43" rx="2" fill="var(--chart-1)"></rect><rect x="364" y="83" width="24" height="24" rx="2" fill="var(--chart-2)"/><text x="376" y="169" text-anchor="middle" fill="var(--text-faint)" font-family="IBM Plex Mono" font-size="10">Mar 10</text><rect x="402" y="112" width="24" height="38" rx="2" fill="var(--chart-1)"></rect><rect x="402" y="91" width="24" height="21" rx="2" fill="var(--chart-2)"/><rect x="440" y="99" width="24" height="51" rx="2" fill="var(--chart-1)"></rect><rect x="440" y="71" width="24" height="28" rx="2" fill="var(--chart-2)"/><rect x="478" y="92" width="24" height="58" rx="2" fill="var(--chart-1)"></rect><rect x="478" y="60" width="24" height="32" rx="2" fill="var(--chart-2)"/><rect x="516" y="98" width="24" height="52" rx="2" fill="var(--chart-1)"></rect><rect x="516" y="68" width="24" height="30" rx="2" fill="var(--chart-2)"/><rect x="554" y="105" width="24" height="45" rx="2" fill="var(--chart-1)"><title>Mar 15: 58k fleet tokens</title></rect><rect x="554" y="80" width="24" height="25" rx="2" fill="var(--chart-2)"/><text x="566" y="169" text-anchor="middle" fill="var(--text-faint)" font-family="IBM Plex Mono" font-size="10">Mar 15</text><rect x="592" y="111" width="24" height="39" rx="2" fill="var(--chart-1)"></rect><rect x="592" y="89" width="24" height="22" rx="2" fill="var(--chart-2)"/><rect x="630" y="100" width="24" height="50" rx="2" fill="var(--chart-1)"></rect><rect x="630" y="72" width="24" height="28" rx="2" fill="var(--chart-2)"/><rect x="668" y="89" width="24" height="61" rx="2" fill="var(--chart-1)"></rect><rect x="668" y="54" width="24" height="35" rx="2" fill="var(--chart-2)"/><rect x="706" y="83" width="24" height="67" rx="2" fill="var(--chart-1)"></rect><rect x="706" y="46" width="24" height="37" rx="2" fill="var(--chart-2)"/><rect x="744" y="94" width="24" height="56" rx="2" fill="var(--chart-1)"></rect><rect x="744" y="63" width="24" height="31" rx="2" fill="var(--chart-2)"/><text x="756" y="169" text-anchor="middle" fill="var(--text-faint)" font-family="IBM Plex Mono" font-size="10">Mar 20</text><rect x="782" y="98" width="24" height="52" rx="2" fill="var(--chart-1)"></rect><rect x="782" y="69" width="24" height="29" rx="2" fill="var(--chart-2)"/><rect x="820" y="90" width="24" height="60" rx="2" fill="var(--chart-1)"></rect><rect x="820" y="56" width="24" height="34" rx="2" fill="var(--chart-2)"/><rect x="858" y="78" width="24" height="72" rx="2" fill="var(--chart-1)"></rect><rect x="858" y="37" width="24" height="41" rx="2" fill="var(--chart-2)"/><rect x="896" y="85" width="24" height="65" rx="2" fill="var(--chart-1)"></rect><rect x="896" y="48" width="24" height="37" rx="2" fill="var(--chart-2)"/><rect x="934" y="91" width="24" height="59" rx="2" fill="var(--chart-1)"><title>Mar 25: 76k fleet tokens</title></rect><rect x="934" y="58" width="24" height="33" rx="2" fill="var(--chart-2)"/><text x="946" y="169" text-anchor="middle" fill="var(--text-faint)" font-family="IBM Plex Mono" font-size="10">Mar 25</text><rect x="972" y="81" width="24" height="69" rx="2" fill="var(--chart-1)"></rect><rect x="972" y="42" width="24" height="39" rx="2" fill="var(--chart-2)"/><rect x="1010" y="72" width="24" height="78" rx="2" fill="var(--chart-1)"></rect><rect x="1010" y="28" width="24" height="44" rx="2" fill="var(--chart-2)"/><rect x="1048" y="76" width="24" height="74" rx="2" fill="var(--chart-1)"></rect><rect x="1048" y="34" width="24" height="42" rx="2" fill="var(--chart-2)"/><rect x="1086" y="80" width="24" height="70" rx="2" fill="var(--chart-1)"></rect><rect x="1086" y="40" width="24" height="40" rx="2" fill="var(--chart-2)"/><rect x="1124" y="69" width="24" height="81" rx="2" fill="var(--chart-1)"><title>Mar 30: 104k fleet tokens</title></rect><rect x="1124" y="24" width="24" height="45" rx="2" fill="var(--chart-2)"/><text x="1136" y="169" text-anchor="middle" fill="var(--text-faint)" font-family="IBM Plex Mono" font-size="10">Mar 30</text><text x="1136" y="17" text-anchor="middle" fill="var(--text-dim)" font-family="IBM Plex Mono" font-size="10">104k</text><line x1="16" y1="150.5" x2="1154" y2="150.5" stroke="var(--border-strong)" stroke-width="1"/></svg></div>
+    </section>
+    <section class="rank-grid" aria-label="Fleet usage breakdowns">
+      <article class="panel"><div class="panel-header"><h2 class="panel-title">Top members</h2></div><div class="panel-body"><div class="rank-row">
+  <div class="rank-label">an@</div>
+  <div class="rank-meter"><span style="width:34%;background:var(--chart-1)"></span></div>
+  <div class="rank-percent">34%</div>
+</div><div class="rank-row">
+  <div class="rank-label">linh@</div>
+  <div class="rank-meter"><span style="width:22%;background:var(--chart-2)"></span></div>
+  <div class="rank-percent">22%</div>
+</div><div class="rank-row">
+  <div class="rank-label">huy@</div>
+  <div class="rank-meter"><span style="width:18%;background:var(--chart-3)"></span></div>
+  <div class="rank-percent">18%</div>
+</div><div class="rank-row">
+  <div class="rank-label">trang@</div>
+  <div class="rank-meter"><span style="width:14%;background:var(--chart-4)"></span></div>
+  <div class="rank-percent">14%</div>
+</div><div class="rank-row">
+  <div class="rank-label">others</div>
+  <div class="rank-meter"><span style="width:12%;background:var(--chart-5)"></span></div>
+  <div class="rank-percent">12%</div>
+</div></div></article>
+      <article class="panel"><div class="panel-header"><h2 class="panel-title">By model</h2></div><div class="panel-body"><div class="rank-row">
+  <div class="rank-label">kimi-k3</div>
+  <div class="rank-meter"><span style="width:41%;background:var(--chart-1)"></span></div>
+  <div class="rank-percent">41%</div>
+</div><div class="rank-row">
+  <div class="rank-label">glm-5.3</div>
+  <div class="rank-meter"><span style="width:33%;background:var(--chart-2)"></span></div>
+  <div class="rank-percent">33%</div>
+</div><div class="rank-row">
+  <div class="rank-label">minimax-m3</div>
+  <div class="rank-meter"><span style="width:15%;background:var(--chart-3)"></span></div>
+  <div class="rank-percent">15%</div>
+</div><div class="rank-row">
+  <div class="rank-label">deepseek-v4-pro</div>
+  <div class="rank-meter"><span style="width:11%;background:var(--chart-4)"></span></div>
+  <div class="rank-percent">11%</div>
+</div></div></article>
+    </section>
+    <section class="panel table-panel">
+      <div class="panel-header"><h2 class="panel-title">Fleet recent requests</h2><a class="view-all" href="requests.html" hx-get="/requests" hx-target="main">View all →</a></div>
+      <div class="table-scroll"><table class="data-table">
+        <thead><tr><th>Time</th><th>Status</th><th>Member</th><th>Model</th><th class="num">Latency</th><th class="num">In/out</th><th class="num">Est. cost</th><th>Token</th></tr></thead>
+        <tbody><tr hx-get="/requests/fleet_0" hx-target="#request-drawer" hx-trigger="click"><td class="mono tnum">14:32:08</td><td><span class="pill pill-ok">200</span></td><td>an@company.com</td><td class="mono">kimi-k3</td><td class="num">1.84s</td><td class="num">8.1k/1.2k</td><td class="num">$0.012</td><td>ci-bot</td></tr><tr hx-get="/requests/fleet_1" hx-target="#request-drawer" hx-trigger="click"><td class="mono tnum">14:27:51</td><td><span class="pill pill-ok">200</span></td><td>linh@company.com</td><td class="mono">glm-5.3</td><td class="num">2.11s</td><td class="num">4.4k/860</td><td class="num">$0.007</td><td>laptop</td></tr><tr hx-get="/requests/fleet_2" hx-target="#request-drawer" hx-trigger="click"><td class="mono tnum">14:20:16</td><td><span class="pill pill-warn">429</span></td><td>huy@company.com</td><td class="mono">kimi-k3</td><td class="num">0.42s</td><td class="num">2.8k/0</td><td class="num">$0.000</td><td>ci-bot</td></tr><tr hx-get="/requests/fleet_3" hx-target="#request-drawer" hx-trigger="click"><td class="mono tnum">13:58:02</td><td><span class="pill pill-ok">200</span></td><td>trang@company.com</td><td class="mono">deepseek-v4-pro</td><td class="num">3.24s</td><td class="num">11.7k/2.1k</td><td class="num">$0.021</td><td>experiments</td></tr><tr hx-get="/requests/fleet_4" hx-target="#request-drawer" hx-trigger="click"><td class="mono tnum">13:51:44</td><td><span class="pill pill-ok">200</span></td><td>giang@company.com</td><td class="mono">minimax-m3</td><td class="num">1.38s</td><td class="num">3.3k/540</td><td class="num">$0.005</td><td>laptop</td></tr><tr hx-get="/requests/fleet_5" hx-target="#request-drawer" hx-trigger="click"><td class="mono tnum">13:44:19</td><td><span class="pill pill-err">500</span></td><td>an@company.com</td><td class="mono">glm-5.3</td><td class="num">5.02s</td><td class="num">7.9k/180</td><td class="num">$0.009</td><td>ci-bot</td></tr></tbody>
+      </table></div>
+    </section>
+
+  </div>
+</main>
+</div>
+
+<script>
+document.addEventListener('click', async (event) => {
+  const copyButton = event.target.closest('[data-copy]');
+  if (copyButton) {
+    const text = copyButton.getAttribute('data-copy');
+    try { await navigator.clipboard.writeText(text); } catch (_) {
+      const input = document.createElement('textarea');
+      input.value = text; document.body.appendChild(input); input.select();
+      document.execCommand('copy'); input.remove();
+    }
+    copyButton.classList.add('copied');
+    const old = copyButton.textContent;
+    copyButton.textContent = 'copied';
+    setTimeout(() => { copyButton.classList.remove('copied'); copyButton.textContent = old; }, 1200);
+  }
+  const dialogClose = event.target.closest('[data-close-dialog]');
+  if (dialogClose) dialogClose.closest('dialog').close();
+  if (event.target.matches('dialog')) event.target.close();
+  if (event.target.closest('[data-close-drawer]') || event.target.classList.contains('drawer-backdrop')) {
+    document.querySelector('.detail-drawer')?.remove();
+    document.querySelector('.drawer-backdrop')?.remove();
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  document.querySelector('dialog[open]')?.close();
+  document.querySelector('.detail-drawer')?.remove();
+  document.querySelector('.drawer-backdrop')?.remove();
+});
+</script>
+</body>
+</html>

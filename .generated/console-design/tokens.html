@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tokens · opencode-go-proxy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="components.css">
+</head>
+<body>
+<div class="app-shell">
+<aside class="sidebar" aria-label="Console navigation">
+  <div class="wordmark">opencode-go-proxy</div>
+  <nav class="nav">
+    <div class="nav-section">
+      <div class="nav-label">Personal</div>
+      <a class="nav-item" href="index.html">Dashboard</a>
+      <a class="nav-item active" href="tokens.html">Tokens</a>
+      <a class="nav-item" href="requests.html">Requests</a>
+    </div>
+    <div class="nav-section">
+      <div class="nav-label">Admin</div>
+      <a class="nav-item" href="admin-usage.html">Usage</a>
+      <a class="nav-item" href="admin-members.html">Members</a>
+      <a class="nav-item" href="admin-teams.html">Teams</a>
+    </div>
+  </nav>
+  <div class="sidebar-user">
+    <div class="email">giang@company.com</div>
+    <a href="#" hx-post="/logout" hx-target="body">Sign out</a>
+  </div>
+</aside>
+<main class="content">
+  <div class="page">
+
+    <header class="title-row">
+      <h1>Tokens</h1>
+      <button class="btn btn-primary" type="button" hx-get="/tokens/new" hx-target="#modal-root" aria-label="Create token">Create token</button>
+    </header>
+    <section class="panel table-panel">
+      <div class="table-scroll"><table class="data-table">
+        <thead><tr><th>Name</th><th>Prefix</th><th>Created</th><th>Last used</th><th>Status</th><th aria-label="Actions"></th></tr></thead>
+        <tbody><tr>
+  <td>ci-bot</td><td class="mono">ocp_k1x9…3hfa</td><td class="mono tnum">Mar 02</td><td class="mono tnum">2m ago</td><td><span class="pill pill-ok">active</span></td>
+  <td><button class="btn-text" type="button" hx-delete="/tokens/ci-bot" hx-target="closest tr" aria-label="Revoke ci-bot token">revoke</button></td>
+</tr>
+<tr>
+  <td>laptop</td><td class="mono">ocp_m2zz…9q4l</td><td class="mono tnum">Feb 18</td><td class="dim italic">Never</td><td><span class="pill pill-ok">active</span></td>
+  <td><button class="btn-text" type="button" hx-delete="/tokens/laptop" hx-target="closest tr" aria-label="Revoke laptop token">revoke</button></td>
+</tr>
+<tr class="dimmed">
+  <td>old-experiment</td><td class="mono">ocp_x8aa…21po</td><td class="mono tnum">Jan 11</td><td class="mono tnum">Feb 02</td><td><span class="pill pill-dim">revoked</span></td>
+  <td></td>
+</tr></tbody>
+      </table></div>
+    </section>
+
+  </div>
+</main>
+</div>
+<div class="modal-static-backdrop" aria-hidden="true"></div>
+<dialog class="modal" open aria-modal="true" aria-labelledby="token-created-title">
+  <div class="modal-inner">
+    <h2 class="modal-title" id="token-created-title">Token created</h2>
+    <p class="modal-warning">Copy this token now. It is shown once and cannot be recovered.</p>
+    <p class="modal-help">export OPENAI_API_KEY=ocp_… &nbsp;·&nbsp; base URL https://proxy.company.internal</p>
+    <div class="key-reveal">
+      <code>ocp_k1x9ff2h4h8s0qmwpczlr3nab</code>
+      <button class="copy-btn" type="button" data-copy="ocp_k1x9ff2h4h8s0qmwpczlr3nab" aria-label="Copy token">copy</button>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-primary" type="button" data-close-dialog>Done</button>
+    </div>
+  </div>
+</dialog>
+<script>
+document.addEventListener('click', async (event) => {
+  const copyButton = event.target.closest('[data-copy]');
+  if (copyButton) {
+    const text = copyButton.getAttribute('data-copy');
+    try { await navigator.clipboard.writeText(text); } catch (_) {
+      const input = document.createElement('textarea');
+      input.value = text; document.body.appendChild(input); input.select();
+      document.execCommand('copy'); input.remove();
+    }
+    copyButton.classList.add('copied');
+    const old = copyButton.textContent;
+    copyButton.textContent = 'copied';
+    setTimeout(() => { copyButton.classList.remove('copied'); copyButton.textContent = old; }, 1200);
+  }
+  const dialogClose = event.target.closest('[data-close-dialog]');
+  if (dialogClose) dialogClose.closest('dialog').close();
+  if (event.target.matches('dialog')) event.target.close();
+  if (event.target.closest('[data-close-drawer]') || event.target.classList.contains('drawer-backdrop')) {
+    document.querySelector('.detail-drawer')?.remove();
+    document.querySelector('.drawer-backdrop')?.remove();
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  document.querySelector('dialog[open]')?.close();
+  document.querySelector('.detail-drawer')?.remove();
+  document.querySelector('.drawer-backdrop')?.remove();
+});
+</script>
+</body>
+</html>

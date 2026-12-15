@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Members · opencode-go-proxy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="components.css">
+</head>
+<body>
+<div class="app-shell">
+<aside class="sidebar" aria-label="Console navigation">
+  <div class="wordmark">opencode-go-proxy</div>
+  <nav class="nav">
+    <div class="nav-section">
+      <div class="nav-label">Personal</div>
+      <a class="nav-item" href="index.html">Dashboard</a>
+      <a class="nav-item" href="tokens.html">Tokens</a>
+      <a class="nav-item" href="requests.html">Requests</a>
+    </div>
+    <div class="nav-section">
+      <div class="nav-label">Admin</div>
+      <a class="nav-item" href="admin-usage.html">Usage</a>
+      <a class="nav-item active" href="admin-members.html">Members</a>
+      <a class="nav-item" href="admin-teams.html">Teams</a>
+    </div>
+  </nav>
+  <div class="sidebar-user">
+    <div class="email">giang@company.com</div>
+    <a href="#" hx-post="/logout" hx-target="body">Sign out</a>
+  </div>
+</aside>
+<main class="content">
+  <div class="page">
+
+    <header class="title-row">
+      <h1>Members</h1>
+      <input class="search-input" type="search" placeholder="search members…" aria-label="Search members" hx-get="/admin/members" hx-trigger="keyup changed delay:300ms" hx-target="tbody">
+    </header>
+    <section class="panel table-panel">
+      <div class="table-scroll"><table class="data-table">
+        <thead><tr><th>Member</th><th>Role</th><th>Private quota</th><th>Teams quota</th><th>This month</th><th>Actions</th></tr></thead>
+        <tbody><tr>
+  <td class="member-cell"><strong>An Nguyen</strong><span>an@company.com</span></td><td><span class="pill pill-dim">member</span></td><td><span class="mono">2M total</span> <button class="btn-text" type="button" hx-get="/admin/members/an@company.com/quota-edit" hx-target="closest td">edit</button></td><td class="mono">Eng 12M</td><td><div class="month-usage"><div class="month-top"><div class="mini-meter ok"><span style="width:64%"></span></div><span class="month-percent">64%</span></div><div class="month-tokens">1.28M / 2M tokens</div></div></td><td><a href="admin-member-detail.html" hx-get="/admin/members/an@company.com" hx-target="main">view</a></td>
+</tr>
+<tr>
+  <td class="member-cell"><strong>Linh Tran</strong><span>linh@company.com</span></td><td><span class="pill pill-dim">member</span></td><td><div class="quota-edit"><input class="inline-input" value="500000" inputmode="numeric" aria-label="Edit private tokens for linh@company.com"><span class="dim mono">$</span><input class="inline-input policy-cost-input" value="50" inputmode="decimal" aria-label="Edit private cost for linh@company.com"><button class="btn btn-outline" type="button" hx-put="/admin/members/linh@company.com/quota" hx-target="closest td">save</button><button class="btn btn-ghost" type="button" hx-get="/admin/members" hx-target="closest td">cancel</button></div></td><td class="mono">Eng 12M · Data 6M</td><td><div class="month-usage"><div class="month-top"><div class="mini-meter warn"><span style="width:98%"></span></div><span class="month-percent">98%</span></div><div class="month-tokens">490k / 500k tokens</div></div></td><td><a href="admin-member-detail.html" hx-get="/admin/members/linh@company.com" hx-target="main">view</a></td>
+</tr>
+<tr>
+  <td class="member-cell"><strong>Giang Nguyen</strong><span>giang@company.com</span></td><td><span class="pill pill-info">admin</span></td><td><span class="mono">unlimited</span> <button class="btn-text" type="button" hx-get="/admin/members/giang@company.com/quota-edit" hx-target="closest td">edit</button></td><td class="mono">Eng 12M</td><td><div class="month-usage"><div class="month-top"><div class="mini-meter ok"><span style="width:24%"></span></div><span class="month-percent">24%</span></div><div class="month-tokens">1.22M / 5M tokens</div></div></td><td><a href="#" hx-get="/admin/members/giang@company.com" hx-target="main">view</a></td>
+</tr>
+<tr>
+  <td class="member-cell"><strong>Huy Pham</strong><span>huy@company.com</span></td><td><span class="pill pill-dim">member</span></td><td><span class="mono dim">none</span> <button class="btn-text" type="button" hx-get="/admin/members/huy@company.com/quota-edit" hx-target="closest td">edit</button></td><td class="mono">Eng 12M</td><td><div class="month-usage"><div class="month-top"><div class="mini-meter err"><span style="width:100%"></span></div><span class="month-percent">100%</span> <span class="pill pill-err">blocked</span></div><div class="month-tokens">1M / 1M tokens</div></div></td><td><a href="#" hx-get="/admin/members/huy@company.com" hx-target="main">view</a></td>
+</tr>
+<tr>
+  <td class="member-cell"><strong>Trang Le</strong><span>trang@company.com</span></td><td><span class="pill pill-dim">member</span></td><td><span class="mono">2M total</span> <button class="btn-text" type="button" hx-get="/admin/members/trang@company.com/quota-edit" hx-target="closest td">edit</button></td><td class="mono dim">—</td><td><div class="month-usage"><div class="month-top"><div class="mini-meter ok"><span style="width:43%"></span></div><span class="month-percent">43%</span></div><div class="month-tokens">860k / 2M tokens</div></div></td><td><a href="#" hx-get="/admin/members/trang@company.com" hx-target="main">view</a></td>
+</tr></tbody>
+      </table></div>
+    </section>
+    <p class="table-note">First admin is set in static config: giang@company.com</p>
+
+  </div>
+</main>
+</div>
+
+<script>
+document.addEventListener('click', async (event) => {
+  const copyButton = event.target.closest('[data-copy]');
+  if (copyButton) {
+    const text = copyButton.getAttribute('data-copy');
+    try { await navigator.clipboard.writeText(text); } catch (_) {
+      const input = document.createElement('textarea');
+      input.value = text; document.body.appendChild(input); input.select();
+      document.execCommand('copy'); input.remove();
+    }
+    copyButton.classList.add('copied');
+    const old = copyButton.textContent;
+    copyButton.textContent = 'copied';
+    setTimeout(() => { copyButton.classList.remove('copied'); copyButton.textContent = old; }, 1200);
+  }
+  const dialogClose = event.target.closest('[data-close-dialog]');
+  if (dialogClose) dialogClose.closest('dialog').close();
+  if (event.target.matches('dialog')) event.target.close();
+  if (event.target.closest('[data-close-drawer]') || event.target.classList.contains('drawer-backdrop')) {
+    document.querySelector('.detail-drawer')?.remove();
+    document.querySelector('.drawer-backdrop')?.remove();
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  document.querySelector('dialog[open]')?.close();
+  document.querySelector('.detail-drawer')?.remove();
+  document.querySelector('.drawer-backdrop')?.remove();
+});
+</script>
+</body>
+</html>

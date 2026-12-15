@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Layouts · Design system · opencode-go-proxy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="components.css">
+</head>
+<body>
+<div class="app-shell">
+<aside class="sidebar" aria-label="Console navigation">
+  <div class="wordmark">opencode-go-proxy</div>
+  <nav class="nav">
+    <div class="nav-section">
+      <div class="nav-label">Design</div>
+      <a class="nav-item" href="components.html">Components</a>
+      <a class="nav-item active" href="layouts.html">Layouts</a>
+    </div>
+    <div class="nav-section">
+      <div class="nav-label">Personal</div>
+      <a class="nav-item" href="index.html">Dashboard</a>
+      <a class="nav-item" href="tokens.html">Tokens</a>
+      <a class="nav-item" href="requests.html">Requests</a>
+    </div>
+    <div class="nav-section">
+      <div class="nav-label">Admin</div>
+      <a class="nav-item" href="admin-usage.html">Usage</a>
+      <a class="nav-item" href="admin-members.html">Members</a>
+      <a class="nav-item" href="admin-teams.html">Teams</a>
+    </div>
+  </nav>
+  <div class="sidebar-user">
+    <div class="email">giang@company.com</div>
+    <a href="#" hx-post="/logout" hx-target="body">Sign out</a>
+  </div>
+</aside>
+<main class="content">
+  <div class="page">
+
+    <header class="title-row">
+      <h1>Layout patterns</h1>
+      <a class="view-all" href="components.html">Component catalog →</a>
+    </header>
+    <p class="catalog-lede">Every screen is one of these six layouts. Wireframes are schematic — dashed boxes mark regions, not pixels. Spec: <span class="mono">DESIGN.md</span>.</p>
+
+    <!-- ================= L1 ================= -->
+    <section class="catalog-section" id="l1">
+      <h2 class="catalog-heading">l1 · app-shell</h2>
+      <div class="layout-demo">
+        <div class="wire" aria-label="L1 app-shell wireframe">
+          <div class="wire-row" style="align-items:stretch">
+            <div class="wire-box accent" style="width:96px;flex:0 0 96px;min-height:150px;flex-direction:column;gap:4px">sidebar<br>220px</div>
+            <div style="flex:1;display:flex;flex-direction:column;gap:6px">
+              <div class="wire-box" style="flex:1;min-height:150px">content column · max-width 1200px · pad 24px</div>
+            </div>
+          </div>
+        </div>
+        <ul class="layout-rules">
+          <li><strong>Use:</strong> every authenticated page.</li>
+          <li><strong>Structure:</strong> <span class="mono">sidebar 220px</span> + content column, <span class="mono">max-width 1200px</span>.</li>
+          <li>Sidebar is sticky, full viewport height; wordmark on top, user block pinned at bottom.</li>
+          <li>Sidebar collapses to icons under <span class="mono">720px</span>. <span class="mono">TBD: exact responsive behavior</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ================= L2 ================= -->
+    <section class="catalog-section" id="l2">
+      <h2 class="catalog-heading">l2 · dashboard</h2>
+      <div class="layout-demo">
+        <div class="wire" aria-label="L2 dashboard wireframe">
+          <div class="wire-box">title-row</div>
+          <div class="wire-box">filter-bar</div>
+          <div class="wire-row">
+            <div class="wire-box" style="flex:1">kpi</div>
+            <div class="wire-box" style="flex:1">kpi</div>
+            <div class="wire-box" style="flex:1">kpi</div>
+            <div class="wire-box" style="flex:1">kpi</div>
+          </div>
+          <div class="wire-box accent" style="min-height:44px">panel · chart</div>
+          <div class="wire-row">
+            <div class="wire-box" style="flex:1;min-height:34px">split · ranking</div>
+            <div class="wire-box" style="flex:1;min-height:34px">split · ranking</div>
+          </div>
+          <div class="wire-box" style="min-height:40px">panel · table</div>
+        </div>
+        <ul class="layout-rules">
+          <li><strong>Use:</strong> usage views.</li>
+          <li><strong>Structure:</strong> <span class="mono">title-row → filter-bar → kpi-row → panel(chart) → split-grid(rankings) → panel(table)</span>.</li>
+          <li>Page anatomy invariant: title → filter bar → KPI row → chart → table. Never reorder.</li>
+          <li>Grid columns collapse to one under <span class="mono">900px</span> width.</li>
+          <li>Filter state lives in the URL; the whole view is server-renderable from the URL alone.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ================= L3 ================= -->
+    <section class="catalog-section" id="l3">
+      <h2 class="catalog-heading">l3 · table-page</h2>
+      <div class="layout-demo">
+        <div class="wire" aria-label="L3 table-page wireframe">
+          <div class="wire-row">
+            <div class="wire-box" style="flex:1">title-row</div>
+            <div class="wire-box accent" style="flex:0 0 110px">primary action</div>
+          </div>
+          <div class="wire-box">filter-bar · optional</div>
+          <div class="wire-box" style="min-height:18px">histogram-strip · requests only</div>
+          <div class="wire-box" style="min-height:64px">data-table</div>
+          <div class="wire-box">pagination · load-more</div>
+        </div>
+        <ul class="layout-rules">
+          <li><strong>Use:</strong> tokens, members, teams, requests.</li>
+          <li><strong>Structure:</strong> <span class="mono">title-row with primary action → filter-bar(optional) → histogram-strip(requests only) → data-table → pagination</span>.</li>
+          <li>Exactly one <span class="mono">.btn-primary</span> per view — the primary action in the title row.</li>
+          <li>Numeric columns right-aligned mono tabular-nums; text columns left.</li>
+          <li>Cursor pagination appends rows in place; the URL stays canonical.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ================= L4 ================= -->
+    <section class="catalog-section" id="l4">
+      <h2 class="catalog-heading">l4 · detail</h2>
+      <div class="layout-demo">
+        <div class="wire" aria-label="L4 detail wireframe">
+          <div class="wire-box" style="min-height:18px;justify-content:flex-start">← back-link</div>
+          <div class="wire-box">title-row + subtitle</div>
+          <div class="wire-row">
+            <div class="wire-box" style="flex:1">kpi</div>
+            <div class="wire-box" style="flex:1">kpi</div>
+            <div class="wire-box" style="flex:1">kpi</div>
+          </div>
+          <div class="wire-box" style="min-height:52px">panel · table</div>
+          <div class="wire-box">form panel · inline add</div>
+          <div class="wire-box">note panel · dim explanation</div>
+        </div>
+        <ul class="layout-rules">
+          <li><strong>Use:</strong> team detail, member drill-down.</li>
+          <li><strong>Structure:</strong> <span class="mono">back-link → title-row + subtitle → kpi-row(3) → panel(table) → form panel → note panel</span>.</li>
+          <li>Back-link returns to the parent list page — it is navigation, not a breadcrumb trail.</li>
+          <li>Editing happens in modals or inline-edit cells, never in a drawer.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ================= L5 ================= -->
+    <section class="catalog-section" id="l5">
+      <h2 class="catalog-heading">l5 · overlay</h2>
+      <div class="layout-demo">
+        <div class="wire" aria-label="L5 overlay wireframe" style="position:relative">
+          <div class="wire-row" style="align-items:stretch">
+            <div class="wire-box" style="width:64px;flex:0 0 64px;min-height:170px">nav</div>
+            <div style="flex:1;position:relative;display:flex;flex-direction:column;gap:6px">
+              <div class="wire-box" style="flex:1;min-height:170px;opacity:.45">page · dimmed under backdrop</div>
+              <div class="wire-box accent" style="position:absolute;top:34px;left:50%;transform:translateX(-50%);width:170px;min-height:64px;background:var(--bg-overlay)">centered dialog · create / edit</div>
+            </div>
+            <div class="wire-box accent" style="width:88px;flex:0 0 88px;min-height:170px">right drawer 420px · read-only detail</div>
+          </div>
+        </div>
+        <ul class="layout-rules">
+          <li><strong>Use:</strong> modal or drawer over any layout.</li>
+          <li><strong>Structure:</strong> <span class="mono">backdrop + centered dialog (create/edit)</span> or <span class="mono">right drawer 420px (read-only detail)</span>.</li>
+          <li>Overlays never navigate; they open over the current page and close back to it.</li>
+          <li>Drawer is read-only; editing happens in modals or inline-edit cells.</li>
+          <li>Esc closes the topmost overlay; backdrop click closes too.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ================= L6 ================= -->
+    <section class="catalog-section" id="l6">
+      <h2 class="catalog-heading">l6 · auth</h2>
+      <div class="layout-demo">
+        <div class="wire" aria-label="L6 auth wireframe" style="min-height:180px;justify-content:center;align-items:center">
+          <div style="display:flex;flex-direction:column;align-items:center;gap:8px;padding:28px 0">
+            <div class="wire-box accent" style="min-width:150px">opencode-go-proxy</div>
+            <div class="wire-box" style="min-width:200px;min-height:30px">sign-in button</div>
+            <div class="wire-box" style="min-width:200px;border-style:none;background:transparent;min-height:16px;text-transform:none;letter-spacing:0">single sign-on via company idp</div>
+          </div>
+        </div>
+        <ul class="layout-rules">
+          <li><strong>Use:</strong> sign-in splash.</li>
+          <li><strong>Structure:</strong> centered column, <strong>no sidebar</strong>.</li>
+          <li>The only screen outside the app-shell; after sign-in the user lands on the dashboard (L2 inside L1).</li>
+        </ul>
+      </div>
+    </section>
+
+  </div>
+</main>
+</div>
+
+<script>
+document.addEventListener('click', async (event) => {
+  const copyButton = event.target.closest('[data-copy]');
+  if (copyButton) {
+    const text = copyButton.getAttribute('data-copy');
+    try { await navigator.clipboard.writeText(text); } catch (_) {
+      const input = document.createElement('textarea');
+      input.value = text; document.body.appendChild(input); input.select();
+      document.execCommand('copy'); input.remove();
+    }
+    copyButton.classList.add('copied');
+    const old = copyButton.textContent;
+    copyButton.textContent = 'copied';
+    setTimeout(() => { copyButton.classList.remove('copied'); copyButton.textContent = old; }, 1200);
+  }
+  const dialogClose = event.target.closest('[data-close-dialog]');
+  if (dialogClose) dialogClose.closest('dialog').close();
+  if (event.target.matches('dialog')) event.target.close();
+  if (event.target.closest('[data-close-drawer]') || event.target.classList.contains('drawer-backdrop')) {
+    document.querySelector('.detail-drawer')?.remove();
+    document.querySelector('.drawer-backdrop')?.remove();
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  document.querySelector('dialog[open]')?.close();
+  document.querySelector('.detail-drawer')?.remove();
+  document.querySelector('.drawer-backdrop')?.remove();
+});
+</script>
+</body>
+</html>
