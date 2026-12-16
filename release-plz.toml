@@ -1,0 +1,15 @@
+[workspace]
+# Binaries are released as GitHub releases and Docker images,
+# never published to crates.io.
+publish = false
+changelog_update = true
+dependencies_update = false
+
+[[package]]
+name = "opencode-go-proxy"
+
+[[package]]
+name = "opencode-go-account"
+
+[[package]]
+name = "opencode-go-console"
