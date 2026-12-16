@@ -36,7 +36,7 @@ jobs:
           for TARGET in x86_64-unknown-linux-musl; do
             mkdir -p "dist/$TARGET"
             cp "target/$TARGET/release/$BIN" "dist/$TARGET/"
-            tar -C "dist/$TARGET" -czf "dist/$BIN-${{ github.ref_name }}-$TARGET.tar.gz" "$BIN"
+            tar -C "dist/$TARGET" -czf "dist/$BIN-$TARGET.tar.gz" "$BIN"
           done
           gh release upload ${{ github.ref_name }} dist/*.tar.gz --clobber
         env:
