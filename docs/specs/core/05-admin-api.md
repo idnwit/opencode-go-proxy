@@ -3,7 +3,7 @@
 Status: draft
 Owns: operator-facing management endpoints for users, keys, stats, and pool inspection
 
-Abstract: The admin API provisions users and upstream keys and exposes usage statistics and pool status. It requires an admin key. It is served on the same listener but a separate path namespace, never on inference paths.
+Abstract: The admin API provisions users and upstream keys and exposes usage statistics and pool status. It is served by the account service (`06-account-service.md`), never by the inference proxy. It requires an admin key. It lives on a separate path namespace, never on inference paths.
 
 ## Authentication and namespace
 
@@ -31,7 +31,7 @@ Abstract: The admin API provisions users and upstream keys and exposes usage sta
 | `PUT` | `/admin/users/<id>/quota` | set or clear the member's private quota policy |
 
 1. List and stats endpoints are read-only and idempotent.
-2. Validation failures return `400` with the error envelope from `01-downstream-api.md`. Duplicate upstream key material returns `409`: secret uniqueness is enforced atomically inside the storage write, identically to the console add-key path. Mutations that persist but fail to propagate into the runtime key pool return `500` with the stable `admin_runtime_propagation_failed` code — never a silent success.
+2. Validation failures return `400` with the error envelope from `01-downstream-api.md`. Duplicate upstream key material returns `409`: secret uniqueness is enforced atomically inside the storage write. Mutations are acknowledged once persisted in the account service; propagation into the proxy's runtime key pool happens through pool sync within one sync interval — the admin read model reflects persisted state plus the last reported runtime state.
 
 ## Usage stats query
 
@@ -55,10 +55,12 @@ Abstract: The admin API provisions users and upstream keys and exposes usage sta
 | Field | Meaning |
 |---|---|
 | `id` | opaque key id |
-| `state` | `active` / `cooldown` / `disabled` |
-| `sticky_sessions` | count of live sticky mappings |
-| `meters` | last observed upstream `rolling` / `weekly` / `monthly` percent and `resetsAt`, when known |
+| `state` | `active` / `cooldown` / `disabled` — runtime state as last reported through pool sync |
+| `sticky_sessions` | count of live sticky mappings, as last reported |
+| `meters` | last reported upstream `rolling` / `weekly` / `monthly` percent and `resetsAt`, when known |
 | `last_error` | sanitized error class and timestamp, never secrets |
+
+1. Runtime fields reflect the proxy's last pool sync report and may lag one sync interval; the account service never invents runtime state for a key the proxy has not yet reported.
 
 ## Open questions
 

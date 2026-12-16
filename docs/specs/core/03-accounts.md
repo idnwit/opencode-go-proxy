@@ -3,7 +3,7 @@
 Status: draft
 Owns: internal user identity, downstream keys, admin authentication, credential storage rules
 
-Abstract: Internal users authenticate with downstream keys issued through the admin API. Admin operations authenticate with a separate admin key. Secrets are stored hashed at rest inside the proxy's storage port; plaintext keys are shown once at creation.
+Abstract: Internal users authenticate with downstream keys issued through the console. Admin operations authenticate with a separate admin key. Secrets are stored hashed at rest inside the account service's storage port; plaintext keys are shown once at creation. The proxy itself persists no account state — it validates callers through the account service (`06-account-service.md`).
 
 ## Principals
 
@@ -16,7 +16,7 @@ Abstract: Internal users authenticate with downstream keys issued through the ad
 1. A user has one display name, one or more downstream keys, and an enabled flag.
 2. Console users are provisioned by sign-in, not by key creation; see `../console/01-identity.md`.
 3. Admin keys never come from the admin API itself; they exist only in static configuration.
-3. Bootstrap requires at least one admin key in config; the proxy refuses to start without one.
+4. Bootstrap requires at least one admin key in config; the account service refuses to start without one.
 
 ## Downstream keys
 
@@ -29,13 +29,13 @@ Abstract: Internal users authenticate with downstream keys issued through the ad
 
 ```mermaid
 flowchart LR
-    Core[proxy core] --> Port[storage port trait]
+    Acct[account service core] --> Port[storage port trait]
     Port --> Mem[in-memory adapter, first implementation]
     Port -. later .-> Sqlite[SQLite adapter]
 ```
 
-1. All persistence goes through a storage port interface; the core never knows the backend.
-2. The first adapter is in-memory: accounts, usage records, and pool state reset on restart.
+1. All persistence goes through a storage port interface inside the account service; neither the proxy nor the console ever reaches storage directly.
+2. The first adapter is in-memory: accounts, usage records, and pool metadata reset on restart.
 3. Every adapter passes the same contract test suite. `TBD: suite location`
 4. `TBD: retention policy for usage records` — depends on the first durable adapter.
 

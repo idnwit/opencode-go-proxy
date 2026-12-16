@@ -45,7 +45,7 @@ stateDiagram-v2
 | Invariant | Check |
 |---|---|
 | Plaintext appears in exactly one HTTP response ever | creation flow test |
-| Revoked tokens reject within 5 seconds of revocation | cache invalidation test |
+| Revoked tokens reject at the next request validation of revocation | cache invalidation test |
 | Token routes never accept token auth | route audit test |
 
 ## Open questions

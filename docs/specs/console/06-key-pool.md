@@ -7,20 +7,20 @@ Admin-only visibility and management of the upstream key pool, per `core/02-key-
 1. Layout L3 table-page. KPI row: active count, cooldown count, disabled count, sticky session count.
 2. One row per upstream key: masked key (`oc_sk_` first four plus last four, ellipsis between), added date, state pill, sticky count, three quota-tier meters (rolling 5h, weekly, monthly) with percent and reset hint, actions.
 3. State pills: `active`; `cooldown` with remaining time; `disabled` with reason (manual or invalid credential). An active key whose rolling or monthly meter is rate-limited carries a secondary `rate-limited skip` pill.
-4. Meters come from the latest successful upstream `/v1/usage` poll per key; missing meters render as `—`, never as zero. A successful poll also feeds the runtime key pool's quota awareness (`core/02-key-pool.md` rule 2): the same snapshot that renders is pushed into selection, so a rate-limited key is skipped for new sessions within the same page load. A failed poll never clears meters already in the pool — they age out through the 600-second staleness rule.
-5. Meter refresh is on page load with a 60-second per-key cache — never one upstream call per row per view without bound. Polls run with bounded concurrency (4 at a time); the upstream adapter enforces the meter-endpoint timeout.
+4. Meters come from the account service, which aggregates the proxy's pool sync reports (`core/06-account-service.md`); the console never holds key material and never polls upstream. Missing meters render as `—`, never as zero. Rendered meters may lag one sync interval; a failed proxy poll never clears meters already held — they age out through the 600-second staleness rule.
+5. Meter freshness is bounded by the proxy's own poll cadence plus the sync interval; page loads add no upstream traffic at all.
 6. Cooldown countdowns are render-time values; the page refreshes via htmx polling every 30 seconds on the live region, plus an immediate refresh after mutations, rather than per-second live updates. Mutation responses carry the re-rendered live fragment directly (server-side truth, retargeted onto `#pool-live` with an out-of-band modal close) — never a bare client event whose dispatch depends on the swapping element surviving the swap.
 
 ## Actions
 
-1. `Add key`: modal with a plaintext input; the key is validated for shape, stored, enters the pool active, and is never shown again. Adding requires a runtime pool mutation — not only storage. Duplicate key material conflicts with 409: secret uniqueness is enforced atomically inside the storage write (single storage owner), identically in the console and the machine admin API, because list-then-write pre-checks are race-prone by construction.
-2. `disable` / `enable`: immediate effect on selection (no restart), with a confirmation on disable. Persistence is written first, then the change propagates to the live pool; a propagation failure (e.g. `UnknownKey` after storage/runtime divergence) surfaces as an error rather than pretending the invariant holds. On boot the runtime pool seeds from every stored key — not only config keys — and stored-disabled keys seed disabled, so operator enablement and runtime-added keys survive restarts whenever the storage backend does.
+1. `Add key`: modal with a plaintext input; the key is validated for shape, stored in the account service, and never shown again. It enters the proxy's runtime pool through the next pool sync. Duplicate key material conflicts with 409: secret uniqueness is enforced atomically inside the storage write, identically in the console and the machine admin API, because list-then-write pre-checks are race-prone by construction.
+2. `disable` / `enable`: persisted in the account service at once, propagated to the proxy's live pool within one sync interval, with a confirmation on disable. On boot the runtime pool seeds from the first successful sync, and stored-disabled keys seed disabled, so operator enablement survives restarts whenever the account service storage backend does.
 3. Members never see pool details; the page and its mutations are admin-guarded like every `/admin` route.
 
 ## Invariants
 
 - Key material never appears in any rendered page, response, or log; only the masked form.
-- A disabled key receives no new selections within one page refresh cycle.
+- A disabled key receives no new selections within one pool sync interval.
 - Meter unavailability never blocks pool management actions.
 
 ## Open questions

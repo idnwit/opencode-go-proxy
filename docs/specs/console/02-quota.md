@@ -36,7 +36,7 @@ Cost dimensions measure the upstream-reported cost normalized to micro-USD — s
 
 1. Composition is additive over face values; there are no overrides, and other members' usage never enters the computation.
 2. A member with zero quota sources is fully blocked — every request rejects. A member with sources that carry no finite dimension (all unlimited or empty) is unmetered for enforcement but still metered for stats.
-3. The virtual quota is derived, never stored; it is recomputed from sources on every check. `TBD: cache invalidation budget — 5 s as before?`
+3. The virtual quota is derived, never stored; it is recomputed from sources on every check. with synchronous per-request validation there is no enforcement cache; quota edits apply at the next request
 
 ## Enforcement
 
@@ -50,9 +50,10 @@ flowchart TD
 ```
 
 1. Every finite dimension is checked — token and cost, total and per-model — at request start only; in-flight requests and streams finish.
-2. Rejection returns `429` with the error envelope from `../core/01-downstream-api.md`, type `QuotaExceededError`, naming the exhausted dimension and the reset date.
-3. Concurrent requests may cross a limit slightly; no compensation logic.
-4. Cache-read tokens count toward every dimension at face value. `TBD: confirm — they cost less upstream`
+2. The verdict is computed by the account service inside auth validation (`../core/06-account-service.md`); the proxy edge only enforces it.
+3. Rejection returns `429` with the error envelope from `../core/01-downstream-api.md`, type `QuotaExceededError`, naming the exhausted dimension and the reset date.
+4. Concurrent requests may cross a limit slightly; no compensation logic. Usage not yet reported back also evades enforcement — see `../core/04-metering.md`.
+5. Cache-read tokens count toward every dimension at face value. `TBD: confirm — they cost less upstream`
 
 ## Member-facing behavior
 
@@ -63,7 +64,7 @@ flowchart TD
 ## Admin management
 
 1. Admins edit the private policy on the member view and per-membership policies on the team detail view.
-2. Changes apply to enforcement within 5 seconds and are audit-logged with admin id, old and new value.
+2. Changes apply to enforcement at the next request validation and are audit-logged with admin id, old and new value.
 3. Model ids offered in the editor come from the upstream catalog, never hardcoded.
 
 ## Invariants
