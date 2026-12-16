@@ -43,6 +43,7 @@ pub struct ConsoleIdentity {
     role: Role,
     session_id: String,
     email: Option<String>,
+    org_role: Option<String>,
 }
 
 impl ConsoleIdentity {
@@ -53,6 +54,7 @@ impl ConsoleIdentity {
             role,
             session_id,
             email: None,
+            org_role: None,
         }
     }
 
@@ -63,6 +65,16 @@ impl ConsoleIdentity {
     /// `01-identity.md` rule-4 invariant.
     pub fn with_email(mut self, email: Option<String>) -> Self {
         self.email = email.filter(|email| !email.is_empty());
+        self
+    }
+
+    /// Attaches the verified Clerk organization-role claim when present.
+    ///
+    /// Like the email, this value is never request input: it is copied only
+    /// from a signature-verified JWT so the account service can re-resolve
+    /// privilege server-side in the split deployment.
+    pub fn with_org_role(mut self, org_role: Option<String>) -> Self {
+        self.org_role = org_role.filter(|role| !role.is_empty());
         self
     }
 
@@ -81,6 +93,10 @@ impl ConsoleIdentity {
     /// Returns the verified email claim when present.
     pub fn email(&self) -> Option<&str> {
         self.email.as_deref()
+    }
+    /// Returns the verified Clerk organization-role claim when present.
+    pub fn org_role(&self) -> Option<&str> {
+        self.org_role.as_deref()
     }
 }
 
@@ -166,10 +182,11 @@ pub trait SessionVerifier {
 ///
 /// `docs/specs/console/01-identity.md` users-and-roles rule 4: provisioning
 /// is lazy. An already-provisioned member returns without any identity-backend
-/// call; only a first sign-in fetches the profile and upserts. Concurrent
-/// first requests may both upsert — the write is idempotent because member
-/// role and enablement are not mutable through any other surface yet, and
-/// bootstrap admin emails dominate org roles at resolution time.
+/// call; only a first sign-in fetches the profile and upserts. Provisioning
+/// also refreshes the stored role when the freshly verified session resolves
+/// differently, so Clerk/bootstrap role changes do not require a restart.
+/// Concurrent first requests may both upsert — the write is idempotent because
+/// both derive the same role from verified identity inputs.
 pub async fn provision_member<S, D>(
     storage: &S,
     directory: &D,
@@ -184,7 +201,32 @@ where
         .await
         .map_err(|_| ConsoleError::Backend)?
     {
-        return Ok(member);
+        if member.role() == identity.role() {
+            return Ok(member);
+        }
+        let policy = member.private_policy().map(|policy| {
+            ocp_kernel_quota::QuotaPolicy::from_dimensions(
+                policy
+                    .iter()
+                    .map(|(dimension, bound)| (dimension.clone(), *bound))
+                    .collect(),
+            )
+        });
+        let refreshed = ocp_kernel_accounts::Member::new(
+            member.id().clone(),
+            member.clerk_subject().to_owned(),
+            member.email().to_owned(),
+            member.display_name().to_owned(),
+            identity.role(),
+            member.enabled(),
+            policy,
+        )
+        .map_err(|_| ConsoleError::Backend)?;
+        storage
+            .upsert_member(&refreshed)
+            .await
+            .map_err(|_| ConsoleError::Backend)?;
+        return Ok(refreshed);
     }
     let profile = directory.profile(identity.user_id().as_str()).await?;
     let member = ocp_kernel_accounts::Member::new(

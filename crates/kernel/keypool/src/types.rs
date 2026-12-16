@@ -196,6 +196,7 @@ pub struct KeyStatus {
     meters: UpstreamMeters,
     cooldown_until_unix: Option<UnixSeconds>,
     disabled_reason: Option<DisableReason>,
+    invalid_credential_observed_at_unix: Option<UnixSeconds>,
 }
 
 impl KeyStatus {
@@ -213,6 +214,7 @@ impl KeyStatus {
             meters,
             cooldown_until_unix: None,
             disabled_reason: None,
+            invalid_credential_observed_at_unix: None,
         }
     }
 
@@ -228,6 +230,12 @@ impl KeyStatus {
         self
     }
 
+    /// Attaches when the invalid-credential failure was observed.
+    pub fn with_invalid_credential_observed_at(mut self, instant: Option<UnixSeconds>) -> Self {
+        self.invalid_credential_observed_at_unix = instant;
+        self
+    }
+
     /// Returns the cooldown expiry instant when the key is cooling.
     pub fn cooldown_until_unix(&self) -> Option<UnixSeconds> {
         self.cooldown_until_unix
@@ -236,6 +244,12 @@ impl KeyStatus {
     /// Returns why the key is disabled, when it is.
     pub fn disabled_reason(&self) -> Option<DisableReason> {
         self.disabled_reason
+    }
+
+    /// Returns when the invalid-credential failure was observed, when the
+    /// key is disabled for that cause.
+    pub fn invalid_credential_observed_at_unix(&self) -> Option<UnixSeconds> {
+        self.invalid_credential_observed_at_unix
     }
 
     /// Returns the key id.
@@ -290,8 +304,13 @@ impl std::error::Error for KeyPoolError {}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum KeyState {
     Active,
-    Cooldown { until: UnixSeconds },
-    Disabled { reason: DisableReason },
+    Cooldown {
+        until: UnixSeconds,
+    },
+    Disabled {
+        reason: DisableReason,
+        invalid_observed_at: Option<UnixSeconds>,
+    },
 }
 
 impl KeyState {

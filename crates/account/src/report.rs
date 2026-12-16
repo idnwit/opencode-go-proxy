@@ -6,10 +6,14 @@
 //!
 //! Dedupe decision (documented, operator-visible): v1 deduplicates through
 //! an in-memory bounded set of recently seen record ids inside this service.
-//! The window is large compared with the retry budget, so retried delivery
+//! Ids enter the set only after the storage append succeeds, so a failed
+//! append never poisons the retry that could still deliver the record. The
+//! window is large compared with the retry budget, so retried delivery
 //! deduplicates correctly in practice, but a service restart or an extremely
-//! delayed retry beyond the window could double-append. The durable answer
-//! is a storage-level unique constraint on record id — a storage-contract
+//! delayed retry beyond the window could double-append. The check and append
+//! are also not one atomic storage operation, so two concurrently in-flight
+//! first deliveries of the same id can both append; the durable answer is a
+//! storage-level unique constraint on record id — a storage-contract
 //! extension deferred to the wave that lands a persistent adapter, because
 //! the in-memory bootstrap adapter cannot express atomic insert-if-absent
 //! through the current `UsageStore` port.
@@ -49,18 +53,23 @@ impl ReportDedupe {
         }
     }
 
-    /// Returns whether `id` was already ingested; records it when new.
+    /// Returns whether `id` was already successfully ingested.
     ///
     /// A poisoned lock means a writer panicked mid-update; the conservative
     /// answer is to treat the id as new — a duplicate append is recoverable,
     /// a dropped record is silent data loss.
-    fn check_and_insert(&self, id: &str) -> bool {
+    fn contains(&self, id: &str) -> bool {
+        self.seen
+            .lock()
+            .map(|seen| seen.contains(id))
+            .unwrap_or(false)
+    }
+
+    /// Records one id after its append succeeded.
+    fn insert(&self, id: &str) {
         let Ok(mut seen) = self.seen.lock() else {
-            return false;
+            return;
         };
-        if seen.contains(id) {
-            return true;
-        }
         seen.insert(id.to_owned());
         if let Ok(mut order) = self.order.lock() {
             order.push_back(id.to_owned());
@@ -70,7 +79,6 @@ impl ReportDedupe {
                 }
             }
         }
-        false
     }
 }
 
@@ -93,11 +101,14 @@ pub async fn report<S>(
 where
     S: UsageStore,
 {
-    if dedupe.check_and_insert(wire.id()) {
+    if dedupe.contains(wire.id()) {
         return Ok(UsageReportResponse::default());
     }
     let record = map_record(wire)?;
     storage.append_usage(record).await?;
+    // Mark only after success: if mapping or storage fails, the proxy's
+    // bounded retry must get another chance to append the record.
+    dedupe.insert(wire.id());
     Ok(UsageReportResponse::default())
 }
 

@@ -26,21 +26,37 @@ pub type SharedRandomness = Arc<dyn Fn() -> [u8; 32] + Send + Sync>;
 
 /// Account-service static configuration.
 pub struct AccountServiceConfig {
-    service_token: ServiceToken,
+    proxy_token: ServiceToken,
+    console_token: ServiceToken,
     admin_keys: Vec<String>,
     bootstrap_admin_emails: Vec<String>,
 }
 
 impl AccountServiceConfig {
-    /// Creates the service configuration.
+    /// Creates a development-compatible configuration using one token for
+    /// both internal service pairs.
     ///
-    /// `service_token` is the inter-service credential of
-    /// `06-account-service.md` (at least 32 characters, enforced by the
-    /// type). `admin_keys` are the machine keys of `05-admin-api.md`,
-    /// unchanged in auth shape from the single-process edge.
+    /// Production deployments use [`Self::new_pair`]; the single-token shape
+    /// exists only for backward compatibility with the original v1 local
+    /// configuration. `admin_keys` are the machine keys of `05-admin-api.md`.
     pub fn new(service_token: ServiceToken, admin_keys: Vec<String>) -> Self {
+        Self::new_pair(service_token.clone(), service_token, admin_keys)
+    }
+
+    /// Creates the production configuration with distinct service-pair tokens.
+    ///
+    /// `proxy_token` guards `/internal/auth/`, `/internal/usage/`, and
+    /// `/internal/pool/`; `console_token` guards `/internal/console/`. Both
+    /// enforce the 32-character minimum of `06-account-service.md` through
+    /// the [`ServiceToken`] type.
+    pub fn new_pair(
+        proxy_token: ServiceToken,
+        console_token: ServiceToken,
+        admin_keys: Vec<String>,
+    ) -> Self {
         Self {
-            service_token,
+            proxy_token,
+            console_token,
             admin_keys,
             bootstrap_admin_emails: Vec::new(),
         }
@@ -63,9 +79,14 @@ impl AccountServiceConfig {
         &self.bootstrap_admin_emails
     }
 
-    /// Returns the inter-service token.
-    pub fn service_token(&self) -> &ServiceToken {
-        &self.service_token
+    /// Returns the proxy-pair inter-service token.
+    pub fn proxy_token(&self) -> &ServiceToken {
+        &self.proxy_token
+    }
+
+    /// Returns the console-pair inter-service token.
+    pub fn console_token(&self) -> &ServiceToken {
+        &self.console_token
     }
 
     /// Returns the configured machine admin keys.
@@ -76,22 +97,23 @@ impl AccountServiceConfig {
 
 /// Builds the account-service router over erased operations.
 ///
-/// The merged `/internal/` surface — the proxy-facing endpoints plus the
-/// console endpoints — sits behind the service-token middleware. The
-/// `/admin/` surface keeps its own machine-key authentication and never
-/// accepts the service token.
+/// The proxy-facing and console-facing `/internal/` surfaces each sit behind
+/// their own service-pair token middleware. The `/admin/` surface keeps its
+/// own machine-key authentication and never accepts either service token.
 pub fn account_router(config: &AccountServiceConfig, ops: AccountOps) -> Router {
     let ops = Arc::new(ops);
-    let internal = internal_router(Arc::clone(&ops));
-    let console = console_router(Arc::clone(&ops));
-    let internal_all = internal
-        .merge(console)
-        .layer(middleware::from_fn_with_state(
-            Arc::new(ServiceAuth {
-                token: config.service_token().clone(),
-            }),
-            require_service_token,
-        ));
+    let internal = internal_router(Arc::clone(&ops)).layer(middleware::from_fn_with_state(
+        Arc::new(ServiceAuth {
+            token: config.proxy_token().clone(),
+        }),
+        require_service_token,
+    ));
+    let console = console_router(Arc::clone(&ops)).layer(middleware::from_fn_with_state(
+        Arc::new(ServiceAuth {
+            token: config.console_token().clone(),
+        }),
+        require_service_token,
+    ));
     let admin = admin_router(ops, config.admin_keys());
-    internal_all.merge(admin)
+    internal.merge(console).merge(admin)
 }

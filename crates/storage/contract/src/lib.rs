@@ -38,17 +38,28 @@ pub struct StoredUpstreamKey {
     secret: UpstreamKeySecret,
     enabled: bool,
     created_at_unix: u64,
+    last_enabled_at_unix: u64,
 }
 
 impl StoredUpstreamKey {
     /// Creates a stored upstream-key record.
+    ///
+    /// A record created enabled treats creation as its initial enablement;
+    /// a record created disabled has never been enabled (`0`).
     pub fn new(id: KeyId, secret: UpstreamKeySecret, enabled: bool, created_at_unix: u64) -> Self {
         Self {
             id,
             secret,
             enabled,
             created_at_unix,
+            last_enabled_at_unix: if enabled { created_at_unix } else { 0 },
         }
+    }
+
+    /// Overrides the last-enablement instant when copying an existing record.
+    pub fn with_last_enabled_at_unix(mut self, instant: u64) -> Self {
+        self.last_enabled_at_unix = instant;
+        self
     }
 
     /// Returns the opaque key id.
@@ -66,6 +77,15 @@ impl StoredUpstreamKey {
     /// Returns creation time.
     pub fn created_at_unix(&self) -> u64 {
         self.created_at_unix
+    }
+    /// Returns the most recent instant at which the key became enabled.
+    ///
+    /// Zero means the key has never been enabled. Disable operations do not
+    /// overwrite this instant: invalid-credential latch recovery compares a
+    /// proxy failure observation against the last *re-enable*, not against
+    /// any later disable.
+    pub fn last_enabled_at_unix(&self) -> u64 {
+        self.last_enabled_at_unix
     }
 }
 
@@ -306,8 +326,17 @@ pub trait KeyPoolStore {
     /// seeding and retries idempotent.
     async fn upsert_upstream_key(&self, key: &StoredUpstreamKey) -> Result<(), StorageError>;
     /// Sets operator-controlled key enablement.
-    async fn set_upstream_key_enabled(&self, id: &KeyId, enabled: bool)
-    -> Result<(), StorageError>;
+    ///
+    /// `now_unix` is the mutation instant supplied by the calling service.
+    /// When `enabled` is true it becomes the record's last-enablement
+    /// instant; disable operations preserve the prior instant so recovery
+    /// logic can compare failures against the last re-enable.
+    async fn set_upstream_key_enabled(
+        &self,
+        id: &KeyId,
+        enabled: bool,
+        now_unix: u64,
+    ) -> Result<(), StorageError>;
 }
 
 /// Backend-independent storage failures.

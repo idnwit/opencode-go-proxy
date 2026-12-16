@@ -161,7 +161,10 @@ impl KeyPoolStore for SharedStorage {
         &self,
         id: &KeyId,
         enabled: bool,
+        now_unix: u64,
     ) -> Result<(), StorageError> {
-        self.inner.set_upstream_key_enabled(id, enabled).await
+        self.inner
+            .set_upstream_key_enabled(id, enabled, now_unix)
+            .await
     }
 }

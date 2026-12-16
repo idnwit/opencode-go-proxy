@@ -330,6 +330,24 @@ fn remote_mode_loads_when_both_present() {
 }
 
 #[test]
+fn proxy_pair_token_loads_without_legacy_token() {
+    let mut pairs = valid_pairs();
+    pairs.push((
+        "OCP_ACCOUNT_SERVICE_URL".to_owned(),
+        "http://127.0.0.1:8082".to_owned(),
+    ));
+    pairs.push((
+        "OCP_SERVICE_TOKEN_PROXY".to_owned(),
+        "0123456789abcdef0123456789abcdef".to_owned(),
+    ));
+    let config = parse(&pairs).expect("proxy pair token config");
+    assert!(
+        config.account_service().is_some(),
+        "case=pair-token-selects-remote"
+    );
+}
+
+#[test]
 fn in_process_mode_when_both_absent() {
     let config = parse(&valid_pairs()).expect("in-process config");
     assert!(config.account_service().is_none(), "case=in-process");

@@ -29,6 +29,8 @@ pub enum ReconcileOp {
     Remove(KeyId),
     /// Operator or latched-cause enablement applies to a pooled key.
     SetEnabled(KeyId, bool),
+    /// Clears only the runtime invalid-credential latch of a pooled key.
+    ClearInvalidCredential(KeyId),
 }
 
 /// Computes the operations converging the runtime pool to one authoritative
@@ -71,7 +73,11 @@ pub fn reconcile_ops(
             }
             Some(status) => {
                 let currently_disabled = status.lifecycle() == KeyLifecycle::Disabled;
-                if disabled && !currently_disabled {
+                let invalid_latched =
+                    status.disabled_reason() == Some(DisableReason::InvalidCredential);
+                if key.enabled() && key.clear_invalid_credential() && invalid_latched {
+                    ops.push(ReconcileOp::ClearInvalidCredential(id));
+                } else if disabled && !currently_disabled {
                     ops.push(ReconcileOp::SetEnabled(id, false));
                 } else if !disabled && currently_disabled {
                     ops.push(ReconcileOp::SetEnabled(id, true));
@@ -93,6 +99,7 @@ pub(crate) fn apply_ops(pool: &mut KeyPool, ops: &[ReconcileOp]) {
             ReconcileOp::Add(id) => pool.add_key(id.clone()),
             ReconcileOp::Remove(id) => pool.remove_key(id),
             ReconcileOp::SetEnabled(id, enabled) => pool.set_enabled(id, *enabled),
+            ReconcileOp::ClearInvalidCredential(id) => pool.clear_invalid_credential(id),
         };
         if let Err(error) = result {
             tracing::warn!(code = error.code(), "pool reconciliation op rejected");
@@ -196,6 +203,7 @@ pub fn runtime_report(statuses: &[KeyStatus]) -> PoolSyncRequest {
             )
             .with_cooldown_until(status.cooldown_until_unix())
             .with_last_failure(last_failure)
+            .with_invalid_credential_observed_at(status.invalid_credential_observed_at_unix())
         })
         .collect();
     PoolSyncRequest::new(keys)

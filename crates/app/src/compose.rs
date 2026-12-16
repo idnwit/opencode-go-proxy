@@ -150,12 +150,14 @@ pub async fn build(config: &AppConfig) -> Result<AppServices, AppError> {
     );
     let forwarder = Arc::new(forwarder);
     if let Some((client, material, interval)) = sync_driver {
+        let (first_sync, _) = tokio::sync::watch::channel(false);
         spawn_pool_sync_loop(
             Arc::clone(&forwarder),
             client,
             material,
             interval,
             Arc::new(now_unix_millis),
+            first_sync,
         );
     }
     let open = ocp_edge_http::erase_inference!(Arc::clone(&forwarder));

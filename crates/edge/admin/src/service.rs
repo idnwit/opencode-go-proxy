@@ -224,7 +224,7 @@ where
         enabled: bool,
     ) -> Result<(), AdminError> {
         self.storage
-            .set_upstream_key_enabled(id, enabled)
+            .set_upstream_key_enabled(id, enabled, self.now())
             .await
             .map_err(|error| match error {
                 StorageError::NotFound => AdminError::NotFound("upstream key"),

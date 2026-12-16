@@ -76,18 +76,22 @@ impl ConsoleClient {
             Some(body) => request.json(&body),
             None => request,
         };
-        let send = request.send();
-        let response = match tokio::time::timeout(std::time::Duration::from_secs(10), send).await {
-            Ok(Ok(response)) => response,
-            Ok(Err(_)) | Err(_) => {
-                tracing::warn!("console endpoint unreachable");
-                return Err(ConsoleError::Backend);
-            }
+        // One deadline covers connect, send, headers, and the response body;
+        // a peer must not hold a console page render open after `send()`.
+        let work = async {
+            let response = request.send().await.map_err(|_| ConsoleError::Backend)?;
+            let status = response.status().as_u16();
+            let text = response.text().await.map_err(|_| ConsoleError::Backend)?;
+            let parsed: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            Ok((status, parsed))
         };
-        let status = response.status().as_u16();
-        let text = response.text().await.map_err(|_| ConsoleError::Backend)?;
-        let parsed: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        Ok((status, parsed))
+        match tokio::time::timeout(std::time::Duration::from_secs(10), work).await {
+            Ok(result) => result,
+            Err(_) => {
+                tracing::warn!("console endpoint deadline exceeded");
+                Err(ConsoleError::Backend)
+            }
+        }
     }
 
     /// `POST /internal/console/provision`: first-sign-in member provisioning.
@@ -97,6 +101,7 @@ impl ConsoleClient {
         subject: &str,
         email: &str,
         display_name: &str,
+        org_role: Option<&str>,
     ) -> Result<(), ConsoleError> {
         let (status, body) = self
             .send(
@@ -107,6 +112,7 @@ impl ConsoleClient {
                     "subject": subject,
                     "email": email,
                     "display_name": display_name,
+                    "org_role": org_role,
                 })),
             )
             .await?;

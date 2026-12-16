@@ -43,8 +43,9 @@ sequenceDiagram
 1. Role assignment: one Clerk Organization with `admin`/`member` roles, surfaced as the `o.rol` session claim. `TBD: fallback when org features are unavailable on the free tier — privateMetadata?`
 2. Bootstrap: the static config lists at least one admin email; a user whose verified email matches becomes admin regardless of Clerk role state.
 3. The console refuses to start without at least one bootstrap admin email in config.
-4. Provisioning is lazy: on first verified sign-in, the console upserts the user through the account service member API keyed by Clerk `sub`, fetching profile data (email, name) through the Clerk backend API. The console holds no user records itself.
-5. No webhook is required for correctness; `user.updated` sync is optional hardening. `TBD: in scope for first milestone?`
+4. Provisioning is lazy: on first verified sign-in, the console upserts the user through the account service member API keyed by Clerk `sub`. In the split deployment the provision call first carries claim-derived identity; when a verified email claim is present it is sufficient, with the email as display-name fallback. The Clerk backend profile lookup happens only when a new member's claims are insufficient. Existing members therefore do not cost a Clerk directory call on every dashboard load. The console holds no user records itself.
+5. Role resolution refreshes on provisioning: bootstrap admin emails and the verified organization-role claim are reapplied, and the stored role changes when those inputs now resolve differently. Other member profile fields and enablement are not mutated by provisioning.
+6. No webhook is required for correctness; `user.updated` sync is optional hardening. `TBD: in scope for first milestone?`
 
 ## Sign-out
 

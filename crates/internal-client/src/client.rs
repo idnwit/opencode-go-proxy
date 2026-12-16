@@ -126,45 +126,58 @@ impl InternalClient {
         Res: serde::de::DeserializeOwned,
     {
         let url = format!("{}{}", self.base_url, path);
-        let send = self
-            .http
-            .post(&url)
-            .bearer_auth(self.token.expose())
-            .json(body)
-            .send();
-        let response =
-            match tokio::time::timeout(std::time::Duration::from_secs(deadline_secs), send).await {
-                Ok(Ok(response)) => response,
-                Ok(Err(error)) => {
+        enum PostFailure {
+            Transport,
+            UnexpectedStatus,
+            Malformed,
+        }
+        let deadline = std::time::Duration::from_secs(deadline_secs);
+        let work = async {
+            let response = self
+                .http
+                .post(&url)
+                .bearer_auth(self.token.expose())
+                .json(body)
+                .send()
+                .await
+                .map_err(|error| {
                     tracing::warn!(
                         code = ClientError::Unreachable.code(),
                         "internal api call failed: {error}"
                     );
-                    return Err(ClientError::Unreachable);
-                }
-                Err(_) => {
-                    tracing::warn!(
-                        code = ClientError::Unreachable.code(),
-                        deadline_secs,
-                        "internal api call timed out"
-                    );
-                    return Err(ClientError::Unreachable);
-                }
-            };
-        if !response.status().is_success() {
-            tracing::warn!(
-                code = ClientError::UnexpectedStatus.code(),
-                status = response.status().as_u16(),
-                "internal api answered non-success"
-            );
-            return Err(ClientError::UnexpectedStatus);
+                    PostFailure::Transport
+                })?;
+            if !response.status().is_success() {
+                tracing::warn!(
+                    code = ClientError::UnexpectedStatus.code(),
+                    status = response.status().as_u16(),
+                    "internal api answered non-success"
+                );
+                return Err(PostFailure::UnexpectedStatus);
+            }
+            response.json::<Res>().await.map_err(|_| {
+                tracing::warn!(
+                    code = ClientError::MalformedResponse.code(),
+                    "internal api response did not match the wire contract"
+                );
+                PostFailure::Malformed
+            })
+        };
+        // One deadline covers connect, send, status headers, and the response
+        // body. Splitting the timeout at `send()` would let a peer hold the
+        // validate hot path open indefinitely after promising a body.
+        match tokio::time::timeout(deadline, work).await {
+            Ok(Ok(parsed)) => Ok(parsed),
+            Ok(Err(PostFailure::Transport)) | Err(_) => {
+                tracing::warn!(
+                    code = ClientError::Unreachable.code(),
+                    deadline_secs,
+                    "internal api call timed out or failed"
+                );
+                Err(ClientError::Unreachable)
+            }
+            Ok(Err(PostFailure::UnexpectedStatus)) => Err(ClientError::UnexpectedStatus),
+            Ok(Err(PostFailure::Malformed)) => Err(ClientError::MalformedResponse),
         }
-        response.json::<Res>().await.map_err(|_| {
-            tracing::warn!(
-                code = ClientError::MalformedResponse.code(),
-                "internal api response did not match the wire contract"
-            );
-            ClientError::MalformedResponse
-        })
     }
 }

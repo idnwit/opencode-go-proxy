@@ -138,6 +138,35 @@ async fn member_within_limits_is_allowed() {
         panic!("case=known expected");
     };
     assert_eq!(quota, QuotaVerdict::Allow, "case=within-limits");
+    let tokens = storage.list_tokens(&user).await.unwrap();
+    assert_eq!(
+        tokens[0].last_used_at_unix(),
+        Some(NOW),
+        "case=active-token-last-used-touched"
+    );
+}
+
+#[tokio::test]
+async fn revoked_token_validation_does_not_count_as_use() {
+    let storage = InMemoryStorage::new();
+    let (user, hash) = seed_member_with_token(&storage, 7).await;
+    storage
+        .revoke_token(&DownstreamKeyId::new("key-7"))
+        .await
+        .unwrap();
+    let response = validate(&storage, &ValidateRequest::new(hash, "muse-large"), NOW)
+        .await
+        .unwrap();
+    let ValidateResponse::Known { enabled, .. } = response else {
+        panic!("case=known expected");
+    };
+    assert!(!enabled, "case=revoked-disabled");
+    let tokens = storage.list_tokens(&user).await.unwrap();
+    assert_eq!(
+        tokens[0].last_used_at_unix(),
+        None,
+        "case=revoked-not-touched"
+    );
 }
 
 #[tokio::test]

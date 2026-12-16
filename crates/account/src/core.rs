@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use ocp_console_usecases::{ConsoleError, ConsoleIdentity, ConsoleUseCases, NullPoolRuntime};
-use ocp_edge_admin::{AdminService, NullPoolInspector};
+use ocp_edge_admin::AdminService;
 use ocp_internal_api::{
     PoolSyncRequest, PoolSyncResponse, UsageReportRequest, UsageReportResponse, ValidateRequest,
     ValidateResponse,
@@ -18,6 +18,7 @@ use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
 use crate::error::AccountError;
 use crate::internal::ClockSource;
 use crate::null_upstream::NullUpstream;
+use crate::registry_pool::RegistryPoolInspector;
 use crate::report::ReportDedupe;
 use crate::service::SharedRandomness;
 use crate::sync::RuntimeRegistry;
@@ -25,12 +26,13 @@ use crate::{report, sync, validate};
 
 /// The storage-backed services of the account service over one storage port.
 ///
-/// The machine admin service runs with `NullPoolInspector`: the account
-/// service holds no live key pool — propagation to the proxy happens
-/// exclusively through pool sync within one interval. The console use-case
-/// service runs with `NullUpstream` and `NullPoolRuntime`: the account
-/// service is provider-neutral, and pool rendering from last-known sync
-/// state is wave-3 scope (see `console.rs` module docs).
+/// The machine admin service reads pool state through a registry-backed
+/// inspector: the account service holds no live key pool, but it does own the
+/// last-known runtime state reported by sync. Mutations propagate to the
+/// proxy through the next sync round. The console use-case service runs with
+/// `NullUpstream` and `NullPoolRuntime`: the account service is
+/// provider-neutral, and console pool rendering from last-known sync state is
+/// wave-3 scope (see `console.rs` module docs).
 pub struct AccountCore<S>
 where
     S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Clone + Send + Sync + 'static,
@@ -61,6 +63,7 @@ where
     /// shared source backs both the console token flow and machine admin
     /// token generation so the injection point stays singular.
     pub fn new(storage: S, randomness: SharedRandomness, clock: ClockSource) -> Self {
+        let registry = RuntimeRegistry::new();
         let console_randomness: ocp_console_usecases::RandomnessSource = {
             let randomness = Arc::clone(&randomness);
             Box::new(move || randomness())
@@ -86,7 +89,7 @@ where
         };
         let admin = Arc::new(AdminService::new(
             storage.clone(),
-            Box::new(NullPoolInspector),
+            Box::new(RegistryPoolInspector::new(registry.clone())),
             admin_randomness,
             admin_clock,
         ));
@@ -95,7 +98,7 @@ where
             usecases,
             admin,
             dedupe: ReportDedupe::new(),
-            registry: RuntimeRegistry::new(),
+            registry,
             clock,
             bootstrap_admin_emails: Vec::new(),
         }
@@ -143,48 +146,75 @@ pub async fn sync_round<S>(
 where
     S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Clone + Send + Sync + 'static,
 {
-    sync::sync(&core.storage, &core.registry, request).await
+    sync::sync(&core.storage, &core.registry, request, (core.clock)()).await
 }
 
 /// Erasure-target for first-sign-in member provisioning.
 ///
 /// Mirrors `ocp_console_usecases::provision_member` with server-side role
-/// resolution: an existing member returns unchanged (the stored role wins
-/// forever); a new member enters enabled with the admin role exactly when
-/// the profile email is bootstrap-listed. Profile data arrives in the
-/// request because the account service holds no identity-provider directory
-/// — the console owns the Clerk or dev-mode directory and forwards the
-/// verified claims.
+/// resolution. A new member enters enabled with the admin role exactly when
+/// the verified profile email is bootstrap-listed (case-insensitively) or
+/// the verified Clerk organization-role claim is `admin`. An existing member
+/// refreshes only that resolved role, so provider role changes take effect
+/// without a console restart; profile fields and enablement stay stored-state.
+/// Profile data arrives in the request because the account service holds no
+/// identity-provider directory — the console copies it only from verified
+/// session claims or its provider directory and the pair channel is trusted.
 pub async fn provision_member<S>(
     core: &AccountCore<S>,
     user_id: &str,
     subject: &str,
     email: &str,
     display_name: &str,
+    org_role: Option<&str>,
 ) -> Result<(), ConsoleError>
 where
     S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Clone + Send + Sync + 'static,
 {
     use ocp_kernel_accounts::{Member, Role};
     let user_id = UserId::new(user_id);
-    if core
-        .storage
-        .find_member(&user_id)
-        .await
-        .map_err(|_| ConsoleError::Backend)?
-        .is_some()
-    {
-        return Ok(());
-    }
-    let role = if core
+    let bootstrap_listed = core
         .bootstrap_admin_emails
         .iter()
-        .any(|listed| listed == email)
-    {
+        .any(|listed| listed.eq_ignore_ascii_case(email));
+    let role = if bootstrap_listed || org_role == Some("admin") {
         Role::Admin
     } else {
         Role::Member
     };
+    if let Some(existing) = core
+        .storage
+        .find_member(&user_id)
+        .await
+        .map_err(|_| ConsoleError::Backend)?
+    {
+        if existing.role() == role {
+            return Ok(());
+        }
+        let policy = existing.private_policy().map(|policy| {
+            ocp_kernel_quota::QuotaPolicy::from_dimensions(
+                policy
+                    .iter()
+                    .map(|(dimension, bound)| (dimension.clone(), *bound))
+                    .collect(),
+            )
+        });
+        let refreshed = Member::new(
+            existing.id().clone(),
+            existing.clerk_subject().to_owned(),
+            existing.email().to_owned(),
+            existing.display_name().to_owned(),
+            role,
+            existing.enabled(),
+            policy,
+        )
+        .map_err(|_| ConsoleError::Backend)?;
+        return core
+            .storage
+            .upsert_member(&refreshed)
+            .await
+            .map_err(|_| ConsoleError::Backend);
+    }
     let member = Member::new(
         user_id,
         subject.to_owned(),

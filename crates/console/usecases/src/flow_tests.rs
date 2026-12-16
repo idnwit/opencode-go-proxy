@@ -424,6 +424,39 @@ async fn lazy_provisioning_skips_backend_once_member_exists() {
 }
 
 #[tokio::test]
+async fn existing_member_provision_refreshes_role_without_directory_call() {
+    let service = harness();
+    let calls = Arc::new(Mutex::new(0usize));
+    let directory = SpyDirectory {
+        calls: Arc::clone(&calls),
+    };
+    crate::provision_member(service.storage(), &directory, &member_identity())
+        .await
+        .expect("first sign-in provisions");
+    assert_eq!(
+        *calls.lock().expect("test lock"),
+        1,
+        "case=initial-directory"
+    );
+
+    let promoted = ConsoleIdentity::new(UserId::new("user-1"), Role::Admin, "sess-1".to_owned());
+    let member = crate::provision_member(service.storage(), &directory, &promoted)
+        .await
+        .expect("role refresh provisions");
+    assert_eq!(member.role(), Role::Admin, "case=promoted");
+    assert_eq!(
+        *calls.lock().expect("test lock"),
+        1,
+        "case=refresh-no-directory-call"
+    );
+
+    let demoted = crate::provision_member(service.storage(), &directory, &member_identity())
+        .await
+        .expect("demote refresh provisions");
+    assert_eq!(demoted.role(), Role::Member, "case=demoted");
+}
+
+#[tokio::test]
 async fn team_name_uniqueness_conflicts_on_create() {
     let service = harness();
     service

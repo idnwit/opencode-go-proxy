@@ -67,3 +67,8 @@ Use [`build`] to inspect the wired routers without serving them.
 - E2E: a 429-injected first key fails over transparently to the second key, proven by upstream captures.
 - E2E: streaming Chat Completions injects `include_usage` upstream, delivers the usage chunk downstream, and records cost.
 - E2E: admin pool and usage JSON reflect seeded keys and generated traffic.
+- Pair-specific proxy/console service tokens load with the legacy single token as development fallback.
+- Thin-console provisioning costs no provider directory call for existing members or sufficient claims, and falls back once when claims cannot provision a new member.
+- Verified organization-role claims ride the provision wire; role refresh remains server-side.
+- The meter-poll gate stays closed before the first successful pool sync and never opens if the sync loop is gone.
+- Three-process split smoke uses distinct pair tokens across the full console-to-inference-to-usage loop.

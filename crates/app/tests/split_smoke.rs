@@ -27,7 +27,8 @@ mod e2e {
 use e2e::fake::{Behavior, FakeUpstream};
 use e2e::harness::{create_token, eventually};
 
-const SERVICE_TOKEN: &str = "split-smoke-service-token-32chars-min!";
+const SERVICE_TOKEN_PROXY: &str = "split-smoke-proxy-token-32chars-min!";
+const SERVICE_TOKEN_CONSOLE: &str = "split-smoke-console-token-32chars-min!";
 const ADMIN_KEY: &str = "split-smoke-machine-admin-key";
 const DEV_EMAIL: &str = "dev@example.com";
 const UPSTREAM_SECRET: &str = "oc_sk_splitsmokekey00001";
@@ -55,7 +56,8 @@ fn pairs(entries: &[(&str, &str)]) -> Vec<(String, String)> {
 async fn boot_account() -> String {
     let config = AccountBinConfig::from_pairs(pairs(&[
         ("OCP_ACCOUNT_BIND", "127.0.0.1:0"),
-        ("OCP_SERVICE_TOKEN", SERVICE_TOKEN),
+        ("OCP_SERVICE_TOKEN_PROXY", SERVICE_TOKEN_PROXY),
+        ("OCP_SERVICE_TOKEN_CONSOLE", SERVICE_TOKEN_CONSOLE),
         ("OCP_ADMIN_KEYS", ADMIN_KEY),
         ("OCP_UPSTREAM_KEYS", UPSTREAM_SECRET),
         ("OCP_BOOTSTRAP_ADMIN_EMAILS", DEV_EMAIL),
@@ -71,7 +73,7 @@ async fn boot_proxy(account_url: &str, upstream_url: &str) -> String {
         ("OCP_EDGE_BIND", "127.0.0.1:0"),
         ("OCP_UPSTREAM_BASE_URL", upstream_url),
         ("OCP_ACCOUNT_SERVICE_URL", account_url),
-        ("OCP_SERVICE_TOKEN", SERVICE_TOKEN),
+        ("OCP_SERVICE_TOKEN_PROXY", SERVICE_TOKEN_PROXY),
         ("OCP_POOL_SYNC_INTERVAL_SECS", "1"),
         ("OCP_METER_POLL_INTERVAL_SECS", "1"),
     ]))
@@ -86,7 +88,7 @@ async fn boot_console(account_url: &str) -> String {
         ("OCP_CONSOLE_BIND", "127.0.0.1:0"),
         ("OCP_PUBLIC_BASE_URL", "http://127.0.0.1:8081"),
         ("OCP_ACCOUNT_SERVICE_URL", account_url),
-        ("OCP_SERVICE_TOKEN", SERVICE_TOKEN),
+        ("OCP_SERVICE_TOKEN_CONSOLE", SERVICE_TOKEN_CONSOLE),
         ("OCP_DEV_AUTH_EMAIL", DEV_EMAIL),
         ("OCP_BOOTSTRAP_ADMIN_EMAILS", DEV_EMAIL),
     ]))
@@ -212,7 +214,7 @@ async fn three_service_split_proves_the_full_loop() {
     if std::env::var("SPLIT_SMOKE_DEBUG").is_ok() {
         let raw = client
             .get(format!("{account}/internal/console/dashboard"))
-            .header("authorization", format!("Bearer {SERVICE_TOKEN}"))
+            .header("authorization", format!("Bearer {SERVICE_TOKEN_CONSOLE}"))
             .header("x-ocp-member", &dev_user)
             .send()
             .await

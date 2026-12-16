@@ -31,3 +31,4 @@ Runtime addition and operator detail:
 - Duplicate key addition is rejected with a stable error code.
 - Added keys receive no traffic once disabled.
 - Statuses expose the disable reason (manual versus invalid credential) and the live cooldown expiry instant.
+- `clear_invalid_credential` is idempotent and scoped: it clears only invalid-credential latches while manual disablement and cooldown state remain intact.

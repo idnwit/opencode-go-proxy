@@ -21,3 +21,4 @@ session revocation.
 - handshake decisions: expired/absent sessions with Clerk cookies redirect, fresh visitors go to sign-in
 - dev-mode: every request verifies as the configured dev member regardless of token content, with bootstrap-email admin resolution
 - dev-mode: config rejects empty or malformed emails and missing bootstrap admins; the directory serves only the dev member
+- verified organization-role claims survive into console identity so the split provision path can forward verified evidence

@@ -158,6 +158,13 @@ impl ClerkConfigError {
     }
 }
 
+/// Total timeout of every Clerk HTTP call in seconds.
+///
+/// Identity verification and lazy provisioning sit on user-facing navigation;
+/// an unbounded Clerk read would otherwise pin those handlers open when the
+/// provider stalls. `reqwest`'s timeout covers connect, headers, and body.
+const CLERK_HTTP_TIMEOUT_SECS: u64 = 5;
+
 /// Concrete Clerk identity adapter: JWKS verification plus backend directory.
 pub struct ClerkClient {
     config: ClerkConfig,
@@ -168,7 +175,10 @@ pub struct ClerkClient {
 impl ClerkClient {
     /// Creates a Clerk client handle; no network call is made eagerly.
     pub fn new(config: ClerkConfig) -> Self {
-        let http = reqwest::Client::new();
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(CLERK_HTTP_TIMEOUT_SECS))
+            .build()
+            .expect("clerk http client builder is static and must build");
         let jwks = JwksCache::new(config.frontend_api().to_owned(), http.clone());
         Self { config, jwks, http }
     }
@@ -244,6 +254,7 @@ pub(crate) fn identity_from_claims(
             role,
             claims.sid.clone(),
         )
-        .with_email(claims.email.clone()),
+        .with_email(claims.email.clone())
+        .with_org_role(claims.org_role.clone()),
     )
 }

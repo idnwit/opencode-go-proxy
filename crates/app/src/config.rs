@@ -52,9 +52,13 @@ pub const ENV_DEV_AUTH_EMAIL: &str = "OCP_DEV_AUTH_EMAIL";
 /// Account service base URL of the three-service composition; presence
 /// selects remote mode (`docs/specs/core/06-account-service.md`).
 pub const ENV_ACCOUNT_SERVICE_URL: &str = "OCP_ACCOUNT_SERVICE_URL";
-/// Static bearer service token authenticating the proxy to the account
-/// service; required exactly when `OCP_ACCOUNT_SERVICE_URL` is set.
+/// Legacy single static bearer service token for local development;
+/// backward-compatible fallback when pair-specific tokens are absent.
 pub const ENV_SERVICE_TOKEN: &str = "OCP_SERVICE_TOKEN";
+/// Static bearer token of the proxy/account service pair.
+pub const ENV_SERVICE_TOKEN_PROXY: &str = "OCP_SERVICE_TOKEN_PROXY";
+/// Static bearer token of the console/account service pair.
+pub const ENV_SERVICE_TOKEN_CONSOLE: &str = "OCP_SERVICE_TOKEN_CONSOLE";
 /// Pool-sync polling interval in seconds; defaults to 10 per the spec.
 pub const ENV_POOL_SYNC_INTERVAL_SECS: &str = "OCP_POOL_SYNC_INTERVAL_SECS";
 
@@ -395,6 +399,22 @@ impl AppConfig {
     }
 }
 
+/// Resolves one pair-specific token with the legacy development fallback.
+///
+/// The fallback preserves the original single-process/split-development
+/// configuration shape. Production deployment documentation and the spec use
+/// the pair-specific variables; no service prefers the legacy value over a
+/// pair-specific one.
+pub(crate) fn service_token_input(
+    vars: &HashMap<String, String>,
+    pair_specific: &str,
+) -> Option<String> {
+    vars.get(pair_specific)
+        .or_else(|| vars.get(ENV_SERVICE_TOKEN))
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
 /// Parses the remote-mode pair: both present or both absent, never mixed.
 ///
 /// `docs/specs/core/06-account-service.md` inter-service authentication:
@@ -408,10 +428,7 @@ fn parse_account_service(
         .get(ENV_ACCOUNT_SERVICE_URL)
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
-    let token = vars
-        .get(ENV_SERVICE_TOKEN)
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty());
+    let token = service_token_input(vars, ENV_SERVICE_TOKEN_PROXY);
     let (url, token) = match (url, token) {
         (None, None) => return Ok(None),
         (Some(_), None) => return Err(AppError::Config("missing service token")),

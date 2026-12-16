@@ -305,6 +305,27 @@ async fn missing_or_wrong_issuer_is_invalid() {
 }
 
 #[tokio::test]
+async fn verified_org_role_claim_survives_into_console_identity() {
+    let fapi = mock_jwks_server("kid-1").await;
+    let client = client(&fapi);
+    let mut with_org = claims(&fapi, 3600);
+    with_org.org_role = Some("admin".to_owned());
+    let outcome = client
+        .verify_detailed(&SessionToken::new(sign(&with_org, "kid-1")))
+        .await
+        .expect("no backend failure");
+    let VerifyOutcome::Valid(identity) = outcome else {
+        panic!("case=valid expected");
+    };
+    assert_eq!(identity.org_role(), Some("admin"), "case=org-role-carried");
+    assert_eq!(
+        identity.role(),
+        ocp_kernel_accounts::Role::Admin,
+        "case=org-role-admin"
+    );
+}
+
+#[tokio::test]
 async fn trailing_slash_issuer_normalizes_to_frontend_api() {
     let fapi = mock_jwks_server("kid-1").await;
     let client = client(&fapi);

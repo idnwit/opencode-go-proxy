@@ -169,6 +169,7 @@ impl KeyPool {
             },
             FailureKind::InvalidCredential => KeyState::Disabled {
                 reason: DisableReason::InvalidCredential,
+                invalid_observed_at: Some(now),
             },
         };
         let picked = self
@@ -200,8 +201,26 @@ impl KeyPool {
         } else {
             KeyState::Disabled {
                 reason: DisableReason::Manual,
+                invalid_observed_at: None,
             }
         };
+        Ok(())
+    }
+
+    /// Clears only the invalid-credential disable latch of one key.
+    ///
+    /// Manual disable, cooldown, and active state are unaffected. The
+    /// operation is idempotent because sync recovery signals may repeat after
+    /// a lost response.
+    pub fn clear_invalid_credential(&mut self, key: &KeyId) -> Result<(), KeyPoolError> {
+        let index = self.index_of(key).ok_or(KeyPoolError::UnknownKey)?;
+        if let KeyState::Disabled {
+            reason: DisableReason::InvalidCredential,
+            ..
+        } = self.keys[index].state
+        {
+            self.keys[index].state = KeyState::Active;
+        }
         Ok(())
     }
 
@@ -232,9 +251,12 @@ impl KeyPool {
             (KeyState::Cooldown { until }, KeyLifecycle::Cooldown) => Some(until),
             _ => None,
         };
-        let disabled_reason = match entry.state {
-            KeyState::Disabled { reason } => Some(reason),
-            _ => None,
+        let (disabled_reason, invalid_observed_at) = match entry.state {
+            KeyState::Disabled {
+                reason,
+                invalid_observed_at,
+            } => (Some(reason), invalid_observed_at),
+            _ => (None, None),
         };
         KeyStatus::new(
             entry.id.clone(),
@@ -244,6 +266,7 @@ impl KeyPool {
         )
         .with_cooldown_until(cooldown_until)
         .with_disabled_reason(disabled_reason)
+        .with_invalid_credential_observed_at(invalid_observed_at)
     }
 
     fn index_of(&self, key: &KeyId) -> Option<usize> {

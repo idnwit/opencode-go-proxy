@@ -19,3 +19,13 @@ and key-pool metadata behind the storage port, per
 - Machine admin routes keep static machine keys, never the service token.
 - Key material crosses only the pool-sync response and only over TLS or loopback; it is never logged.
 - Composition exposes a router factory and config; binaries are wired by the composition root in a later wave.
+
+## Tested behaviors
+
+- Invalid-credential latches recover through the full cycle: runtime failure, admin re-enable, sync clear signal, and restored service.
+- Pool sync latches only failures newer than stored enablement; repeated stale reports retire the clear signal only after the proxy is clean.
+- Usage-report dedupe appends each record once, makes duplicates success no-ops, and lets a retry through after a failed append.
+- Validation touches `last_used_at_unix` for active tokens and never for revoked tokens.
+- Distinct proxy and console service tokens never cross-authenticate; neither service token authenticates machine admin.
+- Organization-role and bootstrap provisioning resolve admin server-side, case-insensitively for bootstrap email, and refresh stored role changes without restart.
+- Console request history rejects invalid status filters and limits outside `1..=200`; valid bounds pass.

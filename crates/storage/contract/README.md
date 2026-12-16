@@ -128,6 +128,7 @@ impl KeyPoolStore for StubStore {
         &self,
         _id: &KeyId,
         _enabled: bool,
+        _now_unix: u64,
     ) -> Result<(), StorageError> {
         Ok(())
     }
@@ -140,3 +141,4 @@ impl KeyPoolStore for StubStore {
   doctest, proving the trait surface stays implementable with no state.
 - Behavioral port coverage lives in the in-memory adapter's contract tests,
   including member and team reads and both membership listing directions.
+- enablement writes carry the enablement timestamp used by cross-service invalid-credential recovery ordering.
