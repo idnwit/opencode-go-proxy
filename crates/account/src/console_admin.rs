@@ -58,9 +58,19 @@ pub(crate) fn admin_router() -> Router<Arc<AccountOps>> {
 
 #[derive(Deserialize)]
 struct PolicyBody {
-    /// Outer `None` (key absent) is malformed input and rejected; inner
-    /// `None` (explicit `null`) clears the member's private policy entirely.
-    policy: Option<Option<serde_json::Value>>,
+    /// Outer `None` (key absent) is malformed input and rejected; an
+    /// explicit `null` or present value is wrapped by `deserialize_some`.
+    #[serde(default, deserialize_with = "deserialize_some")]
+    policy: Option<serde_json::Value>,
+}
+
+/// Distinguishes an absent key (`None`, rejected) from `"policy": null`
+/// (`Some(Value::Null)`, clears) — plain `Option` collapses the two.
+fn deserialize_some<'de, D>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    serde_json::Value::deserialize(deserializer).map(Some)
 }
 
 async fn handle_set_private_policy(
@@ -77,8 +87,8 @@ async fn handle_set_private_policy(
         None => {
             return console_failure(&ocp_console_usecases::ConsoleError::InvalidInput);
         }
-        Some(None) => None,
-        Some(Some(wire)) => match console_json::policy_from_wire(wire) {
+        Some(serde_json::Value::Null) => None,
+        Some(wire) => match console_json::policy_from_wire(wire) {
             Ok(policy) => Some(policy),
             Err(error) => return console_failure(&error),
         },
