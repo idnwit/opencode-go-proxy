@@ -70,6 +70,19 @@ impl InternalClient {
         &self.base_url
     }
 
+    /// Returns the shared HTTP client for sibling endpoint surfaces.
+    ///
+    /// Exposed crate-internally for the console endpoint client; the token
+    /// is secret and never leaves this crate except into outbound wire auth.
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
+    /// Returns the raw service token for wire authentication headers.
+    pub(crate) fn token_expose(&self) -> &str {
+        self.token.expose()
+    }
+
     /// `POST /internal/auth/validate` with the hot-path bounded deadline.
     pub async fn validate(
         &self,

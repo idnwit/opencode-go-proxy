@@ -51,6 +51,11 @@ op!(
 op!(AdminOp, AdminRequest, Result<AdminResponse, ProxyError>);
 op!(ResolveIdentityOp, String, Result<ConsoleIdentity, ConsoleError>);
 op!(
+    ProvisionOp,
+    (String, String, String, String),
+    Result<(), ConsoleError>
+);
+op!(
     DashboardOp,
     (ConsoleIdentity, Period),
     Result<DashboardView, ConsoleError>
@@ -113,6 +118,9 @@ pub struct AccountOps {
     pub admin: AdminOp,
     /// Resolves the trusted member header into a verified identity.
     pub resolve_identity: ResolveIdentityOp,
+    /// Provisions one member at first sign-in; `(user_id, subject, email,
+    /// display_name)`.
+    pub provision: ProvisionOp,
     /// Builds the member dashboard.
     pub dashboard: DashboardOp,
     /// Lists member token rows.
@@ -182,6 +190,16 @@ macro_rules! erase_account {
                 ::std::sync::Arc::new(move |user_id| {
                     let core = ::std::sync::Arc::clone(&core);
                     Box::pin(async move { $crate::resolve_member(&core, &user_id).await })
+                })
+            },
+            provision: {
+                let core = ::std::sync::Arc::clone(&core);
+                ::std::sync::Arc::new(move |(user_id, subject, email, display_name)| {
+                    let core = ::std::sync::Arc::clone(&core);
+                    Box::pin(async move {
+                        $crate::provision_member(&core, &user_id, &subject, &email, &display_name)
+                            .await
+                    })
                 })
             },
             dashboard: {

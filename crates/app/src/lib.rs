@@ -3,18 +3,26 @@
 
 mod admin_edge;
 mod compose;
+mod compose_account;
+mod compose_console;
+mod compose_proxy;
 mod config;
 mod env;
 mod error;
+mod meter_poll;
 mod pool;
 mod pool_sync;
 mod serve;
 mod shared_storage;
 mod shared_upstream;
 mod system;
+mod thin_ops;
 mod validate;
 
 pub use compose::{AppServices, build};
+pub use compose_account::{AccountBinConfig, AccountServices, build_account, run_account};
+pub use compose_console::{ConsoleBinConfig, ConsoleServices, build_console, run_console};
+pub use compose_proxy::{ProxyBinConfig, ProxyServices, build_proxy, run_proxy};
 pub use config::{
     AppConfig, ConsoleAuth, ENV_ADMIN_KEYS, ENV_BOOTSTRAP_ADMIN_EMAILS, ENV_CLERK_BACKEND_API,
     ENV_CLERK_FRONTEND_API, ENV_CLERK_SECRET_KEY, ENV_CLERK_SIGN_IN_URL, ENV_CONSOLE_BIND,

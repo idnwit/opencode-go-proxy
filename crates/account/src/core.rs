@@ -47,6 +47,8 @@ where
     pub registry: RuntimeRegistry,
     /// The injected clock in unix seconds.
     pub clock: ClockSource,
+    /// Bootstrap admin emails for first-sign-in role resolution.
+    pub bootstrap_admin_emails: Vec<String>,
 }
 
 impl<S> AccountCore<S>
@@ -95,7 +97,19 @@ where
             dedupe: ReportDedupe::new(),
             registry: RuntimeRegistry::new(),
             clock,
+            bootstrap_admin_emails: Vec::new(),
         }
+    }
+
+    /// Sets the bootstrap admin emails consulted at member provisioning.
+    ///
+    /// Role resolution is server-side even though the console computed the
+    /// same answer at verification time: the trusted-member channel carries
+    /// identity, never privilege, so privilege-affecting input derives only
+    /// from account-service configuration.
+    pub fn with_bootstrap_admins(mut self, emails: Vec<String>) -> Self {
+        self.bootstrap_admin_emails = emails;
+        self
     }
 }
 
@@ -130,6 +144,61 @@ where
     S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Clone + Send + Sync + 'static,
 {
     sync::sync(&core.storage, &core.registry, request).await
+}
+
+/// Erasure-target for first-sign-in member provisioning.
+///
+/// Mirrors `ocp_console_usecases::provision_member` with server-side role
+/// resolution: an existing member returns unchanged (the stored role wins
+/// forever); a new member enters enabled with the admin role exactly when
+/// the profile email is bootstrap-listed. Profile data arrives in the
+/// request because the account service holds no identity-provider directory
+/// — the console owns the Clerk or dev-mode directory and forwards the
+/// verified claims.
+pub async fn provision_member<S>(
+    core: &AccountCore<S>,
+    user_id: &str,
+    subject: &str,
+    email: &str,
+    display_name: &str,
+) -> Result<(), ConsoleError>
+where
+    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Clone + Send + Sync + 'static,
+{
+    use ocp_kernel_accounts::{Member, Role};
+    let user_id = UserId::new(user_id);
+    if core
+        .storage
+        .find_member(&user_id)
+        .await
+        .map_err(|_| ConsoleError::Backend)?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let role = if core
+        .bootstrap_admin_emails
+        .iter()
+        .any(|listed| listed == email)
+    {
+        Role::Admin
+    } else {
+        Role::Member
+    };
+    let member = Member::new(
+        user_id,
+        subject.to_owned(),
+        email.to_owned(),
+        display_name.to_owned(),
+        role,
+        true,
+        None,
+    )
+    .map_err(|_| ConsoleError::InvalidInput)?;
+    core.storage
+        .upsert_member(&member)
+        .await
+        .map_err(|_| ConsoleError::Backend)
 }
 
 /// Erasure-target for console identity resolution.

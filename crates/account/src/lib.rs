@@ -15,7 +15,9 @@ mod sync;
 mod token;
 mod validate;
 
-pub use core::{AccountCore, report_record, resolve_member, sync_round, validate_now};
+pub use core::{
+    AccountCore, provision_member, report_record, resolve_member, sync_round, validate_now,
+};
 pub use error::AccountError;
 pub use internal::ClockSource;
 pub use null_upstream::NullUpstream;

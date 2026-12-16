@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+ocp-account = { path = "../../crates/account" }
 ocp-console-clerk = { path = "../../crates/console/clerk" }
 ocp-console-usecases = { path = "../../crates/console/usecases" }
 ocp-console-web = { path = "../../crates/console/web" }

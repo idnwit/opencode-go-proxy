@@ -40,6 +40,29 @@ pub(crate) async fn serve_services(services: AppServices) -> Result<(), AppError
     Ok(())
 }
 
+/// Serves one router on one listener until ctrl-c requests shutdown.
+///
+/// Shared by the three split-composition binaries; the single-process
+/// composition keeps its own two-listener serving above.
+pub(crate) async fn serve_single(
+    router: axum::Router,
+    bind: String,
+    label: &'static str,
+) -> Result<(), AppError> {
+    let listener = tokio::net::TcpListener::bind(&bind)
+        .await
+        .map_err(|_| AppError::Serve("listener bind failed"))?;
+    tracing::info!(bind = bind.as_str(), label, "service serving");
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    spawn_ctrlc_watcher(shutdown_tx);
+    axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown_requested(shutdown_rx))
+        .await
+        .map_err(|_| AppError::Serve("http transport failed"))?;
+    tracing::info!(label, "service shutdown complete");
+    Ok(())
+}
+
 fn spawn_ctrlc_watcher(shutdown: watch::Sender<bool>) {
     tokio::spawn(async move {
         match tokio::signal::ctrl_c().await {

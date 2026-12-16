@@ -2,6 +2,8 @@
 resolver = "3"
 members = [
     "bins/proxy",
+    "bins/account",
+    "bins/console",
     "crates/app",
     "crates/console/clerk",
     "crates/console/usecases",
