@@ -83,12 +83,23 @@ impl<'de> Deserialize<'de> for KeyHash {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ValidateRequest {
     key_hash: KeyHash,
+    /// The model id of the incoming inference request, enabling
+    /// enforcement of per-model quota dimensions.
+    model: String,
 }
 
 impl ValidateRequest {
-    /// Creates a validation request for one downstream key hash.
-    pub fn new(key_hash: KeyHash) -> Self {
-        Self { key_hash }
+    /// Creates a validation request for one downstream key hash and model.
+    pub fn new(key_hash: KeyHash, model: impl Into<String>) -> Self {
+        Self {
+            key_hash,
+            model: model.into(),
+        }
+    }
+
+    /// Returns the model id of the incoming inference request.
+    pub fn model(&self) -> &str {
+        &self.model
     }
 
     /// Returns the SHA-256 hash of the downstream key.
@@ -202,7 +213,7 @@ mod tests {
 
     #[test]
     fn validate_request_serializes_hex_hash() {
-        let request = ValidateRequest::new(KeyHash::from_bytes([0u8; 32]));
+        let request = ValidateRequest::new(KeyHash::from_bytes([0u8; 32]), "muse-large");
         let json = serde_json::to_value(&request).unwrap();
         assert_eq!(
             json["key_hash"],

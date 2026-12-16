@@ -19,7 +19,7 @@ Console internal endpoint types under `/internal/console/` are deferred until th
 ```rust
 use ocp_internal_api::{KeyHash, ValidateRequest, ValidateResponse, QuotaVerdict};
 
-let request = ValidateRequest::new(KeyHash::from_bytes([7u8; 32]));
+let request = ValidateRequest::new(KeyHash::from_bytes([7u8; 32]), "muse-large");
 let json = serde_json::to_string(&request).unwrap();
 assert!(json.contains("07070707"));
 

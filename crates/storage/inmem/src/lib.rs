@@ -7,7 +7,7 @@ mod rebuild;
 mod state;
 mod usage;
 
-use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use ocp_storage_contract::StorageError;
 use state::State;
@@ -23,15 +23,19 @@ use state::State;
 /// A poisoned lock means a writer panicked mid-update, so the state is no
 /// longer trustworthy: every subsequent access fails with
 /// [`StorageError::Unavailable`] rather than risking inconsistent reads.
+/// Cloning shares the one underlying store: composition roots wire several
+/// feature services over the same adapter, so clones are handles to one
+/// owner, never copies of state.
+#[derive(Clone)]
 pub struct InMemoryStorage {
-    state: RwLock<State>,
+    state: Arc<RwLock<State>>,
 }
 
 impl InMemoryStorage {
     /// Creates an empty in-memory storage adapter.
     pub fn new() -> Self {
         Self {
-            state: RwLock::new(State::new()),
+            state: Arc::new(RwLock::new(State::new())),
         }
     }
 

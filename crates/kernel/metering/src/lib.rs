@@ -155,6 +155,53 @@ pub struct UsageRecord {
 }
 
 impl UsageRecord {
+    /// Reconstructs one record from parts already validated at a boundary.
+    ///
+    /// The account service uses this to map the wire report schema back into
+    /// the kernel record before persistence; every optional field stays
+    /// exactly as observed, absent fields stay absent.
+    // Allow reason: the constructor mirrors the flat record schema; every
+    // field is required data of one record and grouping them would invent
+    // structure the schema does not have.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_parts(
+        id: UsageRecordId,
+        timestamp_unix_ms: u64,
+        attribution: Attribution,
+        protocol: ProtocolFamily,
+        model: Option<String>,
+        input_tokens: Option<u64>,
+        output_tokens: Option<u64>,
+        reasoning_tokens: Option<u64>,
+        cache_read_tokens: Option<u64>,
+        cache_write_tokens: Option<u64>,
+        cost: Option<MicroUsd>,
+        billing_source: Option<String>,
+        allowance: Option<u64>,
+        status: UsageStatus,
+        first_byte_ms: Option<u64>,
+        total_ms: u64,
+    ) -> Self {
+        Self {
+            id,
+            timestamp_unix_ms,
+            attribution,
+            protocol,
+            model,
+            input_tokens,
+            output_tokens,
+            reasoning_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            cost,
+            billing_source,
+            allowance,
+            status,
+            first_byte_ms,
+            total_ms,
+        }
+    }
+
     /// Returns the record id.
     pub fn id(&self) -> &UsageRecordId {
         &self.id
