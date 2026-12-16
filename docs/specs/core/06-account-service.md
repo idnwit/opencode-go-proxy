@@ -29,7 +29,7 @@ Served by the account service under `/internal/`; never exposed to members or do
 
 ### Auth validate
 
-1. The proxy calls validate synchronously at request start, before any upstream call; this is the v1 hot-path design — simple and correct. Validation carries a bounded deadline; a timeout counts as unreachable. `TBD: deadline value`
+1. The proxy calls validate synchronously at request start, before any upstream call; this is the v1 hot-path design — simple and correct. Validation carries a bounded deadline of 5 seconds; a timeout counts as unreachable.
 2. Request: the SHA-256 hash of the downstream key, never the plaintext, plus the model id of the incoming inference request so per-model quota dimensions enforce synchronously.
 3. Response: user id, key id, enabled flag, and the quota verdict `allow` or `deny` with the exhausted dimension and reset date.
 4. The account service computes the verdict from virtual quota (`../console/02-quota.md`) against recorded month usage; in-flight consumption is invisible to it, so concurrent and in-flight usage may cross a limit slightly; this structural lag is accepted for v1 (operator decision).
@@ -59,7 +59,7 @@ sequenceDiagram
 ```
 
 0. Before the first successful sync the runtime pool is empty and inference rejects `503`; this is consistent with validation failing closed.
-1. The proxy polls at a fixed interval; pool changes made through the console or admin API propagate within one interval. `TBD: interval value and push-channel alternative`. A failed sync round leaves the last-known pool in place; inference continues because validate is the fail-closed gate.
+1. The proxy polls at a fixed interval — 10 seconds by default, configurable per deployment; pool changes made through the console or admin API propagate within one interval. `TBD: push-channel alternative`. A failed sync round leaves the last-known pool in place; inference continues because validate is the fail-closed gate.
 2. Upstream: the proxy reports per-key runtime state — cooldown, sticky session counts, last error class, and meter snapshots it observes.
 3. Downstream: the account service returns the full authoritative key set, including key material and operator enablement; the proxy reconciles its runtime pool to match. A sticky mapping whose key is removed fails over on the next request exactly as if the key had reported an upstream failure.
 4. Key material crosses this channel; it requires TLS or loopback and follows the redaction rules of `03-accounts.md`.

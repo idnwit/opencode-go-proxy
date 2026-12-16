@@ -86,6 +86,31 @@ impl KeyPool {
         Ok(())
     }
 
+    /// Removes one key from the pool entirely.
+    ///
+    /// `docs/specs/core/06-account-service.md` pool-sync rule 3: the runtime
+    /// pool reconciles to exactly the authoritative set, so keys the account
+    /// service drops must leave the pool. Live sticky mappings to the removed
+    /// key are dropped; their sessions rebind on the next request exactly as
+    /// if the key had failed upstream. Mappings to surviving keys are
+    /// index-adjusted so removal never steals another key's affinity.
+    pub fn remove_key(&mut self, key: &KeyId) -> Result<(), KeyPoolError> {
+        let index = self.index_of(key).ok_or(KeyPoolError::UnknownKey)?;
+        self.keys.remove(index);
+        self.sticky.retain(|_, entry| entry.key_index != index);
+        for entry in self.sticky.values_mut() {
+            if entry.key_index > index {
+                entry.key_index -= 1;
+            }
+        }
+        self.cursor = if self.keys.is_empty() {
+            0
+        } else {
+            self.cursor % self.keys.len()
+        };
+        Ok(())
+    }
+
     /// Returns the current round-robin cursor position.
     pub fn cursor(&self) -> usize {
         self.cursor

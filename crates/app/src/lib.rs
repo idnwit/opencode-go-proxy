@@ -7,6 +7,7 @@ mod config;
 mod env;
 mod error;
 mod pool;
+mod pool_sync;
 mod serve;
 mod shared_storage;
 mod shared_upstream;
@@ -24,8 +25,11 @@ pub use error::AppError;
 pub use serve::run;
 
 use ocp_edge_admin::AdminService;
-use ocp_edge_forward::Forwarder;
+use ocp_edge_forward::{
+    Forwarder, LocalValidate, MaterialMode, SharedKeyMaterial, StorageKeyMaterial, ValidateMode,
+};
 use ocp_edge_http::HttpServer;
+use ocp_internal_client::RemoteValidate;
 
 use crate::shared_storage::SharedStorage;
 use crate::shared_upstream::SharedUpstream;
@@ -34,8 +38,14 @@ use crate::shared_upstream::SharedUpstream;
 pub type ProductionStorage = SharedStorage;
 /// Concrete v1 upstream provider port implementation.
 pub type ProductionUpstream = SharedUpstream;
+/// Concrete validation port: in-process or remote, selected at boot.
+pub type ProductionValidator = ValidateMode<LocalValidate<ProductionStorage>, RemoteValidate>;
+/// Concrete key-material port: storage-backed or sync-fed, selected at boot.
+pub type ProductionMaterial =
+    MaterialMode<StorageKeyMaterial<ProductionStorage>, SharedKeyMaterial>;
 /// Concrete inference forwarding service.
-pub type ProductionForwarder = Forwarder<ProductionUpstream, ProductionStorage>;
+pub type ProductionForwarder =
+    Forwarder<ProductionUpstream, ProductionValidator, ProductionMaterial>;
 /// Concrete machine admin service.
 pub type ProductionAdmin = AdminService<ProductionStorage>;
 /// Concrete inference and admin HTTP edge.

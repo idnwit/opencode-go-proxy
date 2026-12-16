@@ -103,6 +103,7 @@ pub(crate) struct FakeUpstream {
     scripts: Mutex<VecDeque<Script>>,
     attempts: Mutex<Vec<(String, String, Vec<u8>)>>,
     exchange_states: Mutex<Vec<Arc<Mutex<ExchangeObservations>>>>,
+    usage_meter: Mutex<Option<(bool, u8, u64)>>,
 }
 
 impl FakeUpstream {
@@ -111,6 +112,7 @@ impl FakeUpstream {
             scripts: Mutex::new(scripts.into()),
             attempts: Mutex::new(Vec::new()),
             exchange_states: Mutex::new(Vec::new()),
+            usage_meter: Mutex::new(None),
         }
     }
 
@@ -147,6 +149,12 @@ impl FakeUpstream {
     /// Number of upstream attempts so far.
     pub(crate) fn attempt_count(&self) -> usize {
         self.attempts.lock().expect("attempts lock").len()
+    }
+
+    /// Scripts the monthly meter `/v1/usage` polls observe.
+    pub(crate) fn set_usage_meter(&self, rate_limited: bool, percent: u8, resets_at_unix: u64) {
+        *self.usage_meter.lock().expect("meter lock") =
+            Some((rate_limited, percent, resets_at_unix));
     }
 
     /// Observation handle of the most recent exchange.
@@ -263,7 +271,11 @@ impl UpstreamClient for FakeUpstream {
         &self,
         _credential: &UpstreamCredential,
     ) -> Result<UpstreamUsage, UpstreamError> {
-        Ok(UpstreamUsage::new(None, None, None))
+        let meter = *self.usage_meter.lock().expect("meter lock");
+        let monthly = meter.map(|(rate_limited, percent, resets)| {
+            ocp_upstream_contract::UpstreamMeter::new(rate_limited, percent, resets)
+        });
+        Ok(UpstreamUsage::new(None, None, monthly))
     }
 }
 

@@ -5,14 +5,21 @@ mod attempt;
 mod authenticate;
 mod exchange;
 mod failover;
+mod material;
+mod meters;
 mod service;
 mod shadow;
+mod sync;
 mod upstream_req;
 mod usage;
+mod validate;
 
 pub use exchange::ForwardExchange;
+pub use material::{KeyMaterialPort, MaterialMode, SharedKeyMaterial, StorageKeyMaterial};
 pub use service::{ClockFn, Forwarder, IdGenFn};
+pub use sync::{ReconcileOp, reconcile_ops, runtime_report};
 pub use usage::UsageSink;
+pub use validate::{LocalValidate, ValidateMode, ValidatePort, Validated};
 
 /// Builds the standard [`UsageSink`] in concrete composition code.
 ///

@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use ocp_edge_api::{ErrorCode, InferenceRequest, InferenceResponseHead, ProxyError};
 use ocp_kernel_keypool::{FailureKind, KeySelection, MAX_FAILOVER_ATTEMPTS};
 use ocp_kernel_metering::UsageStatus;
-use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
 use ocp_upstream_contract::{UpstreamClient, UpstreamCredential, UpstreamResponseHead};
 
 use crate::attempt::Probe;
@@ -16,10 +15,11 @@ use crate::usage::{UsageFacts, finalize};
 use crate::{ForwardExchange, service::Forwarder};
 use std::sync::Arc;
 
-impl<U, S> Forwarder<U, S>
+impl<U, V, K> Forwarder<U, V, K>
 where
     U: UpstreamClient,
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
+    V: crate::validate::ValidatePort,
+    K: crate::material::KeyMaterialPort,
 {
     /// Runs the failover loop of docs/specs/core/02-key-pool.md: at most
     /// `MAX_FAILOVER_ATTEMPTS` keys are tried, all before the first downstream

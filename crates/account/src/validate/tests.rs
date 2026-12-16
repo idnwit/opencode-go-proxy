@@ -238,7 +238,13 @@ async fn per_model_dimension_enforces_only_matching_model() {
         .await
         .unwrap();
     storage
-        .append_usage(usage_record_model(&user, month_start_ms() + 1, 100, 0, "muse-large"))
+        .append_usage(usage_record_model(
+            &user,
+            month_start_ms() + 1,
+            100,
+            0,
+            "muse-large",
+        ))
         .await
         .unwrap();
     let response = validate(&storage, &ValidateRequest::new(hash, "muse-large"), NOW)
@@ -250,7 +256,10 @@ async fn per_model_dimension_enforces_only_matching_model() {
     let QuotaVerdict::Deny { dimension, .. } = quota else {
         panic!("case=deny expected, got {quota:?}");
     };
-    assert_eq!(dimension, "tokens.models.muse-large", "case=per-model-dimension");
+    assert_eq!(
+        dimension, "tokens.models.muse-large",
+        "case=per-model-dimension"
+    );
     let response = validate(&storage, &ValidateRequest::new(hash, "other-model"), NOW)
         .await
         .unwrap();

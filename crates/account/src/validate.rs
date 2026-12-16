@@ -14,7 +14,7 @@
 use ocp_internal_api::{QuotaVerdict, ValidateRequest, ValidateResponse};
 use ocp_kernel_accounts::TokenStatus;
 use ocp_kernel_metering::UsageRecord;
-use ocp_kernel_quota::{virtual_quota, Dimension, QuotaBound, QuotaPeriod};
+use ocp_kernel_quota::{Dimension, QuotaBound, QuotaPeriod, virtual_quota};
 use ocp_storage_contract::{AccountStore, QuotaStore, UsageStore};
 
 use crate::error::AccountError;

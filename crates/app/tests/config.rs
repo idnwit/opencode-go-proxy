@@ -305,3 +305,130 @@ fn secrets_are_redacted_in_debug() {
     }
     assert!(rendered.contains("<redacted>"), "case=redaction marker");
 }
+
+// ---- Remote-mode (three-service) configuration ----
+
+fn remote_pairs() -> Vec<(String, String)> {
+    let mut pairs = valid_pairs();
+    pairs.push((
+        "OCP_ACCOUNT_SERVICE_URL".to_owned(),
+        "http://127.0.0.1:8082".to_owned(),
+    ));
+    pairs.push((
+        "OCP_SERVICE_TOKEN".to_owned(),
+        "0123456789abcdef0123456789abcdef".to_owned(),
+    ));
+    pairs
+}
+
+#[test]
+fn remote_mode_loads_when_both_present() {
+    let config = parse(&remote_pairs()).expect("remote config");
+    let account = config.account_service().expect("remote mode selected");
+    assert_eq!(account.url(), "http://127.0.0.1:8082", "case=url");
+    assert_eq!(account.sync_interval_secs(), 10, "case=default-interval");
+}
+
+#[test]
+fn in_process_mode_when_both_absent() {
+    let config = parse(&valid_pairs()).expect("in-process config");
+    assert!(config.account_service().is_none(), "case=in-process");
+}
+
+#[test]
+fn url_without_token_is_a_config_error() {
+    let mut pairs = valid_pairs();
+    pairs.push((
+        "OCP_ACCOUNT_SERVICE_URL".to_owned(),
+        "http://127.0.0.1:8082".to_owned(),
+    ));
+    let error = parse(&pairs).expect_err("must reject");
+    assert!(
+        matches!(error, ocp_app::AppError::Config("missing service token")),
+        "case=url-without-token got={error:?}"
+    );
+}
+
+#[test]
+fn token_without_url_is_a_config_error() {
+    let mut pairs = valid_pairs();
+    pairs.push((
+        "OCP_SERVICE_TOKEN".to_owned(),
+        "0123456789abcdef0123456789abcdef".to_owned(),
+    ));
+    let error = parse(&pairs).expect_err("must reject");
+    assert!(
+        matches!(
+            error,
+            ocp_app::AppError::Config("missing account service url")
+        ),
+        "case=token-without-url got={error:?}"
+    );
+}
+
+#[test]
+fn short_service_token_is_a_config_error() {
+    let mut pairs = remote_pairs();
+    replace(&mut pairs, "OCP_SERVICE_TOKEN", "too-short");
+    let error = parse(&pairs).expect_err("must reject");
+    assert!(
+        matches!(error, ocp_app::AppError::Config("service token too short")),
+        "case=short-token got={error:?}"
+    );
+}
+
+#[test]
+fn plaintext_remote_url_over_network_is_a_config_error() {
+    // docs/specs/core/06-account-service.md inter-service rule 3: key
+    // material crosses this channel, so plaintext off-loopback never boots.
+    let mut pairs = remote_pairs();
+    replace(
+        &mut pairs,
+        "OCP_ACCOUNT_SERVICE_URL",
+        "http://10.0.0.5:8082",
+    );
+    let error = parse(&pairs).expect_err("must reject");
+    assert!(
+        matches!(
+            error,
+            ocp_app::AppError::Config("invalid account service url")
+        ),
+        "case=plaintext-network got={error:?}"
+    );
+}
+
+#[test]
+fn remote_mode_does_not_require_upstream_keys() {
+    let mut pairs = remote_pairs();
+    remove(&mut pairs, ENV_UPSTREAM_KEYS);
+    let config = parse(&pairs).expect("remote mode needs no upstream keys");
+    assert!(config.account_service().is_some(), "case=remote");
+}
+
+#[test]
+fn sync_interval_parses_and_validates() {
+    let mut pairs = remote_pairs();
+    pairs.push(("OCP_POOL_SYNC_INTERVAL_SECS".to_owned(), "30".to_owned()));
+    let config = parse(&pairs).expect("valid interval");
+    assert_eq!(
+        config
+            .account_service()
+            .expect("remote")
+            .sync_interval_secs(),
+        30,
+        "case=custom-interval"
+    );
+    let mut bad = remote_pairs();
+    bad.push(("OCP_POOL_SYNC_INTERVAL_SECS".to_owned(), "zero".to_owned()));
+    assert!(parse(&bad).is_err(), "case=bad-interval");
+}
+
+#[test]
+fn debug_redacts_service_token() {
+    let config = parse(&remote_pairs()).expect("remote config");
+    let debug = format!("{config:?}");
+    assert!(
+        !debug.contains("0123456789abcdef"),
+        "case=token-redacted got={debug}"
+    );
+}

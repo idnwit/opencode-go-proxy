@@ -22,13 +22,13 @@ use ocp_kernel_keypool::{
 use ocp_kernel_quota::ModelId;
 use ocp_pipeline_core::ProtocolFamily;
 use ocp_pipeline_transforms::{IngressRewrite, IngressRewriteConfig};
-use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
 use ocp_upstream_contract::{UpstreamClient, UpstreamResponseHead};
 
 use crate::ForwardExchange;
-use crate::authenticate::{authenticate, enforce_member_quota};
+use crate::material::KeyMaterialPort;
 use crate::upstream_req::extract_model;
 use crate::usage::{UsageFacts, UsageSink};
+use crate::validate::ValidatePort;
 
 /// Injected proxy clock: returns Unix time in milliseconds.
 pub type ClockFn = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -40,14 +40,23 @@ pub type IdGenFn = Arc<dyn Fn() -> String + Send + Sync>;
 /// enforce, per-model dimensions never apply.
 const UNKNOWN_MODEL: &str = "unknown";
 
-/// Inference forwarding service wired with provider and storage ports.
-pub struct Forwarder<U, S>
+/// Inference forwarding service wired with provider and validation ports.
+///
+/// The forwarder is storage-agnostic per
+/// `docs/specs/core/06-account-service.md`: caller validation and quota
+/// verdicts arrive through the [`ValidatePort`] seam and upstream key
+/// material through the [`KeyMaterialPort`] seam, so the same forwarder runs
+/// in-process (local adapters over storage) or storageless (remote adapters
+/// over the account service internal API).
+pub struct Forwarder<U, V, K>
 where
     U: UpstreamClient,
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
+    V: ValidatePort,
+    K: KeyMaterialPort,
 {
     pub(crate) upstream: U,
-    storage: Arc<S>,
+    validator: V,
+    key_material: K,
     keypool: Mutex<KeyPool>,
     rewrite_config: IngressRewriteConfig,
     pub(crate) clock: ClockFn,
@@ -86,10 +95,11 @@ pub(crate) fn downstream_headers(head: &UpstreamResponseHead) -> Vec<DownstreamH
         .collect()
 }
 
-impl<U, S> Forwarder<U, S>
+impl<U, V, K> Forwarder<U, V, K>
 where
     U: UpstreamClient,
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
+    V: ValidatePort,
+    K: KeyMaterialPort,
 {
     /// Creates the forwarding service from ports selected by the composition root.
     #[allow(
@@ -98,7 +108,8 @@ where
     )]
     pub fn new(
         upstream: U,
-        storage: Arc<S>,
+        validator: V,
+        key_material: K,
         keypool: KeyPool,
         rewrite_config: IngressRewriteConfig,
         clock: ClockFn,
@@ -107,7 +118,8 @@ where
     ) -> Self {
         Self {
             upstream,
-            storage,
+            validator,
+            key_material,
             keypool: Mutex::new(keypool),
             rewrite_config,
             clock,
@@ -121,9 +133,9 @@ where
         &self.upstream
     }
 
-    /// Returns the storage port implementation.
-    pub fn storage(&self) -> &Arc<S> {
-        &self.storage
+    /// Returns the key-material port the composition root injected.
+    pub(crate) fn key_material(&self) -> &K {
+        &self.key_material
     }
 
     pub(crate) fn rewrite(&self) -> IngressRewrite {
@@ -167,6 +179,16 @@ where
         self.pool().add_key(key)
     }
 
+    /// Removes one key from the live pool entirely.
+    ///
+    /// `docs/specs/core/06-account-service.md` pool-sync rule 3: keys absent
+    /// from the authoritative set leave the runtime pool; live sticky
+    /// sessions rebind on their next request exactly as if the key had
+    /// failed upstream.
+    pub fn remove_pool_key(&self, key: &KeyId) -> Result<(), KeyPoolError> {
+        self.pool().remove_key(key)
+    }
+
     /// Pushes one polled meter snapshot into the live pool.
     ///
     /// `docs/specs/core/02-key-pool.md` quota-awareness rule 2: selection
@@ -189,15 +211,15 @@ where
 
     fn facts(
         &self,
-        auth: &crate::authenticate::Authenticated,
+        validated: &crate::validate::Validated,
         request: &InferenceRequest,
         session: &SessionId,
         request_model: Option<String>,
         started_at_unix_ms: u64,
     ) -> UsageFactsSeed {
         UsageFactsSeed {
-            user_id: auth.member.id().clone(),
-            downstream_key_id: auth.token.id().clone(),
+            user_id: validated.user_id().clone(),
+            downstream_key_id: validated.downstream_key_id().clone(),
             session_id: session.clone(),
             protocol: request.protocol(),
             request_model,
@@ -218,17 +240,10 @@ where
         }
     }
 
-    /// Reads upstream key material for the configured pool. Key ids, never
-    /// secrets, may cross this boundary into logs.
+    /// Reads upstream key material through the injected port. Key ids,
+    /// never secrets, may cross this boundary into logs.
     async fn load_key_secrets(&self) -> Result<HashMap<String, String>, ProxyError> {
-        let keys = self.storage.list_upstream_keys().await.map_err(|error| {
-            tracing::warn!(code = error.code(), "upstream key store unreadable");
-            pool_exhausted()
-        })?;
-        Ok(keys
-            .into_iter()
-            .map(|k| (k.id().as_str().to_owned(), k.secret().expose().to_owned()))
-            .collect())
+        self.key_material.secrets().await
     }
 
     pub(crate) fn select_key(
@@ -281,10 +296,11 @@ fn map_pool_error(error: &KeyPoolError) -> ProxyError {
     pool_exhausted()
 }
 
-impl<U, S> InferenceHandler for Forwarder<U, S>
+impl<U, V, K> InferenceHandler for Forwarder<U, V, K>
 where
     U: UpstreamClient,
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
+    V: ValidatePort,
+    K: KeyMaterialPort,
 {
     type Exchange = ForwardExchange<U::Exchange>;
 
@@ -292,29 +308,37 @@ where
         let started_at_unix_ms = (self.clock)();
         let now_secs = started_at_unix_ms / 1000;
 
-        let auth = authenticate(self.storage.as_ref(), request.credential()).await?;
-        // Last-use tracking is operator convenience, never worth failing a
-        // request over.
-        if let Err(error) = self.storage.touch_token(auth.token.id(), now_secs).await {
-            tracing::debug!(code = error.code(), "token touch failed; continuing");
-        }
-
         let request_model = extract_model(request.body());
+        // A missing or unparseable model falls back to the never-matching
+        // unknown model: total quota dimensions still enforce, per-model
+        // dimensions never apply.
         let model = request_model
             .as_deref()
-            .and_then(|m| ModelId::new(m).ok())
-            .or_else(|| ModelId::new(UNKNOWN_MODEL).ok())
-            .ok_or_else(|| ProxyError::new(ErrorCode::ValidationError, "model id invalid"))?;
-        enforce_member_quota(self.storage.as_ref(), &auth.member, &model, now_secs).await?;
+            .filter(|m| ModelId::new(*m).is_ok())
+            .unwrap_or(UNKNOWN_MODEL)
+            .to_owned();
+
+        // Authentication and the quota verdict are one port call:
+        // in-process composition enforces against storage, the three-service
+        // composition against `POST /internal/auth/validate`. Both fail
+        // closed per docs/specs/core/06-account-service.md rule 5.
+        let validated = self
+            .validator
+            .validate(request.credential().expose(), &model, now_secs)
+            .await?;
 
         let session = request.session_id().map(str::to_owned).unwrap_or_else(|| {
             // docs/specs/core/02-key-pool.md selection rule 3: synthesized
             // session per downstream key and hourly bucket.
-            format!("proxy-{}-{}", auth.token.id().as_str(), now_secs / 3600)
+            format!(
+                "proxy-{}-{}",
+                validated.downstream_key_id().as_str(),
+                now_secs / 3600
+            )
         });
         let session_id = SessionId::new(session);
         let seed = self.facts(
-            &auth,
+            &validated,
             &request,
             &session_id,
             request_model,

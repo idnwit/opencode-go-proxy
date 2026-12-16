@@ -27,7 +27,7 @@ use ocp_edge_api::{
 };
 
 use crate::ops::AccountOps;
-use crate::token::constant_time_eq;
+use ocp_internal_api::constant_time_eq;
 
 /// Machine-admin router state: the erased operation plus static bearer keys.
 pub(crate) struct AdminState {
@@ -154,6 +154,7 @@ fn proxy_error_response(error: ProxyError) -> Response<Body> {
         ErrorCode::UnauthenticatedError => StatusCode::UNAUTHORIZED,
         ErrorCode::QuotaExceededError => StatusCode::TOO_MANY_REQUESTS,
         ErrorCode::PoolExhaustedError => StatusCode::SERVICE_UNAVAILABLE,
+        ErrorCode::AccountServiceUnreachableError => StatusCode::SERVICE_UNAVAILABLE,
         ErrorCode::UpstreamUnreachableError => StatusCode::BAD_GATEWAY,
         ErrorCode::ValidationError => StatusCode::BAD_REQUEST,
     };

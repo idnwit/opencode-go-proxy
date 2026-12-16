@@ -22,6 +22,7 @@ members = [
     "crates/upstream/contract",
     "crates/upstream/opencode-go",
     "crates/internal-api",
+    "crates/internal-client",
     "crates/account",
 ]
 

@@ -12,6 +12,8 @@ ocp-edge-admin = { path = "../../crates/edge/admin" }
 ocp-edge-api = { path = "../../crates/edge/api" }
 ocp-edge-forward = { path = "../../crates/edge/forward" }
 ocp-edge-http = { path = "../../crates/edge/http" }
+ocp-internal-api = { path = "../../crates/internal-api" }
+ocp-internal-client = { path = "../../crates/internal-client" }
 ocp-kernel-accounts = { path = "../../crates/kernel/accounts" }
 ocp-kernel-keypool = { path = "../../crates/kernel/keypool" }
 ocp-kernel-metering = { path = "../../crates/kernel/metering" }
@@ -30,4 +32,5 @@ tracing = "0.1"
 url = "2"
 
 [dev-dependencies]
+sha2 = "0.10"
 reqwest = { version = "0.12.12", default-features = false, features = ["stream", "json"] }

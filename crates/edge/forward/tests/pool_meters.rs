@@ -16,12 +16,19 @@ use ocp_storage_inmem::InMemoryStorage;
 fn forwarder(
     upstream: FakeUpstream,
     storage: Arc<InMemoryStorage>,
-) -> Forwarder<FakeUpstream, InMemoryStorage> {
+) -> Forwarder<
+    FakeUpstream,
+    ocp_edge_forward::LocalValidate<InMemoryStorage>,
+    ocp_edge_forward::StorageKeyMaterial<InMemoryStorage>,
+> {
     let keypool = KeyPool::new(vec![KeyId::new("key-a"), KeyId::new("key-b")]);
     let sink = ocp_edge_forward::spawn_usage_sink!(storage);
+    let validator = ocp_edge_forward::LocalValidate::new(Arc::clone(&storage));
+    let key_material = ocp_edge_forward::StorageKeyMaterial::new(Arc::clone(&storage));
     Forwarder::new(
         upstream,
-        storage,
+        validator,
+        key_material,
         keypool,
         IngressRewriteConfig::new(String::new(), "opencode-go-proxy/0.1".to_owned(), true),
         fixed_clock(),
