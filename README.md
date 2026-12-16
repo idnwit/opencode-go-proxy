@@ -1,73 +1,134 @@
 # opencode-go-proxy
 
-A modular Rust proxy for coding inference providers.
+A multi-tenant key-pool gateway for coding inference. It fronts a pool of
+**opencode-go** subscription keys, rotates them across company members,
+enforces per-member quota, and meters usage — without storing prompt content.
 
-It fronts a pool of **opencode-go** subscription keys, rotates them across internal company users, and meters per-user usage. The long-term goal is one stable inference edge for the company: agents connect unchanged, credentials stay isolated, and usage is accountable per person.
+Coding agents (Claude Code, Codex, Pi) connect unchanged through pass-through
+Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions endpoints.
 
-Status: bootstrap. This repository currently contains project rules, initial documentation structure, and a minimal Rust package.
+## What it does
 
-## Goals
-
-- Serve coding agents (Claude Code, Codex, Pi, Hermes) through pass-through Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions endpoints.
-- Rotate a pool of upstream opencode-go keys with session stickiness and failover.
-- Issue internal downstream keys to company members and attribute usage per user.
-- Meter tokens and cost from upstream responses without storing prompt content.
-- Expose admin endpoints for user provisioning, pool status, and usage statistics.
-- Keep provider credentials out of logs, errors, tests, and commits.
-
-## Non-goals
-
-- The proxy does not run inference itself.
-- The proxy does not train, fine-tune, or evaluate models.
-- The proxy does not store prompts or completions by default.
-- The first milestone does not guarantee compatibility with any existing API unless a spec says so.
-
-## Target architecture
+- **Key pool**: sticky round-robin over upstream keys, failover on 429/5xx
+  before the first downstream byte, cooldowns, invalid-credential latching,
+  quota-tier awareness from upstream meters.
+- **Accounts and quota**: members mint their own downstream tokens. Admins set
+  multi-dimensional quota (cost in micro-USD as the primary dimension, token
+  caps as hard ceilings, optional per-model caps) privately or via teams.
+  Exhaustion rejects with `429` naming the dimension and reset date.
+- **Metering**: exact cost extraction from upstream `usage.opencode`
+  extensions on streaming and non-streaming responses; byte-identical
+  forwarding — metering never touches the stream.
+- **Console**: server-rendered dark UI (Clerk sign-in or dev mode) — member
+  dashboard, token self-service, request history; admin members, teams, key
+  pool, fleet usage.
+- **Three services**: the inference proxy is a thin routing edge; the account
+  service owns all state; the console is a thin web client.
 
 ```mermaid
 flowchart LR
-    Agent[Coding agent] --> Ingress[HTTP ingress adapter]
-    Ingress --> Core[Proxy core]
-    Core --> OpenCodeGo[opencode-go provider adapter]
-    OpenCodeGo --> Upstream[opencode-go upstream]
-    Core -. later .-> Other[other provider adapters]
+    Agent[Coding agent] --> Proxy[opencode-go-proxy]
+    Proxy -->|validate / report / sync| Account[opencode-go-account]
+    Console[opencode-go-console] -->|internal console endpoints| Account
+    Proxy --> Upstream[opencode-go upstream]
 ```
 
-### Module responsibilities
+## Quickstart with Docker
 
-| Module | Responsibility | Must not do |
+Images publish to `ghcr.io/idnwit/ocp-{proxy,account,console}` on release.
+
+```sh
+# 1. account service — owns all state (in-memory in v1: restart wipes data)
+docker run -d --name ocp-account -p 8082:8082 \
+  -e OCP_SERVICE_TOKEN_PROXY=$(openssl rand -hex 24) \
+  -e OCP_SERVICE_TOKEN_CONSOLE=$(openssl rand -hex 24) \
+  -e OCP_ADMIN_KEYS=$(openssl rand -hex 16) \
+  -e OCP_UPSTREAM_KEYS=oc_sk_your-real-key-here \
+  ghcr.io/idnwit/ocp-account:latest
+
+# 2. inference proxy — no key material in its config; keys arrive via sync
+docker run -d --name ocp-proxy -p 8080:8080 \
+  -e OCP_ACCOUNT_SERVICE_URL=http://account-host:8082 \
+  -e OCP_SERVICE_TOKEN_PROXY=<same as above> \
+  ghcr.io/idnwit/ocp-proxy:latest
+
+# 3. console — member UI; dev auth signs you in without Clerk
+docker run -d --name ocp-console -p 8081:8081 \
+  -e OCP_ACCOUNT_SERVICE_URL=http://account-host:8082 \
+  -e OCP_SERVICE_TOKEN_CONSOLE=<same as above> \
+  -e OCP_BOOTSTRAP_ADMIN_EMAILS=you@example.com \
+  -e OCP_DEV_AUTH_EMAIL=you@example.com \
+  ghcr.io/idnwit/ocp-console:latest
+```
+
+Open `http://localhost:8081`, create a downstream token on the Tokens page,
+then point your agent at the proxy:
+
+```sh
+ANTHROPIC_BASE_URL=http://localhost:8080/anthropic \
+ANTHROPIC_AUTH_TOKEN=ocp_your-downstream-token \
+claude -p "hello"
+```
+
+## Quickstart with binaries
+
+Download `opencode-go-{proxy,account,console}-v*-x86_64-unknown-linux-musl.tar.gz`
+from the [releases page](https://github.com/idnwit/opencode-go-proxy/releases),
+extract, and run the three binaries with the same environment variables as
+above. Default binds: proxy `127.0.0.1:8080`, console `127.0.0.1:8081`,
+account `127.0.0.1:8082`.
+
+## Configuration
+
+### Account service
+
+| Variable | Required | Meaning |
 |---|---|---|
-| Downstream API contract | Request, response, stream-event, and error types visible to clients | Know provider endpoints or credentials |
-| Proxy core | Routing, validation, normalization, cancellation, bounded buffering, provider selection | Contain provider-specific wire logic |
-| Provider contract | Minimal adapter interface and provider capability types | Depend on HTTP frameworks |
-| `opencode-go` adapter | Translate between the neutral contract and opencode-go | Leak provider types into the core |
-| HTTP ingress | Serve HTTP and translate transport events into core inputs | Own routing policy |
-| Binary | Composition root: config, wiring, lifecycle | Implement business logic |
+| `OCP_SERVICE_TOKEN_PROXY` | yes | bearer token authorizing the proxy pair (≥32 chars) |
+| `OCP_SERVICE_TOKEN_CONSOLE` | yes | bearer token authorizing the console pair (≥32 chars) |
+| `OCP_ADMIN_KEYS` | yes | comma-separated machine admin keys (≥16 chars each) |
+| `OCP_UPSTREAM_KEYS` | no | comma-separated upstream key material, boot seeding |
+| `OCP_ACCOUNT_BIND` | no | listen address, default `127.0.0.1:8082` |
+| `OCP_BOOTSTRAP_ADMIN_EMAILS` | recommended | comma-separated emails granted admin at provisioning |
 
-Concrete crates appear lazily when their first real code lands. See [docs/architecture/01-target-layout.md](docs/architecture/01-target-layout.md).
+### Inference proxy
 
-## Design rules
+| Variable | Required | Meaning |
+|---|---|---|
+| `OCP_ACCOUNT_SERVICE_URL` | yes | account service base URL |
+| `OCP_SERVICE_TOKEN_PROXY` | yes | must match the account service |
+| `OCP_UPSTREAM_BASE_URL` | no | upstream provider base URL override |
+| `OCP_EDGE_BIND` | no | listen address, default `127.0.0.1:8080` |
+| `OCP_POOL_SYNC_INTERVAL_SECS` | no | pool sync interval, default 10 |
+| `OCP_METER_POLL_INTERVAL_SECS` | no | upstream meter poll interval, default 60 |
+| `OCP_INJECT_INCLUDE_USAGE` | no | inject `stream_options.include_usage` on chat completions, default true |
 
-This repo uses the modular architecture rules copied and adapted from Lattice:
+### Console
 
-- Read [AGENTS.md](AGENTS.md) first.
-- Specs come before behavior changes: [.rules/spec-first.md](.rules/spec-first.md).
-- Module boundaries follow [.rules/architecture.md](.rules/architecture.md) and [BRICKIE.md](BRICKIE.md).
-- Reviews follow [.rules/review.md](.rules/review.md).
+| Variable | Required | Meaning |
+|---|---|---|
+| `OCP_ACCOUNT_SERVICE_URL` | yes | account service base URL |
+| `OCP_SERVICE_TOKEN_CONSOLE` | yes | must match the account service |
+| `OCP_BOOTSTRAP_ADMIN_EMAILS` | yes | same list as the account service |
+| `OCP_CLERK_FRONTEND_API` / `OCP_CLERK_BACKEND_API` / `OCP_CLERK_SECRET_KEY` / `OCP_CLERK_SIGN_IN_URL` | production | Clerk sign-in configuration |
+| `OCP_DEV_AUTH_EMAIL` | dev only | bypass Clerk, sign in as this email; combining it with Clerk config fails closed. Never set in production |
+| `OCP_CONSOLE_BIND` | no | listen address, default `127.0.0.1:8081` |
 
 ## Roadmap
 
-| Step | Scope | Exit criteria |
+| Step | Scope | Status |
 |---|---|---|
-| R0 | Project rules and architecture skeleton | This document, `AGENTS.md`, `.rules/`, and docs indexes exist |
-| R1 | Core specs | Downstream API, key pool, accounts, metering, and admin API specs written and reviewed |
-| R2 | Key pool and pass-through core | Sticky round-robin selection, failover, streaming pass-through with tests |
-| R3 | Metering | Usage extraction from all three protocols, in-memory storage port |
-| R4 | Admin API | User and pool provisioning, usage stats, pool status end to end |
-| R5 | Console | Clerk sign-in, member token self-service, quota enforcement, usage dashboards |
-| R6 | Hardening | Secret redaction, timeouts, bounded concurrency, durable storage adapter |
-
-Exact API shapes are `TBD` until the specs land.
+| R0 | Rules and architecture skeleton | done |
+| R1 | Core specs (downstream, key pool, accounts, metering, admin) | done |
+| R2 | Key pool and pass-through core | done — byte-identical streaming, failover, sticky sessions |
+| R3 | Metering and usage records | done — exact cost extraction, micro-USD |
+| R4 | Admin API and quota enforcement | done — multi-dimensional virtual quota |
+| R5 | Console (Clerk/dev auth, tokens, usage, teams, key pool UI) | done — incl. runtime key management |
+| R6 | End-to-end proof | done — harness plus real Claude Code, Codex, and Pi clients |
+| R7 | Three-service split | done — proxy, account, console binaries |
+| R8 | Thin console completion | in progress — admin mutations and pool screen still degrade |
+| R9 | Durable storage adapter | planned — sqlite or postgres; today state is in-memory |
+| R10 | Hardening | planned — bounded report queue, audit log, meter concurrency |
 
 ## Development
 
@@ -77,11 +138,13 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --all-features --locked
 ```
 
-The bootstrap package may not use `--workspace` meaningfully until it becomes a workspace. Keep the commands unchanged so the workflow scales when crates split.
+Specs lead behavior: see [AGENTS.md](AGENTS.md) and `docs/specs/`. Crate
+boundaries follow [BRICKIE.md](BRICKIE.md).
 
 ## Security baseline
 
-- Provider tokens live only in local configuration or environment variables.
+- Provider tokens live only in configuration or environment variables.
 - Secrets never enter logs, panic messages, error bodies, snapshots, or tests.
-- Authentication headers are redacted before any logging boundary.
-- Raw prompts and completions are sensitive payloads; do not store them by default.
+- Key material crosses service boundaries only over TLS or loopback.
+- Raw prompts and completions are never stored; usage records carry counts
+  and cost only.
