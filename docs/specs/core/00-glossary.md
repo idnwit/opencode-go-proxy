@@ -33,6 +33,10 @@ Abstract: This file defines the terms used by all proxy specs. Add new concepts 
 
 | Inference request | One downstream HTTP request carrying a model conversation |
 | Stream event | One ordered SSE unit of a streaming inference response |
+| Account service | The service owning members, tokens, quotas, teams, usage records, and key pool metadata |
+| Service token | Static bearer credential authenticating one service to another |
+| Usage report | One usage record submission from the proxy to the account service |
+| Pool sync | The periodic bidirectional reconciliation of key pool state between proxy and account service |
 
 ## Open questions
 

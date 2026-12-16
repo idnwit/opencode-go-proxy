@@ -3,7 +3,7 @@
 Status: draft
 Owns: usage extraction, usage record schema, attribution rules
 
-Abstract: Every inference response is metered by parsing token and cost data out of the upstream response or final stream events. Records are attributed to internal users. Prompt and completion content is never stored. Upstream cost fields are trusted as-is; the proxy never computes pricing itself.
+Abstract: Every inference response is metered by parsing token and cost data out of the upstream response or final stream events. The proxy extracts records and submits them to the account service as usage reports (`06-account-service.md`); the account service owns storage and aggregation. Records are attributed to internal users. Prompt and completion content is never stored. Upstream cost fields are trusted as-is; the proxy never computes pricing itself.
 
 ## Extraction points
 
@@ -54,13 +54,8 @@ Abstract: Every inference response is metered by parsing token and cost data out
 ## Aggregation
 
 1. Stats queries group usage records by user, model, protocol, quota scope, and UTC day.
-2. Aggregation happens at query time over records in the storage port; no pre-computed counters are required.
-
-### Aggregation rules (amended after implementation)
-
-- Stats aggregation counts `requests` as completed + incomplete only; failed records still sum tokens/cost/allowance (upstream consumed them).
-- Stats group keys: user id, model id, protocol (`messages`/`responses`/`chat-completions`), or UTC day.
-- Usage history ordering is by record timestamp, newest first; insertion order is not authoritative since completion order interleaves.
+2. Aggregation happens at query time in the account service over records in its storage port; no pre-computed counters are required.
+3. Quota enforcement reads the same recorded usage; in-flight and not-yet-reported consumption is invisible to validation, so enforcement lags reality by the report path delay.
 
 ### Amendments after implementation review
 
@@ -72,7 +67,7 @@ Abstract: Every inference response is metered by parsing token and cost data out
 
 | Invariant | Check |
 |---|---|
-| Every completed upstream response yields exactly one usage record | integration test |
+| Every completed upstream response yields exactly one usage record, given the report eventually arrives; idempotent dedupe makes retries safe | integration test |
 | Streams forward byte-identical with metering active | pass-through fixture test |
 | No record field contains request or response body content | schema lint test |
 

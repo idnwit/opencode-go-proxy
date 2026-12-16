@@ -68,6 +68,8 @@ sequenceDiagram
 | `UnauthenticatedError` | missing or unknown downstream key |
 | `PoolExhaustedError` | no upstream key eligible after failover |
 | `UpstreamUnreachableError` | network failure on every attempted key |
+| `QuotaExceededError` | a finite quota dimension is exhausted; the message names the dimension and reset date |
+| `AccountServiceUnreachableError` | the account service cannot be reached for validation |
 
 ## Open questions
 

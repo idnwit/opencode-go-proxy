@@ -43,7 +43,7 @@ sequenceDiagram
 1. Role assignment: one Clerk Organization with `admin`/`member` roles, surfaced as the `o.rol` session claim. `TBD: fallback when org features are unavailable on the free tier — privateMetadata?`
 2. Bootstrap: the static config lists at least one admin email; a user whose verified email matches becomes admin regardless of Clerk role state.
 3. The console refuses to start without at least one bootstrap admin email in config.
-4. Provisioning is lazy: on first verified sign-in, the console upserts the local user keyed by Clerk `sub`, fetching profile data (email, name) through the Clerk backend API.
+4. Provisioning is lazy: on first verified sign-in, the console upserts the user through the account service member API keyed by Clerk `sub`, fetching profile data (email, name) through the Clerk backend API. The console holds no user records itself.
 5. No webhook is required for correctness; `user.updated` sync is optional hardening. `TBD: in scope for first milestone?`
 
 ## Sign-out
