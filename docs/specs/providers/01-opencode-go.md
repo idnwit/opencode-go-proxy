@@ -82,3 +82,9 @@ Base URL: `https://opencode.ai/inference/go`
 - TBD: Does the upstream send a usage chunk on Chat Completions streams without `stream_options.include_usage`?
 - TBD: Rate of catalog change — is a 300 s cache appropriate?
 - TBD: Behavior of `x-opencode-session` when two upstream keys share one session id?
+
+## Adapter hardening rules (amended after implementation)
+
+- Cleartext `http` upstream base URLs are accepted only for exact loopback IP literals; hostnames including `localhost` are rejected.
+- Catalog and usage meter response bodies are bounded reads (cap 4 MiB, `TBD:` tune against production catalog size); error bodies bounded at 16 KiB with a 5 s total read timeout.
+- Transport error classification for key failover: connect/timeout errors are network-class (cooldown-eligible); body/decode errors are response errors, not key failures.

@@ -56,6 +56,18 @@ Abstract: Every inference response is metered by parsing token and cost data out
 1. Stats queries group usage records by user, model, protocol, quota scope, and UTC day.
 2. Aggregation happens at query time over records in the storage port; no pre-computed counters are required.
 
+### Aggregation rules (amended after implementation)
+
+- Stats aggregation counts `requests` as completed + incomplete only; failed records still sum tokens/cost/allowance (upstream consumed them).
+- Stats group keys: user id, model id, protocol (`messages`/`responses`/`chat-completions`), or UTC day.
+- Usage history ordering is by record timestamp, newest first; insertion order is not authoritative since completion order interleaves.
+
+### Amendments after implementation review
+
+- Stats aggregation counts `requests` as completed + incomplete only; failed records still sum tokens/cost/allowance (upstream consumed them).
+- Stats group keys: user id, model id, protocol (`messages`/`responses`/`chat-completions`), or UTC day.
+- Usage history ordering is by record timestamp, newest first; insertion order is not authoritative since completion order interleaves.
+
 ## Invariants
 
 | Invariant | Check |
