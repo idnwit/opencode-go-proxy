@@ -274,6 +274,46 @@ fn invalid_credential_disables_key_until_admin_enables() {
     );
 }
 
+#[test]
+fn clear_invalid_credential_recovers_only_credential_latch() {
+    let mut pool = pool3();
+    pool.failover(
+        &session("sx"),
+        &KeyId::new("a"),
+        FailureKind::InvalidCredential,
+        42,
+    )
+    .expect("failover");
+    let status = pool.status(&KeyId::new("a"), 43).expect("status");
+    assert_eq!(
+        status.invalid_credential_observed_at_unix(),
+        Some(42),
+        "case=observation-retained"
+    );
+    pool.clear_invalid_credential(&KeyId::new("a"))
+        .expect("clear");
+    assert_eq!(
+        pool.status(&KeyId::new("a"), 43)
+            .expect("status")
+            .lifecycle(),
+        KeyLifecycle::Active,
+        "case=latch-cleared"
+    );
+    // Repeated recovery signals are idempotent and never alter manual state.
+    pool.clear_invalid_credential(&KeyId::new("a"))
+        .expect("clear again");
+    pool.set_enabled(&KeyId::new("b"), false).expect("manual");
+    pool.clear_invalid_credential(&KeyId::new("b"))
+        .expect("manual untouched");
+    assert_eq!(
+        pool.status(&KeyId::new("b"), 43)
+            .expect("status")
+            .disabled_reason(),
+        Some(DisableReason::Manual),
+        "case=manual-disable-untouched"
+    );
+}
+
 // ---- Admin enable/disable ----
 
 #[test]

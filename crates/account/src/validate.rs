@@ -4,12 +4,11 @@
 //! the request carries only the SHA-256 hash of the downstream key; the
 //! response carries the principal, enablement, and the quota verdict.
 //!
-//! Contract gap (surfaced for the operator, not decided silently): the wire
-//! request carries the model id, so per-model dimensions enforce directly.
-//! at validate time. The verdict enforces the total dimensions
-//! (`tokens.total`, `cost.total`) plus the no-quota-sources block; per-model
-//! exhaustion is invisible here. `TBD:` carry the requested model in the
-//! validate request so per-model dimensions enforce synchronously.
+//! The wire request carries the model id, so total and per-model dimensions
+//! both enforce at validate time. Active-token validation also touches the
+//! token's `last_used_at_unix` metadata; revoked-token lookups never count as
+//! use. The metadata write is synchronous because token observability is part
+//! of the account-service contract, not a best-effort side effect.
 
 use ocp_internal_api::{QuotaVerdict, ValidateRequest, ValidateResponse};
 use ocp_kernel_accounts::TokenStatus;
@@ -46,6 +45,9 @@ where
         return Ok(ValidateResponse::unknown_key());
     };
     let enabled = member.enabled() && token.status() == TokenStatus::Active;
+    if enabled {
+        storage.touch_token(token.id(), now_unix).await?;
+    }
     let quota = quota_verdict(storage, &member, request.model(), now_unix).await?;
     Ok(ValidateResponse::known(
         member.id().as_str().to_owned(),

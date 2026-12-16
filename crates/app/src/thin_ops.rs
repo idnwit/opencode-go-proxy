@@ -15,7 +15,10 @@
 //!   docs) and its endpoints do not exist.
 //!
 //! First-sign-in provisioning crosses `POST /internal/console/provision`
-//! with profile data from the local identity directory; role resolution is
+//! first with claim-derived identity and the verified organization-role
+//! claim. The provider directory lookup happens only when the account
+//! service reports that those claims cannot provision a new member; existing
+//! members therefore cost no directory call. Role resolution and refresh are
 //! server-side.
 
 use std::sync::Arc;
@@ -77,15 +80,32 @@ pub fn thin_console_ops(client: ConsoleClient, identity: ThinIdentity) -> Consol
                 let profile = Arc::clone(&profile);
                 Box::pin(async move {
                     let user = identity.user_id().clone();
-                    let profile_data = (profile)(user.as_str().to_owned()).await?;
-                    client
-                        .provision(
-                            &user,
-                            profile_data.subject(),
-                            profile_data.email(),
-                            profile_data.display_name(),
-                        )
-                        .await
+                    let org_role = identity.org_role().map(str::to_owned);
+                    // Cheap path first: the account service returns before
+                    // validating profile shape when the member already exists,
+                    // so existing members cost no Clerk directory call. A
+                    // verified email claim is sufficient for a new member too;
+                    // display name falls back to it per `01-identity.md`.
+                    let email = identity.email().unwrap_or("");
+                    let first = client
+                        .provision(&user, user.as_str(), email, email, org_role.as_deref())
+                        .await;
+                    match first {
+                        Ok(()) => Ok(()),
+                        Err(ConsoleError::InvalidInput) => {
+                            let profile_data = (profile)(user.as_str().to_owned()).await?;
+                            client
+                                .provision(
+                                    &user,
+                                    profile_data.subject(),
+                                    profile_data.email(),
+                                    profile_data.display_name(),
+                                    org_role.as_deref(),
+                                )
+                                .await
+                        }
+                        Err(error) => Err(error),
+                    }
                 })
             })
         },
@@ -187,3 +207,6 @@ pub fn thin_console_ops(client: ConsoleClient, identity: ThinIdentity) -> Consol
         now_unix: Arc::new(now_unix_seconds),
     }
 }
+
+#[cfg(test)]
+mod tests;

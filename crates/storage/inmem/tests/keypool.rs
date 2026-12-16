@@ -66,12 +66,27 @@ fn upsert_replaces_existing_key_record() {
 fn set_upstream_key_enabled_toggles_state() {
     let storage = InMemoryStorage::new();
     block_on(storage.upsert_upstream_key(&key("alpha", true))).expect("upsert");
-    block_on(storage.set_upstream_key_enabled(&KeyId::new("alpha"), false)).expect("disable");
+    block_on(storage.set_upstream_key_enabled(&KeyId::new("alpha"), false, 4_000))
+        .expect("disable");
     let keys = block_on(storage.list_upstream_keys()).expect("list");
     assert!(!keys[0].enabled());
-    block_on(storage.set_upstream_key_enabled(&KeyId::new("alpha"), true)).expect("enable");
+    block_on(storage.set_upstream_key_enabled(&KeyId::new("alpha"), true, 5_000)).expect("enable");
     let keys = block_on(storage.list_upstream_keys()).expect("list");
     assert!(keys[0].enabled());
+    assert_eq!(
+        keys[0].last_enabled_at_unix(),
+        5_000,
+        "case=last-enablement-recorded"
+    );
+    // Disabling does not erase the re-enable epoch recovery compares against.
+    block_on(storage.set_upstream_key_enabled(&KeyId::new("alpha"), false, 6_000))
+        .expect("disable again");
+    let keys = block_on(storage.list_upstream_keys()).expect("list");
+    assert_eq!(
+        keys[0].last_enabled_at_unix(),
+        5_000,
+        "case=disable-preserves-last-enablement"
+    );
 }
 
 #[test]
@@ -103,7 +118,7 @@ fn duplicate_secret_under_a_different_id_conflicts_atomically() {
 #[test]
 fn set_enabled_on_unknown_key_is_not_found() {
     let storage = InMemoryStorage::new();
-    let error = block_on(storage.set_upstream_key_enabled(&KeyId::new("ghost"), true))
+    let error = block_on(storage.set_upstream_key_enabled(&KeyId::new("ghost"), true, 5_000))
         .expect_err("missing key");
     assert_eq!(error, StorageError::NotFound);
 }

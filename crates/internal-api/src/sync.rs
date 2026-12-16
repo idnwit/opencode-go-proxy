@@ -164,7 +164,7 @@ impl MetersWire {
 }
 
 /// Per-key runtime status the proxy reports upstream in the sync request.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct RuntimeKeyStatusWire {
     key_id: String,
     sticky_sessions: u64,
@@ -173,6 +173,8 @@ pub struct RuntimeKeyStatusWire {
     cooldown_until_unix: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     last_failure: Option<FailureClassWire>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    invalid_credential_observed_at_unix: Option<u64>,
 }
 
 impl RuntimeKeyStatusWire {
@@ -184,6 +186,7 @@ impl RuntimeKeyStatusWire {
             meters,
             cooldown_until_unix: None,
             last_failure: None,
+            invalid_credential_observed_at_unix: None,
         }
     }
 
@@ -196,6 +199,12 @@ impl RuntimeKeyStatusWire {
     /// Attaches the class of the most recent failure when one was observed.
     pub fn with_last_failure(mut self, failure: Option<FailureClassWire>) -> Self {
         self.last_failure = failure;
+        self
+    }
+
+    /// Attaches when the invalid-credential failure was observed.
+    pub fn with_invalid_credential_observed_at(mut self, instant: Option<u64>) -> Self {
+        self.invalid_credential_observed_at_unix = instant;
         self
     }
 
@@ -218,6 +227,38 @@ impl RuntimeKeyStatusWire {
     /// Returns the class of the most recent failure when one was observed.
     pub fn last_failure(&self) -> Option<FailureClassWire> {
         self.last_failure
+    }
+    /// Returns when the invalid-credential failure was observed.
+    pub fn invalid_credential_observed_at_unix(&self) -> Option<u64> {
+        self.invalid_credential_observed_at_unix
+    }
+}
+
+impl<'de> Deserialize<'de> for RuntimeKeyStatusWire {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Raw {
+            key_id: String,
+            sticky_sessions: u64,
+            meters: MetersWire,
+            cooldown_until_unix: Option<u64>,
+            last_failure: Option<FailureClassWire>,
+            invalid_credential_observed_at_unix: Option<u64>,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        if raw.last_failure == Some(FailureClassWire::InvalidCredential)
+            && raw.invalid_credential_observed_at_unix.is_none()
+        {
+            return Err(serde::de::Error::custom(
+                "invalid_credential failure requires invalid_credential_observed_at_unix",
+            ));
+        }
+        Ok(
+            RuntimeKeyStatusWire::new(raw.key_id, raw.sticky_sessions, raw.meters)
+                .with_cooldown_until(raw.cooldown_until_unix)
+                .with_last_failure(raw.last_failure)
+                .with_invalid_credential_observed_at(raw.invalid_credential_observed_at_unix),
+        )
     }
 }
 
@@ -257,6 +298,12 @@ pub struct AuthoritativeKeyWire {
     enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     disable_cause: Option<DisableCauseWire>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    clear_invalid_credential: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl AuthoritativeKeyWire {
@@ -272,7 +319,14 @@ impl AuthoritativeKeyWire {
             material,
             enabled,
             disable_cause,
+            clear_invalid_credential: false,
         }
+    }
+
+    /// Marks that the proxy must clear a local invalid-credential latch.
+    pub fn with_clear_invalid_credential(mut self, clear: bool) -> Self {
+        self.clear_invalid_credential = clear;
+        self
     }
 
     /// Returns the opaque upstream key id.
@@ -290,6 +344,10 @@ impl AuthoritativeKeyWire {
     /// Returns why the key is disabled, when it is.
     pub fn disable_cause(&self) -> Option<DisableCauseWire> {
         self.disable_cause
+    }
+    /// Returns whether the proxy must clear a local invalid-credential latch.
+    pub fn clear_invalid_credential(&self) -> bool {
+        self.clear_invalid_credential
     }
 }
 
@@ -339,12 +397,15 @@ mod tests {
     }
 
     fn sample_response() -> PoolSyncResponse {
-        PoolSyncResponse::new(vec![AuthoritativeKeyWire::new(
-            "uk-1".to_owned(),
-            KeyMaterial::new("secret-key-material".to_owned()),
-            false,
-            Some(DisableCauseWire::InvalidCredential),
-        )])
+        PoolSyncResponse::new(vec![
+            AuthoritativeKeyWire::new(
+                "uk-1".to_owned(),
+                KeyMaterial::new("secret-key-material".to_owned()),
+                false,
+                Some(DisableCauseWire::InvalidCredential),
+            )
+            .with_clear_invalid_credential(true),
+        ])
     }
 
     #[test]
@@ -414,6 +475,10 @@ mod tests {
             json.contains("invalid_credential"),
             "case=cause-key json={json}"
         );
+        assert!(
+            json.contains("clear_invalid_credential"),
+            "case=clear-key json={json}"
+        );
     }
 
     #[test]
@@ -430,9 +495,28 @@ mod tests {
     fn absent_optional_fields_stay_absent() {
         let status = RuntimeKeyStatusWire::new("uk-1".to_owned(), 0, MetersWire::default());
         let json = serde_json::to_string(&status).unwrap();
-        for field in ["cooldown_until_unix", "last_failure"] {
+        for field in [
+            "cooldown_until_unix",
+            "last_failure",
+            "invalid_credential_observed_at_unix",
+        ] {
             assert!(!json.contains(field), "case={field} json={json}");
         }
+    }
+
+    #[test]
+    fn invalid_credential_report_requires_observation_epoch() {
+        let raw = r#"{"key_id":"uk-1","sticky_sessions":0,"meters":{},"last_failure":"invalid_credential"}"#;
+        let parsed = serde_json::from_str::<RuntimeKeyStatusWire>(raw);
+        assert!(parsed.is_err(), "case=missing-epoch-rejected");
+
+        let raw = r#"{"key_id":"uk-1","sticky_sessions":0,"meters":{},"last_failure":"invalid_credential","invalid_credential_observed_at_unix":100}"#;
+        let parsed = serde_json::from_str::<RuntimeKeyStatusWire>(raw).unwrap();
+        assert_eq!(
+            parsed.invalid_credential_observed_at_unix(),
+            Some(100),
+            "case=epoch-round-trip"
+        );
     }
 
     #[test]

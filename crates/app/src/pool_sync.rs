@@ -27,10 +27,13 @@ pub(crate) fn spawn_pool_sync_loop(
     material: SharedKeyMaterial,
     interval_secs: u64,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    first_success: tokio::sync::watch::Sender<bool>,
 ) {
     tokio::spawn(async move {
         loop {
-            sync_round(&forwarder, &client, &material, clock()).await;
+            if sync_round(&forwarder, &client, &material, clock()).await {
+                first_success.send_replace(true);
+            }
             tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
         }
     });
@@ -43,7 +46,7 @@ async fn sync_round(
     client: &InternalClient,
     material: &SharedKeyMaterial,
     now_unix_ms: u64,
-) {
+) -> bool {
     let now_secs = now_unix_ms / 1000;
     let report = forwarder.pool_sync_report(now_secs);
     let response = match client.pool_sync(&report).await {
@@ -55,7 +58,7 @@ async fn sync_round(
                 code = error.code(),
                 "pool sync round failed; keeping last-known pool"
             );
-            return;
+            return false;
         }
     };
     let keys = response.keys();
@@ -68,4 +71,5 @@ async fn sync_round(
     material.replace_all(materials);
     forwarder.apply_pool_sync(keys, now_secs);
     tracing::debug!(keys = keys.len(), "pool sync round applied");
+    true
 }

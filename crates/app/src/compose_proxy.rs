@@ -96,11 +96,9 @@ impl ProxyBinConfig {
         if !crate::validate::valid_service_url(&account_url) {
             return Err(AppError::Config("invalid account service url"));
         }
-        let token_raw = required(
-            &vars,
-            crate::config::ENV_SERVICE_TOKEN,
-            "missing service token",
-        )?;
+        let token_raw =
+            crate::config::service_token_input(&vars, crate::config::ENV_SERVICE_TOKEN_PROXY)
+                .ok_or(AppError::Config("missing service token"))?;
         let service_token = ocp_internal_api::ServiceToken::new(token_raw)
             .map_err(|_| AppError::Config("service token too short"))?;
         let sync_interval_secs = parse_interval(
@@ -209,14 +207,20 @@ pub async fn build_proxy(config: &ProxyBinConfig) -> Result<ProxyServices, AppEr
         ocp_internal_client::remote_usage_sink(client.clone()),
     );
     let forwarder = Arc::new(forwarder);
+    let (first_sync_tx, first_sync_rx) = tokio::sync::watch::channel(false);
     spawn_pool_sync_loop(
         Arc::clone(&forwarder),
         client,
         material,
         config.sync_interval_secs,
         Arc::new(now_unix_millis),
+        first_sync_tx,
     );
-    spawn_meter_poll_loop(Arc::clone(&forwarder), config.meter_poll_interval_secs);
+    spawn_meter_poll_loop(
+        Arc::clone(&forwarder),
+        config.meter_poll_interval_secs,
+        first_sync_rx,
+    );
     let open = ocp_edge_http::erase_inference!(Arc::clone(&forwarder));
     let edge_config = HttpConfig::new(config.edge_bind.clone())
         .map_err(|_| AppError::Config("invalid edge bind"))?;

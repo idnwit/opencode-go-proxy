@@ -17,3 +17,9 @@ Validation fails closed: transport failure, timeout, or a malformed response rej
 ## Dependencies
 
 Depends on `ocp-internal-api` (wire contract), `ocp-edge-forward` (port traits), kernel types for conversion, and `reqwest` (rustls) for transport.
+
+## Tested behaviors
+
+- Validation, reporting, pool-sync, and console calls carry the bearer service token and trusted member header shape.
+- The configured deadline covers response-body completion, not merely response headers: slow-body validate and console calls fail bounded.
+- Malformed successful payloads fail closed instead of fabricating validation or console state.

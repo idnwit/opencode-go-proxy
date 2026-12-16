@@ -20,7 +20,7 @@ use ocp_storage_contract::{KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
 use ocp_storage_inmem::InMemoryStorage;
 
 use crate::AppError;
-use crate::env::{optional, required, required_list};
+use crate::env::{optional, required_list};
 use crate::system::{now_unix_seconds, secure_random_bytes};
 
 /// Account-service listener address.
@@ -31,7 +31,8 @@ pub const DEFAULT_ACCOUNT_BIND: &str = "127.0.0.1:8082";
 /// Static configuration of the account-service binary.
 pub struct AccountBinConfig {
     bind: String,
-    service_token: ServiceToken,
+    proxy_token: ServiceToken,
+    console_token: ServiceToken,
     admin_keys: Vec<String>,
     upstream_keys: Vec<String>,
     bootstrap_admin_emails: Vec<String>,
@@ -53,13 +54,16 @@ impl AccountBinConfig {
         if !crate::validate::valid_bind(&bind) {
             return Err(AppError::Config("invalid account bind address"));
         }
-        let token_raw = required(
-            &vars,
-            crate::config::ENV_SERVICE_TOKEN,
-            "missing service token",
-        )?;
-        let service_token = ServiceToken::new(token_raw)
-            .map_err(|_| AppError::Config("service token too short"))?;
+        let proxy_raw =
+            crate::config::service_token_input(&vars, crate::config::ENV_SERVICE_TOKEN_PROXY)
+                .ok_or(AppError::Config("missing proxy service token"))?;
+        let console_raw =
+            crate::config::service_token_input(&vars, crate::config::ENV_SERVICE_TOKEN_CONSOLE)
+                .ok_or(AppError::Config("missing console service token"))?;
+        let proxy_token = ServiceToken::new(proxy_raw)
+            .map_err(|_| AppError::Config("proxy service token too short"))?;
+        let console_token = ServiceToken::new(console_raw)
+            .map_err(|_| AppError::Config("console service token too short"))?;
         let admin_keys = required_list(&vars, crate::config::ENV_ADMIN_KEYS, "missing admin keys")?;
         if admin_keys
             .iter()
@@ -99,7 +103,8 @@ impl AccountBinConfig {
             .unwrap_or_default();
         Ok(Self {
             bind,
-            service_token,
+            proxy_token,
+            console_token,
             admin_keys,
             upstream_keys,
             bootstrap_admin_emails,
@@ -167,8 +172,11 @@ pub async fn build_account(config: &AccountBinConfig) -> Result<AccountServices,
     let core = AccountCore::new(storage.clone(), randomness, clock)
         .with_bootstrap_admins(config.bootstrap_admin_emails.clone());
     let ops = ocp_account::erase_account!(Arc::new(core));
-    let service_config =
-        AccountServiceConfig::new(config.service_token.clone(), config.admin_keys.clone());
+    let service_config = AccountServiceConfig::new_pair(
+        config.proxy_token.clone(),
+        config.console_token.clone(),
+        config.admin_keys.clone(),
+    );
     let router = account_router(&service_config, ops);
     Ok(AccountServices {
         router,

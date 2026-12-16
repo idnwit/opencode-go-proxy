@@ -76,11 +76,9 @@ impl ConsoleBinConfig {
         if !crate::validate::valid_service_url(&account_url) {
             return Err(AppError::Config("invalid account service url"));
         }
-        let token_raw = required(
-            &vars,
-            crate::config::ENV_SERVICE_TOKEN,
-            "missing service token",
-        )?;
+        let token_raw =
+            crate::config::service_token_input(&vars, crate::config::ENV_SERVICE_TOKEN_CONSOLE)
+                .ok_or(AppError::Config("missing service token"))?;
         let service_token = ocp_internal_api::ServiceToken::new(token_raw)
             .map_err(|_| AppError::Config("service token too short"))?;
         let base_web = WebConfig::new(bind, public_base)

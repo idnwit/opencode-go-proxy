@@ -362,7 +362,7 @@ where
     ) -> Result<(), ConsoleError> {
         require_admin(identity)?;
         self.storage()
-            .set_upstream_key_enabled(key, enabled)
+            .set_upstream_key_enabled(key, enabled, self.now_unix())
             .await
             .map_err(|error| match error {
                 ocp_storage_contract::StorageError::NotFound => ConsoleError::NotFound,

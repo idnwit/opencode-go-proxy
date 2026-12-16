@@ -24,6 +24,7 @@ Abstract: Internal users authenticate with downstream keys issued through the co
 2. Only the SHA-256 hash of a key is persisted; plaintext is returned once at creation.
 3. Authentication compares hashes in constant time.
 4. Disabling a user or revoking a key rejects new requests immediately; in-flight streams finish.
+5. Successful validation of an active key updates its `last_used` metadata for console display. Revoked-key lookups never count as use, and this metadata write does not weaken authentication or revocation checks.
 
 ## Storage port
 

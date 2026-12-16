@@ -74,6 +74,7 @@ pub(crate) fn identity_clone(identity: &ConsoleIdentity) -> ConsoleIdentity {
         identity.session_id().to_owned(),
     )
     .with_email(identity.email().map(str::to_owned))
+    .with_org_role(identity.org_role().map(str::to_owned))
 }
 
 pub(crate) async fn sign_in_page(State(state): State<Shared>) -> Html<String> {

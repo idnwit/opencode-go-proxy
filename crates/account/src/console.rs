@@ -207,9 +207,19 @@ async fn handle_requests(
         Ok(identity) => identity,
         Err(error) => return console_failure(&error),
     };
+    let status = match query.status.as_deref() {
+        None => None,
+        Some(value) => match parse_status(value) {
+            Some(status) => Some(status),
+            None => return console_failure(&ConsoleError::InvalidInput),
+        },
+    };
+    if query.limit.is_some_and(|limit| !(1..=200).contains(&limit)) {
+        return console_failure(&ConsoleError::InvalidInput);
+    }
     let filters = RequestFilters {
         model: query.model.clone(),
-        status: query.status.as_deref().and_then(parse_status),
+        status,
         token: query.token.clone(),
         from_ms: query.from_ms,
         to_ms: query.to_ms,
@@ -232,6 +242,10 @@ struct ProvisionBody {
     subject: String,
     email: String,
     display_name: String,
+    /// Verified Clerk organization-role claim copied by the console. This is
+    /// privilege evidence, not a client-chosen local role: the account
+    /// service performs the role resolution and refresh server-side.
+    org_role: Option<String>,
 }
 
 /// First-sign-in provisioning: the one endpoint that must work before the
@@ -254,6 +268,7 @@ async fn handle_provision(
         body.subject,
         body.email,
         body.display_name,
+        body.org_role,
     ))
     .await
     {

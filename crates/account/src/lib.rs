@@ -9,6 +9,7 @@ mod error;
 mod internal;
 mod null_upstream;
 mod ops;
+mod registry_pool;
 mod report;
 mod service;
 mod sync;

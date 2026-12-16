@@ -129,3 +129,4 @@ Timeouts, exhaustion, and response shape:
 - `Connection`-nominated and static hop-by-hop headers never reach the
   downstream response head
 - synthesized failover failures carry a JSON `content-type` head
+- authoritative clear-invalid-credential sync operations remove only the invalid-credential latch, preserving manual disablement and cooldowns, and recovery is proven through runtime reports

@@ -36,16 +36,23 @@ impl KeyPoolStore for InMemoryStorage {
         &self,
         id: &KeyId,
         enabled: bool,
+        now_unix: u64,
     ) -> Result<(), StorageError> {
         let mut state = self.write()?;
         let existing = state.upstream_keys.get(id).ok_or(StorageError::NotFound)?;
         let copy = rebuild::upstream_key(existing);
+        let last_enabled = if enabled {
+            now_unix
+        } else {
+            copy.last_enabled_at_unix()
+        };
         let updated = StoredUpstreamKey::new(
             copy.id().clone(),
             ocp_storage_contract::UpstreamKeySecret::new(copy.secret().expose().to_owned()),
             enabled,
             copy.created_at_unix(),
-        );
+        )
+        .with_last_enabled_at_unix(last_enabled);
         state.upstream_keys.insert(id.clone(), updated);
         Ok(())
     }

@@ -9,7 +9,7 @@ Configuration is environment-only:
 
 - `OCP_CONSOLE_BIND` — listener, default `127.0.0.1:8081`
 - `OCP_PUBLIC_BASE_URL` — public origin for redirects
-- `OCP_ACCOUNT_SERVICE_URL` + `OCP_SERVICE_TOKEN` — required service pair
+- `OCP_ACCOUNT_SERVICE_URL` + `OCP_SERVICE_TOKEN_CONSOLE` — required service pair (`OCP_SERVICE_TOKEN` is a development-only legacy fallback)
 - Clerk: `OCP_CLERK_FRONTEND_API`, `OCP_CLERK_BACKEND_API`,
   `OCP_CLERK_SECRET_KEY`, `OCP_CLERK_SIGN_IN_URL`,
   `OCP_BOOTSTRAP_ADMIN_EMAILS`

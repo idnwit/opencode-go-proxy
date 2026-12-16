@@ -102,3 +102,4 @@ Key pool:
 - polled rate-limited meters land in the real kernel pool: selection exhausts a single rate-limited key and releases it after the 600-second staleness window
 - a failed re-poll never clears meters already pushed into the runtime pool
 - every pool operation requires the admin role
+- existing-member provisioning refreshes role changes from freshly verified inputs without another identity-directory call

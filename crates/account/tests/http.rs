@@ -245,6 +245,7 @@ async fn pool_sync_returns_authoritative_keys_and_latches() {
             "sticky_sessions": 2,
             "meters": {},
             "last_failure": "invalid_credential",
+            "invalid_credential_observed_at_unix": 100,
         }]
     });
     let request = authed(post("/internal/pool/sync", report), TOKEN);
@@ -260,6 +261,68 @@ async fn pool_sync_returns_authoritative_keys_and_latches() {
     assert_eq!(
         parsed["keys"][0]["material"], "oc_sk_secretmaterial000000",
         "case=material-crosses-channel"
+    );
+}
+
+#[tokio::test]
+async fn machine_pool_status_reads_last_known_sync_state_and_meters() {
+    let storage = InMemoryStorage::new();
+    let record = StoredUpstreamKey::new(
+        ocp_kernel_keypool::KeyId::new("uk-1"),
+        UpstreamKeySecret::new("oc_sk_secretmaterial000000".to_owned()),
+        true,
+        1,
+    );
+    storage.upsert_upstream_key(&record).await.unwrap();
+    let router = test_router(storage);
+
+    let report = json!({
+        "keys": [{
+            "key_id": "uk-1",
+            "sticky_sessions": 3,
+            "cooldown_until_unix": NOW + 300,
+            "meters": {
+                "rolling": {
+                    "status": "rate_limited",
+                    "percent": 91,
+                    "resets_at_unix": NOW + 600,
+                    "observed_at_unix": NOW - 10
+                },
+                "monthly": {
+                    "status": "ok",
+                    "percent": 42,
+                    "resets_at_unix": NOW + 86_400,
+                    "observed_at_unix": NOW - 10
+                }
+            }
+        }]
+    });
+    let request = authed(post("/internal/pool/sync", report), TOKEN);
+    let (status, _) = call(&router, request).await;
+    assert_eq!(status, StatusCode::OK, "case=sync-status");
+
+    let request = authed(
+        Request::builder()
+            .method("GET")
+            .uri("/admin/pool")
+            .body(Body::empty())
+            .unwrap(),
+        ADMIN_KEY,
+    );
+    let (status, body) = call(&router, request).await;
+    assert_eq!(status, StatusCode::OK, "case=pool-status");
+    let parsed: Value = serde_json::from_slice(&body).unwrap();
+    let key = &parsed["keys"][0];
+    assert_eq!(key["id"], "uk-1", "case=key-present");
+    assert_eq!(key["state"], "cooldown", "case=runtime-state");
+    assert_eq!(key["sticky_sessions"], 3, "case=sticky-count");
+    assert_eq!(
+        key["meters"]["rolling"]["percent"], 91,
+        "case=rolling-meter"
+    );
+    assert_eq!(
+        key["meters"]["monthly"]["status"], "ok",
+        "case=monthly-meter"
     );
 }
 

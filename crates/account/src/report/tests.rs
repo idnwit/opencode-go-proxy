@@ -2,7 +2,8 @@
 
 use ocp_internal_api::{ProtocolWire, UsageRecordWire, UsageStatusWire};
 use ocp_kernel_accounts::UserId;
-use ocp_storage_contract::UsageStore;
+use ocp_kernel_metering::UsageRecord;
+use ocp_storage_contract::{StorageError, UsageAggregate, UsageQuery, UsageStore};
 use ocp_storage_inmem::InMemoryStorage;
 
 use super::{ReportDedupe, report};
@@ -83,4 +84,63 @@ async fn distinct_ids_all_append() {
         .await
         .unwrap();
     assert_eq!(records.len(), 5, "case=distinct");
+}
+
+/// Storage wrapper that fails one append, then delegates normally.
+struct FailOnceUsageStore {
+    inner: InMemoryStorage,
+    fail: std::sync::Mutex<bool>,
+}
+
+impl UsageStore for FailOnceUsageStore {
+    async fn append_usage(&self, record: UsageRecord) -> Result<(), StorageError> {
+        let should_fail = {
+            let mut fail = self.fail.lock().expect("fail flag");
+            std::mem::replace(&mut *fail, false)
+        };
+        if should_fail {
+            return Err(StorageError::Unavailable);
+        }
+        self.inner.append_usage(record).await
+    }
+
+    async fn query_usage(&self, query: &UsageQuery) -> Result<Vec<UsageAggregate>, StorageError> {
+        self.inner.query_usage(query).await
+    }
+
+    async fn member_usage(
+        &self,
+        user: &UserId,
+        limit: usize,
+    ) -> Result<Vec<UsageRecord>, StorageError> {
+        self.inner.member_usage(user, limit).await
+    }
+}
+
+#[tokio::test]
+async fn failed_append_does_not_poison_retry() {
+    let storage = FailOnceUsageStore {
+        inner: InMemoryStorage::new(),
+        fail: std::sync::Mutex::new(true),
+    };
+    let dedupe = ReportDedupe::new();
+    let first = report(&storage, &dedupe, &wire_record("ur-retry")).await;
+    assert!(first.is_err(), "case=first-append-fails");
+    report(&storage, &dedupe, &wire_record("ur-retry"))
+        .await
+        .expect("retry is not swallowed as a duplicate");
+    let records = storage
+        .member_usage(&UserId::new("user-1"), 10)
+        .await
+        .unwrap();
+    assert_eq!(records.len(), 1, "case=retry-appended-once");
+    // The successful retry is now deduplicated normally.
+    report(&storage, &dedupe, &wire_record("ur-retry"))
+        .await
+        .unwrap();
+    let records = storage
+        .member_usage(&UserId::new("user-1"), 10)
+        .await
+        .unwrap();
+    assert_eq!(records.len(), 1, "case=duplicate-after-success-noop");
 }

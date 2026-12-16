@@ -55,6 +55,7 @@ pub(crate) fn upstream_key(source: &StoredUpstreamKey) -> StoredUpstreamKey {
         source.enabled(),
         source.created_at_unix(),
     )
+    .with_last_enabled_at_unix(source.last_enabled_at_unix())
 }
 
 /// Renders integer micro-USD as an exact six-digit decimal lexeme so the

@@ -9,7 +9,7 @@ mod fakes;
 use std::sync::Arc;
 
 use fakes::{FakeUpstream, NOW_MS, Script, fixed_clock, id_gen, seed_storage};
-use ocp_edge_api::InferenceHandler;
+use ocp_edge_api::{InferenceExchange, InferenceHandler};
 use ocp_edge_forward::{
     Forwarder, LocalValidate, ReconcileOp, StorageKeyMaterial, reconcile_ops, runtime_report,
 };
@@ -171,6 +171,37 @@ fn cooldown_keys_are_never_touched_by_enablement() {
     assert!(ops.is_empty(), "case=cooldown-untouched ops={ops:?}");
 }
 
+#[test]
+fn clear_signal_targets_invalid_credential_latch() {
+    let mut pool = KeyPool::new(vec![KeyId::new("k1"), KeyId::new("k2")]);
+    let session = SessionId::new("s");
+    let first = pool.select(&session, now_secs()).expect("select");
+    pool.failover(
+        &session,
+        first.key_id(),
+        FailureKind::InvalidCredential,
+        now_secs(),
+    )
+    .expect("failover");
+    let key =
+        authoritative(first.key_id().as_str(), true, None).with_clear_invalid_credential(true);
+    let survivor = authoritative(
+        if first.key_id().as_str() == "k1" {
+            "k2"
+        } else {
+            "k1"
+        },
+        true,
+        None,
+    );
+    let ops = reconcile_ops(&pool.statuses(now_secs()), &[key, survivor]);
+    assert_eq!(
+        ops,
+        vec![ReconcileOp::ClearInvalidCredential(first.key_id().clone())],
+        "case=clear-op"
+    );
+}
+
 // ---- apply_pool_sync through the forwarder ----
 
 #[tokio::test]
@@ -243,6 +274,53 @@ async fn removed_key_fails_sticky_sessions_over() {
     );
 }
 
+#[tokio::test]
+async fn clear_invalid_credential_signal_recovers_runtime_report() {
+    let storage = seed_storage(Some(1_000_000)).await;
+    let upstream = FakeUpstream::new(vec![Script::Respond {
+        status: 401,
+        content_type: Some("application/json"),
+        chunks: vec![br#"{"error":"bad key"}"#.to_vec()],
+        terminal_error: None,
+    }]);
+    let service = forwarder(upstream, storage, KeyPool::new(vec![KeyId::new("key-a")]));
+    let outcome = service
+        .open(make_request("recoverable"))
+        .await
+        .expect("terminal invalid-credential response");
+    assert_eq!(
+        outcome.head().status(),
+        401,
+        "case=invalid-credential-status-mirrored"
+    );
+    drop(outcome);
+    let before = service.pool_statuses(now_secs());
+    assert_eq!(
+        before[0].disabled_reason(),
+        Some(DisableReason::InvalidCredential),
+        "case=runtime-latched"
+    );
+    assert_eq!(
+        service.pool_sync_report(now_secs()).keys()[0].last_failure(),
+        Some(FailureClassWire::InvalidCredential),
+        "case=failure-reported-before-recovery"
+    );
+
+    let clear = authoritative("key-a", true, None).with_clear_invalid_credential(true);
+    service.apply_pool_sync(&[clear], now_secs());
+    let after = service.pool_statuses(now_secs());
+    assert_eq!(
+        after[0].lifecycle(),
+        KeyLifecycle::Active,
+        "case=runtime-recovered"
+    );
+    assert_eq!(
+        service.pool_sync_report(now_secs()).keys()[0].last_failure(),
+        None,
+        "case=stale-failure-no-longer-reported"
+    );
+}
+
 // ---- runtime report conversion ----
 
 #[tokio::test]
@@ -268,6 +346,11 @@ async fn runtime_report_carries_status_and_latch() {
         latched.last_failure(),
         Some(FailureClassWire::InvalidCredential),
         "case=invalid-credential reported"
+    );
+    assert_eq!(
+        latched.invalid_credential_observed_at_unix(),
+        Some(now_secs()),
+        "case=observation-epoch-reported"
     );
 }
 
