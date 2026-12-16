@@ -200,6 +200,8 @@ async fn malformed_policy_rejects_closed() {
         json!({"policy": {"dimensions": [{"dimension": "nope", "bound": {"kind": "finite", "limit": 1}}]}}),
         json!({"policy": {"dimensions": [{"dimension": "tokens.total", "bound": {"kind": "weird"}}]}}),
         json!({"policy": {"dimensions": "not-an-array"}}),
+        // absent `policy` key must not silently clear the member's policy
+        json!({}),
     ]
     .into_iter()
     .enumerate()
