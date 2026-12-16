@@ -33,6 +33,8 @@ workspace
 │  ├─ usecases/        operations, view models, identity ports
 │  ├─ web/             server-rendered htmx transport
 │  └─ clerk/           Clerk identity adapter
+├─ crates/internal-api/ inter-service wire contract kit (validate, report, pool sync)
+├─ crates/account/     account service subsystem (planned; serves internal, admin, console endpoints)
 ├─ crates/app/         composition-root library
 └─ bins/proxy/         process boot binary
 ```
@@ -47,6 +49,8 @@ workspace
 | `storage` | adapter subsystem | persists accounts, usage, quota, and upstream-key records behind ports |
 | `upstream` | adapter subsystem | reaches opencode-go while hiding provider transport and credentials |
 | `console` | feature | serves member and admin quota, token, team, and usage pages |
+| `internal-api` | independent kit | wire types for the internal service API shared by proxy, account service, and console |
+| `account` | feature (planned) | serves the internal service API, machine admin, and console endpoints; owns all persisted state |
 | `app` | composition root | chooses adapters, wires capabilities, and exposes the runnable application |
 | `proxy` | binary | boots the process and delegates to `app` |
 
@@ -86,4 +90,4 @@ The normative graph, exports, links, and complexity budgets live in `brickie.tom
 
 ## Deployment topology (resolved)
 
-Three binaries: the inference proxy (routing edge only), the account service (all business state and control-plane APIs), and the console (thin web client). See `04-three-service.md` and `../specs/core/06-account-service.md`. In-memory single-process composition remains the dev/test path. The crate tree above predates the split: `storage` composes into the account service, `edge` slims to inference-only, and an inter-service adapter subsystem is pending — the tree gets its normative update when the implementation wave lands.
+Three binaries: the inference proxy (routing edge only), the account service (all business state and control-plane APIs), and the console (thin web client). See `04-three-service.md` and `../specs/core/06-account-service.md`. In-memory single-process composition remains the dev/test path. The first implementation wave landed `crates/internal-api/` (the inter-service wire contract both proxy and account service consume) and the planned `crates/account/` composite in the design. Still pending in the tree above: `storage` composes into the account service rather than the proxy, `edge` slims to inference-only, `bins/account/` and `bins/console/` appear, and an inter-service HTTP adapter subsystem carries the wire contract over the network.

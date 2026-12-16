@@ -1,0 +1,17 @@
+#![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
+
+mod error;
+mod report;
+mod sync;
+mod validate;
+
+pub use error::WireError;
+pub use report::{
+    ProtocolWire, UsageRecordWire, UsageReportRequest, UsageReportResponse, UsageStatusWire,
+};
+pub use sync::{
+    AuthoritativeKeyWire, DisableCauseWire, FailureClassWire, KeyMaterial, MeterSnapshotWire,
+    MeterStatusWire, MetersWire, PoolSyncRequest, PoolSyncResponse, RuntimeKeyStatusWire,
+};
+pub use validate::{KeyHash, QuotaVerdict, ValidateRequest, ValidateResponse};

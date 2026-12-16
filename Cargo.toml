@@ -21,6 +21,7 @@ members = [
     "crates/storage/inmem",
     "crates/upstream/contract",
     "crates/upstream/opencode-go",
+    "crates/internal-api",
 ]
 
 [workspace.package]

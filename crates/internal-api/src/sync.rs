@@ -1,0 +1,457 @@
+//! Wire types for `POST /internal/pool/sync`: the proxy reports per-key
+//! runtime status and meter snapshots upstream; the account service returns
+//! the authoritative key set including key material and operator enablement.
+//! Key material crosses this channel only over TLS or loopback.
+
+use serde::{Deserialize, Serialize};
+
+use crate::WireError;
+
+/// Upstream key material in wire form.
+///
+/// A secret type: `Debug` is redacted and `Display` is never implemented.
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct KeyMaterial {
+    value: String,
+}
+
+impl KeyMaterial {
+    /// Creates a redacting key material wrapper.
+    pub fn new(value: String) -> Self {
+        Self { value }
+    }
+
+    /// Returns the plaintext for upstream authentication only.
+    pub fn expose(&self) -> &str {
+        &self.value
+    }
+}
+
+impl std::fmt::Debug for KeyMaterial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("KeyMaterial(<redacted>)")
+    }
+}
+
+/// Why an upstream attempt failed before the first response byte.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureClassWire {
+    /// Upstream returned 429.
+    RateLimited,
+    /// Upstream returned a 5xx response.
+    ServerError,
+    /// The connection or transport failed.
+    Network,
+    /// Upstream rejected the credential with 401 or 403.
+    InvalidCredential,
+}
+
+/// Health of one upstream quota meter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeterStatusWire {
+    /// The meter accepts traffic.
+    Ok,
+    /// The meter is rate-limited.
+    RateLimited,
+}
+
+/// One upstream quota meter observation in wire form.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct MeterSnapshotWire {
+    status: MeterStatusWire,
+    percent: u8,
+    resets_at_unix: u64,
+    observed_at_unix: u64,
+}
+
+impl MeterSnapshotWire {
+    /// Creates one meter observation; `percent` must not exceed 100.
+    pub fn new(
+        status: MeterStatusWire,
+        percent: u8,
+        resets_at_unix: u64,
+        observed_at_unix: u64,
+    ) -> Result<Self, WireError> {
+        if percent > 100 {
+            return Err(WireError::InvalidMeterPercent);
+        }
+        Ok(Self {
+            status,
+            percent,
+            resets_at_unix,
+            observed_at_unix,
+        })
+    }
+
+    /// Returns the meter health.
+    pub fn status(&self) -> MeterStatusWire {
+        self.status
+    }
+    /// Returns the upstream-reported percentage, at most 100.
+    pub fn percent(&self) -> u8 {
+        self.percent
+    }
+    /// Returns the meter reset instant.
+    pub fn resets_at_unix(&self) -> u64 {
+        self.resets_at_unix
+    }
+    /// Returns when the proxy observed the meter.
+    pub fn observed_at_unix(&self) -> u64 {
+        self.observed_at_unix
+    }
+}
+
+impl<'de> Deserialize<'de> for MeterSnapshotWire {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Raw {
+            status: MeterStatusWire,
+            percent: u8,
+            resets_at_unix: u64,
+            observed_at_unix: u64,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        MeterSnapshotWire::new(
+            raw.status,
+            raw.percent,
+            raw.resets_at_unix,
+            raw.observed_at_unix,
+        )
+        .map_err(serde::de::Error::custom)
+    }
+}
+
+/// Rolling, weekly, and monthly upstream meter observations; absent meters are unknown.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct MetersWire {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rolling: Option<MeterSnapshotWire>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    weekly: Option<MeterSnapshotWire>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    monthly: Option<MeterSnapshotWire>,
+}
+
+impl MetersWire {
+    /// Creates a meter set; absent meters are unknown.
+    pub fn new(
+        rolling: Option<MeterSnapshotWire>,
+        weekly: Option<MeterSnapshotWire>,
+        monthly: Option<MeterSnapshotWire>,
+    ) -> Self {
+        Self {
+            rolling,
+            weekly,
+            monthly,
+        }
+    }
+
+    /// Returns the rolling meter.
+    pub fn rolling(&self) -> Option<&MeterSnapshotWire> {
+        self.rolling.as_ref()
+    }
+    /// Returns the weekly meter.
+    pub fn weekly(&self) -> Option<&MeterSnapshotWire> {
+        self.weekly.as_ref()
+    }
+    /// Returns the monthly meter.
+    pub fn monthly(&self) -> Option<&MeterSnapshotWire> {
+        self.monthly.as_ref()
+    }
+}
+
+/// Per-key runtime status the proxy reports upstream in the sync request.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RuntimeKeyStatusWire {
+    key_id: String,
+    sticky_sessions: u64,
+    meters: MetersWire,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cooldown_until_unix: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_failure: Option<FailureClassWire>,
+}
+
+impl RuntimeKeyStatusWire {
+    /// Creates one runtime status report; cooldown and last failure attach with builders.
+    pub fn new(key_id: String, sticky_sessions: u64, meters: MetersWire) -> Self {
+        Self {
+            key_id,
+            sticky_sessions,
+            meters,
+            cooldown_until_unix: None,
+            last_failure: None,
+        }
+    }
+
+    /// Attaches the cooldown expiry instant when the key is cooling.
+    pub fn with_cooldown_until(mut self, until: Option<u64>) -> Self {
+        self.cooldown_until_unix = until;
+        self
+    }
+
+    /// Attaches the class of the most recent failure when one was observed.
+    pub fn with_last_failure(mut self, failure: Option<FailureClassWire>) -> Self {
+        self.last_failure = failure;
+        self
+    }
+
+    /// Returns the opaque upstream key id.
+    pub fn key_id(&self) -> &str {
+        &self.key_id
+    }
+    /// Returns the number of live sticky mappings.
+    pub fn sticky_sessions(&self) -> u64 {
+        self.sticky_sessions
+    }
+    /// Returns the latest meter snapshots.
+    pub fn meters(&self) -> &MetersWire {
+        &self.meters
+    }
+    /// Returns the cooldown expiry instant when the key is cooling.
+    pub fn cooldown_until_unix(&self) -> Option<u64> {
+        self.cooldown_until_unix
+    }
+    /// Returns the class of the most recent failure when one was observed.
+    pub fn last_failure(&self) -> Option<FailureClassWire> {
+        self.last_failure
+    }
+}
+
+/// Request of `POST /internal/pool/sync`: runtime status of every pool key.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PoolSyncRequest {
+    keys: Vec<RuntimeKeyStatusWire>,
+}
+
+impl PoolSyncRequest {
+    /// Creates a sync request from per-key runtime status reports.
+    pub fn new(keys: Vec<RuntimeKeyStatusWire>) -> Self {
+        Self { keys }
+    }
+
+    /// Returns the per-key runtime reports.
+    pub fn keys(&self) -> &[RuntimeKeyStatusWire] {
+        &self.keys
+    }
+}
+
+/// Why the account service holds a key disabled.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisableCauseWire {
+    /// An operator disabled the key.
+    Manual,
+    /// Upstream rejected the credential itself; latched until explicit re-enable.
+    InvalidCredential,
+}
+
+/// One authoritative key entry the account service returns in pool sync.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AuthoritativeKeyWire {
+    key_id: String,
+    material: KeyMaterial,
+    enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    disable_cause: Option<DisableCauseWire>,
+}
+
+impl AuthoritativeKeyWire {
+    /// Creates one authoritative key entry.
+    pub fn new(
+        key_id: String,
+        material: KeyMaterial,
+        enabled: bool,
+        disable_cause: Option<DisableCauseWire>,
+    ) -> Self {
+        Self {
+            key_id,
+            material,
+            enabled,
+            disable_cause,
+        }
+    }
+
+    /// Returns the opaque upstream key id.
+    pub fn key_id(&self) -> &str {
+        &self.key_id
+    }
+    /// Returns the key material; handle as a secret.
+    pub fn material(&self) -> &KeyMaterial {
+        &self.material
+    }
+    /// Returns operator enablement.
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+    /// Returns why the key is disabled, when it is.
+    pub fn disable_cause(&self) -> Option<DisableCauseWire> {
+        self.disable_cause
+    }
+}
+
+/// Response of `POST /internal/pool/sync`: the full authoritative key set.
+///
+/// The proxy reconciles its runtime pool to exactly this set; runtime cooldown
+/// is never part of it because cooldown is purely proxy state.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PoolSyncResponse {
+    keys: Vec<AuthoritativeKeyWire>,
+}
+
+impl PoolSyncResponse {
+    /// Creates a sync response carrying the full authoritative key set.
+    pub fn new(keys: Vec<AuthoritativeKeyWire>) -> Self {
+        Self { keys }
+    }
+
+    /// Returns the authoritative key entries.
+    pub fn keys(&self) -> &[AuthoritativeKeyWire] {
+        &self.keys
+    }
+
+    /// Consumes the response and returns the authoritative key entries.
+    pub fn into_keys(self) -> Vec<AuthoritativeKeyWire> {
+        self.keys
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_snapshot() -> MeterSnapshotWire {
+        MeterSnapshotWire::new(MeterStatusWire::Ok, 40, 1_700_100_000, 1_700_000_000).unwrap()
+    }
+
+    fn sample_request() -> PoolSyncRequest {
+        let status = RuntimeKeyStatusWire::new(
+            "uk-1".to_owned(),
+            3,
+            MetersWire::new(Some(sample_snapshot()), None, None),
+        )
+        .with_cooldown_until(Some(1_700_000_300))
+        .with_last_failure(Some(FailureClassWire::RateLimited));
+        PoolSyncRequest::new(vec![status])
+    }
+
+    fn sample_response() -> PoolSyncResponse {
+        PoolSyncResponse::new(vec![AuthoritativeKeyWire::new(
+            "uk-1".to_owned(),
+            KeyMaterial::new("secret-key-material".to_owned()),
+            false,
+            Some(DisableCauseWire::InvalidCredential),
+        )])
+    }
+
+    #[test]
+    fn key_material_debug_is_redacted() {
+        let material = KeyMaterial::new("super-secret".to_owned());
+        let debug = format!("{material:?}");
+        assert!(
+            !debug.contains("super-secret"),
+            "case=redaction got={debug}"
+        );
+        assert!(debug.contains("redacted"), "case=marker got={debug}");
+    }
+
+    #[test]
+    fn authoritative_key_debug_never_leaks_material() {
+        let response = sample_response();
+        let debug = format!("{response:?}");
+        assert!(
+            !debug.contains("secret-key-material"),
+            "case=response-redaction got={debug}"
+        );
+    }
+
+    #[test]
+    fn meter_percent_validated() {
+        let cases = [(100, true), (0, true), (101, false), (255, false)];
+        for (percent, ok) in cases {
+            let result = MeterSnapshotWire::new(MeterStatusWire::Ok, percent, 0, 0);
+            assert_eq!(result.is_ok(), ok, "case=percent-{percent}");
+        }
+    }
+
+    #[test]
+    fn meter_deserialize_rejects_over_100() {
+        let raw = r#"{"status":"ok","percent":142,"resets_at_unix":0,"observed_at_unix":0}"#;
+        let result = serde_json::from_str::<MeterSnapshotWire>(raw);
+        assert!(result.is_err(), "case=percent-142");
+    }
+
+    #[test]
+    fn meter_round_trip() {
+        let snapshot = sample_snapshot();
+        let json = serde_json::to_string(&snapshot).unwrap();
+        let back: MeterSnapshotWire = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, snapshot, "case=meter-round-trip");
+    }
+
+    #[test]
+    fn sync_request_round_trip() {
+        let request = sample_request();
+        let json = serde_json::to_string(&request).unwrap();
+        let back: PoolSyncRequest = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, request, "case=request-round-trip");
+        assert!(
+            json.contains("rate_limited"),
+            "case=failure-key json={json}"
+        );
+    }
+
+    #[test]
+    fn sync_response_round_trip() {
+        let response = sample_response();
+        let json = serde_json::to_string(&response).unwrap();
+        let back: PoolSyncResponse = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.keys(), response.keys(), "case=response-round-trip");
+        assert!(
+            json.contains("invalid_credential"),
+            "case=cause-key json={json}"
+        );
+    }
+
+    #[test]
+    fn sync_response_serializes_material_as_string() {
+        let json = serde_json::to_value(sample_response().keys()[0].material()).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!("secret-key-material"),
+            "case=material-wire"
+        );
+    }
+
+    #[test]
+    fn absent_optional_fields_stay_absent() {
+        let status = RuntimeKeyStatusWire::new("uk-1".to_owned(), 0, MetersWire::default());
+        let json = serde_json::to_string(&status).unwrap();
+        for field in ["cooldown_until_unix", "last_failure"] {
+            assert!(!json.contains(field), "case={field} json={json}");
+        }
+    }
+
+    #[test]
+    fn request_tolerates_unknown_fields() {
+        let mut value = serde_json::to_value(sample_request()).unwrap();
+        value["future_field"] = serde_json::json!(1);
+        let parsed: PoolSyncRequest = serde_json::from_value(value).unwrap();
+        assert_eq!(parsed, sample_request(), "case=additive");
+    }
+
+    #[test]
+    fn disable_cause_uses_spec_wire_keys() {
+        let cases = [
+            (DisableCauseWire::Manual, "manual"),
+            (DisableCauseWire::InvalidCredential, "invalid_credential"),
+        ];
+        for (cause, want) in cases {
+            let json = serde_json::to_string(&cause).unwrap();
+            assert_eq!(json, format!("\"{want}\""), "case={want}");
+        }
+    }
+}
