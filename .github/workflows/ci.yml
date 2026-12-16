@@ -27,4 +27,5 @@ jobs:
       - name: install brickie
         run: cargo install --locked --git https://github.com/idnwit/brickie
       - name: measure and check
-        run: brickie check --measure --format short || echo "brickie findings are advisory: unused interfaces shrink as implementations land"
+        run: |
+          brickie check --measure --format short || echo "advisory only - unused interfaces shrink as implementations land"
