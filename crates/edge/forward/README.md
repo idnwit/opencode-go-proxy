@@ -6,12 +6,16 @@ Coordinates inference authentication, quota, key failover, forwarding, and meter
 
 The forwarding lifecycle of one request:
 
-1. **Authenticate**: SHA-256 hash of the bearer token, storage lookup; unknown,
-   revoked, or disabled identities fail closed with the same
-   `UnauthenticatedError` (docs/specs/core/01-downstream-api.md).
-2. **Enforce quota**: private policy plus team allocations compose the virtual
-   quota; month-to-date usage aggregates at query time over storage records.
-   Quota-stage storage failures fail closed (`TBD:` undocumented in spec).
+1. **Validate**: authentication plus the quota verdict are one port call
+   through `ValidatePort` (docs/specs/core/06-account-service.md). The
+   in-process adapter (`LocalValidate`) hashes the bearer token, looks it up
+   in storage, and enforces the composed virtual quota against month-to-date
+   usage; the remote adapter (`ocp-internal-client`) consumes
+   `POST /internal/auth/validate`. Both fail closed identically: unknown or
+   disabled keys reject `401`, exhausted quota rejects `429`, and an
+   unverifiable validation rejects `503 AccountServiceUnreachableError`.
+   Upstream key material is a second port (`KeyMaterialPort`): storage-backed
+   in-process, pool-sync-fed memory in the remote composition.
 3. **Select key**: sticky session in the pure `KeyPool` state machine; sessions
    without a header synthesize `proxy-<key-id>-<hourly-bucket>`.
 4. **Rewrite and open**: the pipeline `IngressRewrite` transform owns the

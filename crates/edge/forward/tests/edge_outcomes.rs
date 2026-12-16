@@ -27,12 +27,19 @@ fn rewrite_config() -> IngressRewriteConfig {
 fn forwarder(
     upstream: FakeUpstream,
     storage: Arc<InMemoryStorage>,
-) -> Forwarder<FakeUpstream, InMemoryStorage> {
+) -> Forwarder<
+    FakeUpstream,
+    ocp_edge_forward::LocalValidate<InMemoryStorage>,
+    ocp_edge_forward::StorageKeyMaterial<InMemoryStorage>,
+> {
     let keypool = KeyPool::new(vec![KeyId::new("key-a"), KeyId::new("key-b")]);
     let sink = ocp_edge_forward::spawn_usage_sink!(storage);
+    let validator = ocp_edge_forward::LocalValidate::new(Arc::clone(&storage));
+    let key_material = ocp_edge_forward::StorageKeyMaterial::new(Arc::clone(&storage));
     Forwarder::new(
         upstream,
-        storage,
+        validator,
+        key_material,
         keypool,
         rewrite_config(),
         fixed_clock(),
@@ -260,7 +267,8 @@ async fn pool_exhausted_before_contact_records_nothing() {
     let sink = ocp_edge_forward::spawn_usage_sink!(storage);
     let service = Forwarder::new(
         upstream,
-        Arc::clone(&storage),
+        ocp_edge_forward::LocalValidate::new(Arc::clone(&storage)),
+        ocp_edge_forward::StorageKeyMaterial::new(Arc::clone(&storage)),
         KeyPool::new(vec![]),
         rewrite_config(),
         fixed_clock(),

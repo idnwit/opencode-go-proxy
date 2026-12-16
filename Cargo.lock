@@ -733,6 +733,8 @@ dependencies = [
  "ocp-edge-api",
  "ocp-edge-forward",
  "ocp-edge-http",
+ "ocp-internal-api",
+ "ocp-internal-client",
  "ocp-kernel-accounts",
  "ocp-kernel-keypool",
  "ocp-kernel-metering",
@@ -744,6 +746,7 @@ dependencies = [
  "ocp-upstream-opencode-go",
  "reqwest",
  "serde_json",
+ "sha2",
  "tokio",
  "tracing",
  "url",
@@ -828,6 +831,7 @@ name = "ocp-edge-forward"
 version = "0.1.0"
 dependencies = [
  "ocp-edge-api",
+ "ocp-internal-api",
  "ocp-kernel-accounts",
  "ocp-kernel-keypool",
  "ocp-kernel-metering",
@@ -873,6 +877,26 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ocp-internal-client"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "ocp-edge-api",
+ "ocp-edge-forward",
+ "ocp-internal-api",
+ "ocp-kernel-accounts",
+ "ocp-kernel-keypool",
+ "ocp-kernel-metering",
+ "ocp-pipeline-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

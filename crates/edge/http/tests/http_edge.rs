@@ -153,11 +153,16 @@ async fn seeded_storage(token_quota: Option<u64>) -> Arc<InMemoryStorage> {
 fn service(
     upstream: FakeUpstream,
     storage: Arc<InMemoryStorage>,
-) -> Forwarder<FakeUpstream, InMemoryStorage> {
+) -> Forwarder<
+    FakeUpstream,
+    ocp_edge_forward::LocalValidate<InMemoryStorage>,
+    ocp_edge_forward::StorageKeyMaterial<InMemoryStorage>,
+> {
     let sink = ocp_edge_forward::spawn_usage_sink!(storage);
     Forwarder::new(
         upstream,
-        storage,
+        ocp_edge_forward::LocalValidate::new(Arc::clone(&storage)),
+        ocp_edge_forward::StorageKeyMaterial::new(Arc::clone(&storage)),
         KeyPool::new(vec![KeyId::new("key-a")]),
         IngressRewriteConfig::new(String::new(), "opencode-go-proxy/0.1".to_owned(), true),
         Arc::new(|| NOW_MS),

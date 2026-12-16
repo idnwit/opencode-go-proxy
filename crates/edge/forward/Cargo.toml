@@ -6,6 +6,7 @@ edition.workspace = true
 
 [dependencies]
 ocp-edge-api = { path = "../../../crates/edge/api" }
+ocp-internal-api = { path = "../../../crates/internal-api" }
 ocp-kernel-accounts = { path = "../../../crates/kernel/accounts" }
 ocp-kernel-keypool = { path = "../../../crates/kernel/keypool" }
 ocp-kernel-metering = { path = "../../../crates/kernel/metering" }

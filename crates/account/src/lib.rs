@@ -19,8 +19,8 @@ pub use core::{AccountCore, report_record, resolve_member, sync_round, validate_
 pub use error::AccountError;
 pub use internal::ClockSource;
 pub use null_upstream::NullUpstream;
+pub use ocp_internal_api::{MIN_SERVICE_TOKEN_LEN, ServiceToken, ServiceTokenError};
 pub use ops::AccountOps;
 pub use report::ReportDedupe;
 pub use service::{AccountServiceConfig, SharedRandomness, account_router};
 pub use sync::RuntimeRegistry;
-pub use token::{MIN_SERVICE_TOKEN_LEN, ServiceToken, ServiceTokenError};

@@ -515,3 +515,75 @@ fn expired_mappings_are_swept_before_any_eviction() {
     select_key(&mut pool, "fresh", now);
     assert_eq!(sticky_total(&pool, now), 1, "expired mappings swept");
 }
+
+// ---- Removal (docs/specs/core/06-account-service.md pool-sync rule 3) ----
+
+#[test]
+fn remove_key_drops_it_from_selection() {
+    let mut pool = pool3();
+    pool.remove_key(&KeyId::new("b")).expect("remove");
+    assert_eq!(pool.len(), 2, "case=len");
+    for i in 0..6 {
+        let picked = select_key(&mut pool, &format!("s{i}"), 0);
+        assert_ne!(picked, "b", "case=removed never selected");
+    }
+}
+
+#[test]
+fn remove_unknown_key_is_unknown_key_error() {
+    let mut pool = pool3();
+    let result = pool.remove_key(&KeyId::new("zz"));
+    assert!(
+        matches!(result, Err(KeyPoolError::UnknownKey)),
+        "case=unknown"
+    );
+}
+
+#[test]
+fn sticky_mapping_to_removed_key_rebinds_on_next_request() {
+    let mut pool = pool3();
+    let bound = select_key(&mut pool, "sticky", 0);
+    pool.remove_key(&KeyId::new(&bound)).expect("remove");
+    let rebound = select_key(&mut pool, "sticky", 1);
+    assert_ne!(rebound, bound, "case=rebound away from removed key");
+    assert_eq!(
+        rebound,
+        select_key(&mut pool, "sticky", 2),
+        "case=rebind sticks"
+    );
+}
+
+#[test]
+fn surviving_sticky_mappings_keep_affinity_after_removal() {
+    let mut pool = pool3();
+    // Pin sessions to every key, then remove one and verify survivors.
+    let bind_a = select_key(&mut pool, "sa", 0);
+    let bind_b = select_key(&mut pool, "sb", 0);
+    let bind_c = select_key(&mut pool, "sc", 0);
+    let victim = bind_b.clone();
+    pool.remove_key(&KeyId::new(&victim)).expect("remove");
+    for (sess, bound) in [("sa", bind_a), ("sb", bind_b), ("sc", bind_c)] {
+        if bound == victim {
+            continue;
+        }
+        assert_eq!(
+            select_key(&mut pool, sess, 1),
+            bound,
+            "case={sess} keeps affinity"
+        );
+    }
+}
+
+#[test]
+fn removing_every_key_exhausts_the_pool() {
+    let mut pool = pool3();
+    for key in ["a", "b", "c"] {
+        pool.remove_key(&KeyId::new(key)).expect("remove");
+    }
+    assert!(pool.is_empty(), "case=empty");
+    let result = pool.select(&session("s"), 0);
+    assert!(
+        matches!(result, Err(KeyPoolError::PoolExhausted)),
+        "case=exhausted"
+    );
+}

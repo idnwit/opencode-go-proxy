@@ -164,6 +164,7 @@ fn proxy_error_response(error: ProxyError) -> Response<Body> {
         ErrorCode::UnauthenticatedError => StatusCode::UNAUTHORIZED,
         ErrorCode::QuotaExceededError => StatusCode::TOO_MANY_REQUESTS,
         ErrorCode::PoolExhaustedError => StatusCode::SERVICE_UNAVAILABLE,
+        ErrorCode::AccountServiceUnreachableError => StatusCode::SERVICE_UNAVAILABLE,
         ErrorCode::UpstreamUnreachableError => StatusCode::BAD_GATEWAY,
         ErrorCode::ValidationError => StatusCode::BAD_REQUEST,
     };

@@ -331,6 +331,8 @@ pub enum ErrorCode {
     UpstreamUnreachableError,
     /// Member quota is exhausted at request start.
     QuotaExceededError,
+    /// The account service could not validate the caller in time.
+    AccountServiceUnreachableError,
     /// Boundary validation failed.
     ValidationError,
 }
@@ -401,6 +403,7 @@ fn error_kind_name(code: ErrorCode) -> &'static str {
         ErrorCode::PoolExhaustedError => "PoolExhaustedError",
         ErrorCode::UpstreamUnreachableError => "UpstreamUnreachableError",
         ErrorCode::QuotaExceededError => "QuotaExceededError",
+        ErrorCode::AccountServiceUnreachableError => "AccountServiceUnreachableError",
         ErrorCode::ValidationError => "ValidationError",
     }
 }

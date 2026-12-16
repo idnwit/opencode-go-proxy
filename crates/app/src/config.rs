@@ -49,6 +49,18 @@ pub const ENV_INJECT_INCLUDE_USAGE: &str = "OCP_INJECT_INCLUDE_USAGE";
 /// `docs/specs/console/01-identity.md` dev-mode rules: non-production only,
 /// never combined with real Clerk config.
 pub const ENV_DEV_AUTH_EMAIL: &str = "OCP_DEV_AUTH_EMAIL";
+/// Account service base URL of the three-service composition; presence
+/// selects remote mode (`docs/specs/core/06-account-service.md`).
+pub const ENV_ACCOUNT_SERVICE_URL: &str = "OCP_ACCOUNT_SERVICE_URL";
+/// Static bearer service token authenticating the proxy to the account
+/// service; required exactly when `OCP_ACCOUNT_SERVICE_URL` is set.
+pub const ENV_SERVICE_TOKEN: &str = "OCP_SERVICE_TOKEN";
+/// Pool-sync polling interval in seconds; defaults to 10 per the spec.
+pub const ENV_POOL_SYNC_INTERVAL_SECS: &str = "OCP_POOL_SYNC_INTERVAL_SECS";
+
+/// Default pool-sync interval in seconds; `docs/specs/core/06-account-service.md`
+/// pool-sync rule 1 — pool changes propagate within one interval.
+pub const DEFAULT_POOL_SYNC_INTERVAL_SECS: u64 = 10;
 
 /// Minimum static admin key length in bytes.
 ///
@@ -93,6 +105,54 @@ pub enum ConsoleAuth {
     Dev(DevAuthConfig),
 }
 
+/// Remote-mode configuration of the account service pair.
+///
+/// Presence selects the three-service composition: validation, usage
+/// reporting, and pool state cross `/internal/` instead of touching storage.
+pub struct AccountServiceConfig {
+    url: String,
+    token: ocp_internal_api::ServiceToken,
+    sync_interval_secs: u64,
+}
+
+impl AccountServiceConfig {
+    /// Creates validated remote-mode configuration.
+    pub fn new(
+        url: String,
+        token: ocp_internal_api::ServiceToken,
+        sync_interval_secs: u64,
+    ) -> Self {
+        Self {
+            url,
+            token,
+            sync_interval_secs,
+        }
+    }
+
+    /// Returns the account service base URL.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+    /// Returns the inter-service bearer token.
+    pub fn token(&self) -> &ocp_internal_api::ServiceToken {
+        &self.token
+    }
+    /// Returns the pool-sync interval in seconds.
+    pub fn sync_interval_secs(&self) -> u64 {
+        self.sync_interval_secs
+    }
+}
+
+impl fmt::Debug for AccountServiceConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AccountServiceConfig")
+            .field("url", &self.url)
+            .field("token", &"<redacted>")
+            .field("sync_interval_secs", &self.sync_interval_secs)
+            .finish()
+    }
+}
+
 /// Static application configuration owned by the composition root.
 pub struct AppConfig {
     edge_http: HttpConfig,
@@ -102,6 +162,7 @@ pub struct AppConfig {
     upstream_keys: SecretValues,
     admin_keys: SecretValues,
     inject_include_usage: bool,
+    account_service: Option<AccountServiceConfig>,
 }
 
 impl AppConfig {
@@ -110,6 +171,9 @@ impl AppConfig {
     /// The constructor still validates the critical secret lists so an
     /// `AppConfig` cannot represent a fail-open proxy without upstream or
     /// machine-admin credentials.
+    // Allow reason: the constructor mirrors the flat static-configuration
+    // surface; each parameter is independent operator input.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         edge_http: HttpConfig,
         console_web: WebConfig,
@@ -118,8 +182,11 @@ impl AppConfig {
         upstream_keys: Vec<String>,
         admin_keys: Vec<String>,
         inject_include_usage: bool,
+        account_service: Option<AccountServiceConfig>,
     ) -> Result<Self, AppError> {
-        if upstream_keys.is_empty() {
+        // Remote mode draws key material from pool sync, so configured
+        // upstream keys are only required in the in-process composition.
+        if account_service.is_none() && upstream_keys.is_empty() {
             return Err(AppError::Config("missing upstream keys"));
         }
         if upstream_keys.iter().any(|key| !valid_upstream_key(key)) {
@@ -141,6 +208,7 @@ impl AppConfig {
             upstream_keys: SecretValues::new(upstream_keys),
             admin_keys: SecretValues::new(admin_keys),
             inject_include_usage,
+            account_service,
         })
     }
 
@@ -183,7 +251,21 @@ impl AppConfig {
             return Err(AppError::Config("invalid upstream base url"));
         }
 
-        let upstream_keys = required_list(&vars, ENV_UPSTREAM_KEYS, "missing upstream keys")?;
+        let account_service = parse_account_service(&vars)?;
+        // Remote mode receives key material through pool sync; configured
+        // upstream keys are an in-process-only input there.
+        let upstream_keys = if account_service.is_some() {
+            vars.get(ENV_UPSTREAM_KEYS)
+                .map(|raw| {
+                    raw.split(',')
+                        .map(|part| part.trim().to_owned())
+                        .filter(|part| !part.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            required_list(&vars, ENV_UPSTREAM_KEYS, "missing upstream keys")?
+        };
         let admin_keys = required_list(&vars, ENV_ADMIN_KEYS, "missing admin keys")?;
         let admin_emails = required_list(
             &vars,
@@ -270,6 +352,7 @@ impl AppConfig {
             upstream_keys,
             admin_keys,
             inject,
+            account_service,
         )
     }
 
@@ -294,6 +377,15 @@ impl AppConfig {
         self.inject_include_usage
     }
 
+    /// Returns remote-mode account service configuration when present.
+    ///
+    /// Presence selects the three-service composition per
+    /// `docs/specs/core/06-account-service.md`; absence keeps the
+    /// single-binary in-process composition.
+    pub fn account_service(&self) -> Option<&AccountServiceConfig> {
+        self.account_service.as_ref()
+    }
+
     pub(crate) fn upstream_keys(&self) -> &[String] {
         self.upstream_keys.values()
     }
@@ -301,6 +393,46 @@ impl AppConfig {
     pub(crate) fn admin_keys(&self) -> &[String] {
         self.admin_keys.values()
     }
+}
+
+/// Parses the remote-mode pair: both present or both absent, never mixed.
+///
+/// `docs/specs/core/06-account-service.md` inter-service authentication:
+/// the token meets the 32-character minimum (enforced by `ServiceToken`),
+/// and the URL is HTTPS or loopback — plaintext inter-service traffic over a
+/// network is a config error and boot fails closed.
+fn parse_account_service(
+    vars: &HashMap<String, String>,
+) -> Result<Option<AccountServiceConfig>, AppError> {
+    let url = vars
+        .get(ENV_ACCOUNT_SERVICE_URL)
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let token = vars
+        .get(ENV_SERVICE_TOKEN)
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let (url, token) = match (url, token) {
+        (None, None) => return Ok(None),
+        (Some(_), None) => return Err(AppError::Config("missing service token")),
+        (None, Some(_)) => return Err(AppError::Config("missing account service url")),
+        (Some(url), Some(token)) => (url, token),
+    };
+    if !valid_service_url(&url) {
+        return Err(AppError::Config("invalid account service url"));
+    }
+    let token = ocp_internal_api::ServiceToken::new(token)
+        .map_err(|_| AppError::Config("service token too short"))?;
+    let interval = match vars.get(ENV_POOL_SYNC_INTERVAL_SECS) {
+        Some(raw) => raw
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|value| *value >= 1)
+            .ok_or(AppError::Config("invalid pool sync interval"))?,
+        None => DEFAULT_POOL_SYNC_INTERVAL_SECS,
+    };
+    Ok(Some(AccountServiceConfig::new(url, token, interval)))
 }
 
 impl fmt::Debug for AppConfig {
@@ -327,6 +459,14 @@ impl fmt::Debug for AppConfig {
                     .field("bootstrap_admin_emails", &dev.bootstrap_admin_emails());
             }
         }
+        debug.field(
+            "account_service_mode",
+            if self.account_service.is_some() {
+                &"remote"
+            } else {
+                &"in-process"
+            },
+        );
         debug
             .field("upstream_keys", &self.upstream_keys)
             .field("admin_keys", &self.admin_keys)

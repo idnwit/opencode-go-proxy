@@ -15,6 +15,7 @@ use ocp_upstream_opencode_go::{OpenCodeGoClient, OpenCodeGoConfig};
 
 use crate::admin_edge::admin_router;
 use crate::pool::ForwardPoolInspector;
+use crate::pool_sync::spawn_pool_sync_loop;
 use crate::shared_storage::SharedStorage;
 use crate::shared_upstream::SharedUpstream;
 use crate::system::{hex, now_unix_millis, now_unix_seconds, secure_random_bytes};
@@ -70,22 +71,63 @@ pub async fn build(config: &AppConfig) -> Result<AppServices, AppError> {
     assert_upstream_port::<ProductionUpstream>();
 
     let storage = SharedStorage::new();
-    seed_upstream_keys(config, &storage).await?;
-    // Boot reconciliation (`docs/specs/core/02-key-pool.md` key-states rule
-    // 2): the runtime pool seeds from every stored upstream key — not only
-    // config-seeded ones — so keys added at runtime through the console or
-    // machine admin survive a restart whenever the storage backend does,
-    // and operator-disabled keys seed disabled.
-    let stored_keys = storage
-        .list_upstream_keys()
-        .await
-        .map_err(|_| AppError::Adapter("upstream key storage unreadable at boot"))?;
-    let keypool = boot_pool(&stored_keys);
+    let remote = config.account_service();
+    // Remote mode receives all key material through pool sync; configured
+    // upstream keys are an in-process-only input and never seeded there.
+    if remote.is_none() {
+        seed_upstream_keys(config, &storage).await?;
+    }
     let upstream = build_upstream(config)?;
     let storage_arc = Arc::new(storage.clone());
-    let sink = ocp_edge_forward::spawn_usage_sink!(storage_arc);
     let clock: ClockFn = Arc::new(now_unix_millis);
     let ids: IdGenFn = Arc::new(|| format!("ur-{}", hex(&secure_random_bytes())));
+
+    // Boot reconciliation (`docs/specs/core/02-key-pool.md` key-states rule
+    // 2): the in-process runtime pool seeds from every stored upstream key.
+    // Remote mode starts empty per `06-account-service.md` pool-sync rule 0:
+    // before the first successful sync the runtime pool is empty and
+    // validation fails closed.
+    let keypool = if remote.is_some() {
+        KeyPool::new(vec![])
+    } else {
+        let stored_keys = storage
+            .list_upstream_keys()
+            .await
+            .map_err(|_| AppError::Adapter("upstream key storage unreadable at boot"))?;
+        boot_pool(&stored_keys)
+    };
+
+    // Mode selection: in-process adapters over storage, or remote adapters
+    // over the account service internal API. Both branches produce the same
+    // concrete forwarder type through the mode enums.
+    let (validator, key_material, sink, sync_driver) = match remote {
+        None => (
+            ocp_edge_forward::ValidateMode::Local(ocp_edge_forward::LocalValidate::new(
+                Arc::clone(&storage_arc),
+            )),
+            ocp_edge_forward::MaterialMode::Local(ocp_edge_forward::StorageKeyMaterial::new(
+                Arc::clone(&storage_arc),
+            )),
+            ocp_edge_forward::spawn_usage_sink!(storage_arc),
+            None,
+        ),
+        Some(account) => {
+            let client = ocp_internal_client::InternalClient::new(
+                account.url().to_owned(),
+                account.token().clone(),
+            )
+            .map_err(|_| AppError::Config("invalid account service configuration"))?;
+            let material = ocp_edge_forward::SharedKeyMaterial::new();
+            (
+                ocp_edge_forward::ValidateMode::Remote(ocp_internal_client::RemoteValidate::new(
+                    client.clone(),
+                )),
+                ocp_edge_forward::MaterialMode::Remote(material.clone()),
+                ocp_internal_client::remote_usage_sink(client.clone()),
+                Some((client, material, account.sync_interval_secs())),
+            )
+        }
+    };
 
     // OpenCodeGoConfig carries the full service base URL, including its path
     // (`/inference/go` in production). The upstream adapter concatenates that
@@ -98,7 +140,8 @@ pub async fn build(config: &AppConfig) -> Result<AppServices, AppError> {
     );
     let forwarder: ProductionForwarder = Forwarder::new(
         upstream.clone(),
-        Arc::clone(&storage_arc),
+        validator,
+        key_material,
         keypool,
         rewrite,
         clock,
@@ -106,6 +149,15 @@ pub async fn build(config: &AppConfig) -> Result<AppServices, AppError> {
         sink,
     );
     let forwarder = Arc::new(forwarder);
+    if let Some((client, material, interval)) = sync_driver {
+        spawn_pool_sync_loop(
+            Arc::clone(&forwarder),
+            client,
+            material,
+            interval,
+            Arc::new(now_unix_millis),
+        );
+    }
     let open = ocp_edge_http::erase_inference!(Arc::clone(&forwarder));
 
     let inspector = ForwardPoolInspector::new(Arc::clone(&forwarder));
