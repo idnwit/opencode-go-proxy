@@ -23,6 +23,13 @@ pub trait PoolInspector: Send + Sync {
     /// applies the change to the live pool so traffic stops or resumes
     /// without waiting for a reload.
     fn set_enabled(&self, key: &KeyId, enabled: bool);
+
+    /// Propagates a runtime key addition to the live pool.
+    ///
+    /// `docs/specs/console/06-key-pool.md` actions rule 1: an added key
+    /// enters the pool active immediately — the mutation is runtime, not
+    /// only storage.
+    fn add_key(&self, key: &KeyId);
 }
 
 /// A pool inspector for deployments where runtime wiring is absent.
@@ -37,4 +44,6 @@ impl PoolInspector for NullPoolInspector {
     }
 
     fn set_enabled(&self, _key: &KeyId, _enabled: bool) {}
+
+    fn add_key(&self, _key: &KeyId) {}
 }

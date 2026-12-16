@@ -98,7 +98,7 @@ pub async fn build(config: &AppConfig) -> Result<AppServices, AppError> {
     let forwarder = Arc::new(forwarder);
     let open = ocp_edge_http::erase_inference!(Arc::clone(&forwarder));
 
-    let inspector = ForwardPoolInspector::new(Arc::clone(&forwarder), key_ids);
+    let inspector = ForwardPoolInspector::new(Arc::clone(&forwarder));
     let admin: ProductionAdmin = AdminService::new(
         storage.clone(),
         Box::new(inspector),
@@ -107,7 +107,7 @@ pub async fn build(config: &AppConfig) -> Result<AppServices, AppError> {
     );
     let admin = Arc::new(admin);
 
-    let console_ops = build_console(config, storage, upstream)?;
+    let console_ops = build_console(config, storage, upstream, Arc::clone(&forwarder))?;
     let console_config = copy_web_config(config.console_web())?;
     let console_router = build_console_router(console_ops, console_config);
 
@@ -170,6 +170,7 @@ fn build_console(
     config: &AppConfig,
     storage: SharedStorage,
     upstream: SharedUpstream,
+    forwarder: Arc<ProductionForwarder>,
 ) -> Result<ocp_console_web::ConsoleOps, AppError> {
     let web_config = copy_web_config(config.console_web())?;
     match config.auth() {
@@ -183,6 +184,7 @@ fn build_console(
                 web_config,
                 Box::new(secure_random_bytes),
                 Box::new(now_unix_seconds),
+                Box::new(ForwardPoolInspector::new(forwarder)),
             ));
             Ok(ocp_console_web::erase_console!(web))
         }
@@ -202,6 +204,7 @@ fn build_console(
                 web_config,
                 Box::new(secure_random_bytes),
                 Box::new(now_unix_seconds),
+                Box::new(ForwardPoolInspector::new(forwarder)),
             ));
             Ok(ocp_console_web::erase_console!(web))
         }

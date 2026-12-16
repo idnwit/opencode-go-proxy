@@ -8,6 +8,7 @@ edition.workspace = true
 ocp-console-usecases = { path = "../../../crates/console/usecases" }
 ocp-console-clerk = { path = "../../../crates/console/clerk" }
 ocp-kernel-accounts = { path = "../../../crates/kernel/accounts" }
+ocp-kernel-keypool = { path = "../../../crates/kernel/keypool" }
 ocp-kernel-metering = { path = "../../../crates/kernel/metering" }
 ocp-kernel-quota = { path = "../../../crates/kernel/quota" }
 ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
@@ -19,6 +20,5 @@ tokio = { version = "1.41", features = ["rt", "macros", "net", "sync"] }
 tracing = "0.1"
 
 [dev-dependencies]
-ocp-kernel-keypool = { path = "../../../crates/kernel/keypool" }
 ocp-storage-inmem = { path = "../../../crates/storage/inmem" }
 tower = { version = "0.5", features = ["util"] }

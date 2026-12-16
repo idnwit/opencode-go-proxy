@@ -2,19 +2,19 @@
 
 use crate::*;
 
-fn keys(names: &[&str]) -> Vec<KeyId> {
+pub(crate) fn keys(names: &[&str]) -> Vec<KeyId> {
     names.iter().map(|n| KeyId::new(*n)).collect()
 }
 
-fn pool3() -> KeyPool {
+pub(crate) fn pool3() -> KeyPool {
     KeyPool::new(keys(&["a", "b", "c"]))
 }
 
-fn session(name: &str) -> SessionId {
+pub(crate) fn session(name: &str) -> SessionId {
     SessionId::new(name)
 }
 
-fn select_key(pool: &mut KeyPool, sess: &str, now: u64) -> String {
+pub(crate) fn select_key(pool: &mut KeyPool, sess: &str, now: u64) -> String {
     pool.select(&session(sess), now)
         .expect("select")
         .key_id()

@@ -6,8 +6,8 @@ mod types;
 
 pub use machine::{KeyPool, METER_STALENESS_SECS};
 pub use types::{
-    FailureKind, KeyId, KeyLifecycle, KeyPoolError, KeySelection, KeyStatus, MeterSnapshot,
-    MeterStatus, SessionId, UpstreamMeters,
+    DisableReason, FailureKind, KeyId, KeyLifecycle, KeyPoolError, KeySelection, KeyStatus,
+    MeterSnapshot, MeterStatus, SessionId, UpstreamMeters,
 };
 
 /// Unix timestamp in seconds, supplied explicitly to keep the state machine deterministic.
@@ -30,3 +30,5 @@ pub const MAX_STICKY_SESSIONS: usize = 65_536;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_runtime;

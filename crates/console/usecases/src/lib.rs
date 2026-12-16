@@ -8,6 +8,10 @@ mod dashboard;
 #[cfg(test)]
 mod flow_tests;
 mod period;
+mod pool;
+mod pool_meters;
+#[cfg(test)]
+mod pool_tests;
 mod quota_view;
 mod requests;
 mod service;
@@ -23,6 +27,9 @@ pub use admin::{AdminFleetView, AdminMemberRow, AdminMemberView, FleetMemberRow}
 pub use admin_teams::{AdminTeamRow, AdminTeamView, TeamMemberRow};
 pub use dashboard::{DashboardView, DaySeriesRow, ModelRow, QuotaSourceRow, QuotaSummary, Totals};
 pub use period::Period;
+pub use pool::{
+    AdminPoolView, MeterCache, NullPoolRuntime, PoolKeyRow, PoolRuntime, mask_upstream_key,
+};
 pub use quota_view::{DimensionProgress, build_usage_totals, compose_virtual_quota};
 pub use requests::{HistoryPage, RequestFilters, RequestRow};
 pub use service::{ClockSource, ConsoleUseCases, RandomnessSource};

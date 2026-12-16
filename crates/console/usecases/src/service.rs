@@ -11,8 +11,9 @@ use ocp_upstream_contract::UpstreamClient;
 
 use crate::dashboard::{DashboardView, SCAN_LIMIT, assemble};
 use crate::period::Period;
+use crate::pool::{MeterCache, PoolRuntime};
 use crate::requests::{HistoryPage, RequestFilters, RequestRow, paginate};
-use crate::{ConsoleError, ConsoleIdentity, TokenCreation, TokenRow, admin, tokens};
+use crate::{ConsoleError, ConsoleIdentity, TokenCreation, TokenRow, admin, pool, tokens};
 
 /// Injected randomness source type: cryptographically secure in production.
 pub type RandomnessSource = Box<dyn Fn() -> [u8; 32] + Send + Sync>;
@@ -29,6 +30,8 @@ where
     upstream: U,
     randomness: RandomnessSource,
     clock: ClockSource,
+    pool: Box<dyn PoolRuntime>,
+    meters: MeterCache,
 }
 
 impl<S, U> ConsoleUseCases<S, U>
@@ -37,12 +40,24 @@ where
     U: UpstreamClient,
 {
     /// Creates console use cases from ports selected by the composition root.
-    pub fn new(storage: S, upstream: U, randomness: RandomnessSource, clock: ClockSource) -> Self {
+    ///
+    /// `pool` is the runtime key-pool handle wired to the forwarding owner;
+    /// meter poll results are cached in-process for
+    /// [`pool::METER_CACHE_TTL_SECS`](crate::pool) per key.
+    pub fn new(
+        storage: S,
+        upstream: U,
+        randomness: RandomnessSource,
+        clock: ClockSource,
+        pool: Box<dyn PoolRuntime>,
+    ) -> Self {
         Self {
             storage,
             upstream,
             randomness,
             clock,
+            pool,
+            meters: MeterCache::new(),
         }
     }
 
@@ -262,6 +277,89 @@ where
     ) -> Result<Option<crate::admin_teams::AdminTeamView>, ConsoleError> {
         require_admin(identity)?;
         crate::admin_teams::team_detail(self.storage(), team, self.now_unix()).await
+    }
+
+    /// Builds the admin key-pool view: runtime state, stored metadata, and
+    /// cached upstream meters; admin only.
+    ///
+    /// `docs/specs/console/06-key-pool.md` invariant: meter unavailability
+    /// never blocks pool management — poll failures degrade to `—` rows.
+    pub async fn admin_pool(
+        &self,
+        identity: &ConsoleIdentity,
+    ) -> Result<pool::AdminPoolView, ConsoleError> {
+        require_admin(identity)?;
+        pool::assemble(
+            self.storage(),
+            self.upstream(),
+            &*self.pool,
+            &self.meters,
+            self.now_unix(),
+        )
+        .await
+    }
+
+    /// Adds one upstream key at runtime; admin only.
+    ///
+    /// `docs/specs/console/06-key-pool.md` actions rule 1: shape-validated,
+    /// stored, and immediately active in the live pool — never rendered
+    /// again. Duplicate key material conflicts: one credential must not
+    /// double its round-robin weight through two entries.
+    pub async fn add_pool_key(
+        &self,
+        identity: &ConsoleIdentity,
+        secret: &str,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        let secret = secret.trim();
+        if !pool::valid_upstream_key_shape(secret) {
+            return Err(ConsoleError::InvalidInput);
+        }
+        let existing = self
+            .storage()
+            .list_upstream_keys()
+            .await
+            .map_err(|_| ConsoleError::Backend)?;
+        if existing.iter().any(|key| key.secret().expose() == secret) {
+            return Err(ConsoleError::Conflict);
+        }
+        let id =
+            ocp_kernel_keypool::KeyId::new(crate::tokens::opaque_id("ocuk_", &(self.randomness)()));
+        let record = ocp_storage_contract::StoredUpstreamKey::new(
+            id.clone(),
+            ocp_storage_contract::UpstreamKeySecret::new(secret.to_owned()),
+            true,
+            self.now_unix(),
+        );
+        self.storage()
+            .upsert_upstream_key(&record)
+            .await
+            .map_err(|_| ConsoleError::Backend)?;
+        self.pool.add_key(&id);
+        Ok(())
+    }
+
+    /// Applies operator enablement to one upstream key; admin only.
+    ///
+    /// Persistence is updated first, then the change propagates to the live
+    /// pool so a disabled key receives no new selections within one page
+    /// refresh cycle (`docs/specs/console/06-key-pool.md` invariant).
+    pub async fn set_pool_key_enabled(
+        &self,
+        identity: &ConsoleIdentity,
+        key: &ocp_kernel_keypool::KeyId,
+        enabled: bool,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        self.storage()
+            .set_upstream_key_enabled(key, enabled)
+            .await
+            .map_err(|error| match error {
+                ocp_storage_contract::StorageError::NotFound => ConsoleError::NotFound,
+                _ => ConsoleError::Backend,
+            })?;
+        self.pool.set_enabled(key, enabled);
+        Ok(())
     }
 
     /// Reads the live provider catalog for model choices in policy editors.

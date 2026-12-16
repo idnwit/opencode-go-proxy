@@ -8,8 +8,8 @@ Admin-only visibility and management of the upstream key pool, per `core/02-key-
 2. One row per upstream key: masked key (`oc_sk_` prefix plus last four), added date, state pill, sticky count, three quota-tier meters (rolling 5h, weekly, monthly) with percent and reset hint, actions.
 3. State pills: `active`; `cooldown` with remaining time; `disabled` with reason (manual or invalid credential). An active key whose rolling or monthly meter is rate-limited carries a secondary `rate-limited skip` pill.
 4. Meters come from the latest successful upstream `/v1/usage` poll per key; missing meters render as `—`, never as zero.
-5. Meter refresh is on page load with a short cache (`TBD:` exact TTL, leaning 60 s) — never one upstream call per row per view without bound.
-6. Cooldown countdowns are render-time values; the page refreshes via htmx polling (`TBD:` interval, leaning 30 s) rather than per-second live updates.
+5. Meter refresh is on page load with a 60-second per-key cache — never one upstream call per row per view without bound. Polls run with bounded concurrency (4 at a time); the upstream adapter enforces the meter-endpoint timeout.
+6. Cooldown countdowns are render-time values; the page refreshes via htmx polling every 30 seconds on the live region, plus an immediate refresh event after mutations, rather than per-second live updates.
 
 ## Actions
 
@@ -25,5 +25,4 @@ Admin-only visibility and management of the upstream key pool, per `core/02-key-
 
 ## Open questions
 
-- `TBD:` meter cache TTL and refresh strategy (on-view poll vs background polling loop).
 - `TBD:` key detail drawer (meter history, recent requests per key) — deferred from v1.

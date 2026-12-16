@@ -10,11 +10,12 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use ocp_console_usecases::{
-    AdminFleetView, AdminMemberRow, AdminMemberView, AdminTeamRow, AdminTeamView, ConsoleError,
-    ConsoleIdentity, DashboardView, HistoryPage, Period, RequestFilters, SessionToken,
-    SessionVerdict, TokenCreation, TokenRow,
+    AdminFleetView, AdminMemberRow, AdminMemberView, AdminPoolView, AdminTeamRow, AdminTeamView,
+    ConsoleError, ConsoleIdentity, DashboardView, HistoryPage, Period, RequestFilters,
+    SessionToken, SessionVerdict, TokenCreation, TokenRow,
 };
 use ocp_kernel_accounts::{DownstreamKeyId, TeamId, TokenName, UserId};
+use ocp_kernel_keypool::KeyId;
 use ocp_kernel_quota::QuotaPolicy;
 
 /// Boxed sendable future type used across the erased surface.
@@ -72,6 +73,17 @@ op!(
     (ConsoleIdentity, TeamId),
     Result<Option<AdminTeamView>, ConsoleError>
 );
+op!(PoolViewOp, ConsoleIdentity, Result<AdminPoolView, ConsoleError>);
+op!(
+    AddPoolKeyOp,
+    (ConsoleIdentity, String),
+    Result<(), ConsoleError>
+);
+op!(
+    SetPoolKeyEnabledOp,
+    (ConsoleIdentity, KeyId, bool),
+    Result<(), ConsoleError>
+);
 
 /// Object-safe console operations consumed by the HTTP transport: one erased
 /// closure per use case plus the injected clock read.
@@ -112,6 +124,12 @@ pub struct ConsoleOps {
     pub teams_list: TeamsListOp,
     /// Builds the admin team detail view.
     pub team_detail: TeamDetailOp,
+    /// Builds the admin key-pool view.
+    pub pool_view: PoolViewOp,
+    /// Adds one upstream key at runtime; admin only.
+    pub add_pool_key: AddPoolKeyOp,
+    /// Enables or disables one upstream key; admin only.
+    pub set_pool_key_enabled: SetPoolKeyEnabledOp,
     /// Reads the injected clock in unix seconds.
     pub now_unix: Arc<dyn Fn() -> u64 + Send + Sync>,
 }
@@ -295,6 +313,31 @@ macro_rules! erase_console {
                     Box::pin(
                         async move { web.usecases().admin_team_detail(&identity, &team).await },
                     )
+                })
+            },
+            pool_view: {
+                let web = ::std::sync::Arc::clone(&web);
+                ::std::sync::Arc::new(move |identity| {
+                    let web = ::std::sync::Arc::clone(&web);
+                    Box::pin(async move { web.usecases().admin_pool(&identity).await })
+                })
+            },
+            add_pool_key: {
+                let web = ::std::sync::Arc::clone(&web);
+                ::std::sync::Arc::new(move |(identity, secret)| {
+                    let web = ::std::sync::Arc::clone(&web);
+                    Box::pin(async move { web.usecases().add_pool_key(&identity, &secret).await })
+                })
+            },
+            set_pool_key_enabled: {
+                let web = ::std::sync::Arc::clone(&web);
+                ::std::sync::Arc::new(move |(identity, key, enabled)| {
+                    let web = ::std::sync::Arc::clone(&web);
+                    Box::pin(async move {
+                        web.usecases()
+                            .set_pool_key_enabled(&identity, &key, enabled)
+                            .await
+                    })
                 })
             },
             now_unix: {

@@ -13,6 +13,8 @@ ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
 ocp-storage-contract = { path = "../../../crates/storage/contract" }
 ocp-upstream-contract = { path = "../../../crates/upstream/contract" }
 
+futures-util = "0.3"
+
 [dev-dependencies]
 ocp-storage-inmem = { path = "../../../crates/storage/inmem" }
 tokio = { version = "1.41", features = ["macros", "rt-multi-thread"] }

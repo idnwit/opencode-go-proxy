@@ -1,0 +1,420 @@
+//! Key-pool assembly tests: fake pool runtime, spy meter fetcher, cache TTL.
+
+use std::sync::{Arc, Mutex};
+
+use ocp_kernel_accounts::{Role, UserId};
+use ocp_kernel_keypool::{
+    DisableReason, KeyId, KeyLifecycle, KeyStatus, MeterStatus, UnixSeconds, UpstreamMeters,
+};
+use ocp_storage_contract::{KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
+use ocp_storage_inmem::InMemoryStorage;
+use ocp_upstream_contract::{
+    ModelCatalog, UpstreamClient, UpstreamCredential, UpstreamError, UpstreamExchange,
+    UpstreamMeter, UpstreamRequest, UpstreamResponseHead, UpstreamUsage,
+};
+
+use crate::{
+    ClockSource, ConsoleIdentity, ConsoleUseCases, PoolRuntime, RandomnessSource, mask_upstream_key,
+};
+
+/// Fixed test time: 2024-02-15T12:00:00Z.
+const NOW: u64 = 1_708_099_200;
+
+struct NoopExchange;
+impl UpstreamExchange for NoopExchange {
+    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, UpstreamError> {
+        Ok(None)
+    }
+    async fn cancel(self) -> Result<(), UpstreamError> {
+        Ok(())
+    }
+}
+
+/// Spy meter fetcher: counts `usage()` calls and serves programmed meters
+/// (or a failure) per credential body.
+struct SpyUpstream {
+    calls: Arc<Mutex<Vec<String>>>,
+    fail: bool,
+}
+
+impl SpyUpstream {
+    fn metered(fail: bool) -> (Self, Arc<Mutex<Vec<String>>>) {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        (
+            Self {
+                calls: Arc::clone(&calls),
+                fail,
+            },
+            calls,
+        )
+    }
+}
+
+impl UpstreamClient for SpyUpstream {
+    type Exchange = NoopExchange;
+    async fn open_exchange(
+        &self,
+        _r: UpstreamRequest,
+        _c: &UpstreamCredential,
+    ) -> Result<(UpstreamResponseHead, Self::Exchange), UpstreamError> {
+        Err(UpstreamError::Unreachable)
+    }
+    async fn model_catalog(&self, _c: &UpstreamCredential) -> Result<ModelCatalog, UpstreamError> {
+        Ok(ModelCatalog::from_bytes(b"{}".to_vec()))
+    }
+    async fn usage(&self, credential: &UpstreamCredential) -> Result<UpstreamUsage, UpstreamError> {
+        self.calls
+            .lock()
+            .expect("spy lock")
+            .push(credential.expose().to_owned());
+        if self.fail {
+            return Err(UpstreamError::Unreachable);
+        }
+        Ok(UpstreamUsage::new(
+            Some(UpstreamMeter::new(false, 32, NOW + 7_200)),
+            Some(UpstreamMeter::new(false, 41, NOW + 3 * 86_400)),
+            Some(UpstreamMeter::new(true, 100, NOW + 12 * 86_400)),
+        ))
+    }
+}
+
+/// Fake runtime pool: programmed statuses, recorded mutations.
+struct FakePool {
+    statuses: Vec<KeyStatus>,
+    added: Arc<Mutex<Vec<KeyId>>>,
+    enabled: Arc<Mutex<Vec<(KeyId, bool)>>>,
+}
+
+type AddedSpy = Arc<Mutex<Vec<KeyId>>>;
+type EnabledSpy = Arc<Mutex<Vec<(KeyId, bool)>>>;
+
+impl FakePool {
+    fn new(statuses: Vec<KeyStatus>) -> (Self, AddedSpy, EnabledSpy) {
+        let added = Arc::new(Mutex::new(Vec::new()));
+        let enabled = Arc::new(Mutex::new(Vec::new()));
+        (
+            Self {
+                statuses,
+                added: Arc::clone(&added),
+                enabled: Arc::clone(&enabled),
+            },
+            added,
+            enabled,
+        )
+    }
+}
+
+impl PoolRuntime for FakePool {
+    fn statuses(&self, _now: UnixSeconds) -> Vec<KeyStatus> {
+        self.statuses.clone()
+    }
+    fn set_enabled(&self, key: &KeyId, enabled: bool) {
+        self.enabled
+            .lock()
+            .expect("spy lock")
+            .push((key.clone(), enabled));
+    }
+    fn add_key(&self, key: &KeyId) {
+        self.added.lock().expect("spy lock").push(key.clone());
+    }
+}
+
+fn admin() -> ConsoleIdentity {
+    ConsoleIdentity::new(UserId::new("admin-1"), Role::Admin, "sess".to_owned())
+}
+
+fn member() -> ConsoleIdentity {
+    ConsoleIdentity::new(UserId::new("user-1"), Role::Member, "sess".to_owned())
+}
+
+fn randomness() -> RandomnessSource {
+    let bytes = Arc::new(Mutex::new(0u8));
+    Box::new(move || {
+        let mut guard = bytes.lock().expect("test lock");
+        *guard = guard.wrapping_add(1);
+        let mut state = u64::from(*guard) | 1;
+        std::array::from_fn(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % 256) as u8
+        })
+    })
+}
+
+fn harness<U>(
+    storage: InMemoryStorage,
+    upstream: U,
+    pool: Box<dyn PoolRuntime>,
+) -> ConsoleUseCases<InMemoryStorage, U>
+where
+    U: UpstreamClient,
+{
+    let clock: ClockSource = Box::new(|| NOW);
+    ConsoleUseCases::new(storage, upstream, randomness(), clock, pool)
+}
+
+const KEY_A: &str = "oc_sk_aaaaaaaaaaaa0001";
+const KEY_B: &str = "oc_sk_bbbbbbbbbbbb0002";
+
+async fn seed_key(storage: &InMemoryStorage, id: &str, secret: &str) {
+    storage
+        .upsert_upstream_key(&StoredUpstreamKey::new(
+            KeyId::new(id),
+            UpstreamKeySecret::new(secret.to_owned()),
+            true,
+            NOW - 86_400,
+        ))
+        .await
+        .expect("seed key");
+}
+
+fn status(id: &str, lifecycle: KeyLifecycle, sticky: usize) -> KeyStatus {
+    KeyStatus::new(
+        KeyId::new(id),
+        lifecycle,
+        sticky,
+        UpstreamMeters::new(None, None, None),
+    )
+}
+
+#[tokio::test]
+async fn pool_assembly_joins_metadata_state_and_meters() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "k1", KEY_A).await;
+    let (upstream, calls) = SpyUpstream::metered(false);
+    let (pool, _, _) = FakePool::new(vec![status("k1", KeyLifecycle::Active, 7)]);
+    let usecases = harness(storage, upstream, Box::new(pool));
+
+    let view = usecases.admin_pool(&admin()).await.expect("pool view");
+    assert_eq!(view.total, 1, "case=one row");
+    assert_eq!(view.active, 1, "case=active count");
+    assert_eq!(view.sticky_total, 7, "case=sticky total");
+    let row = &view.rows[0];
+    assert_eq!(row.masked, mask_upstream_key(KEY_A), "case=masked form");
+    assert_eq!(row.sticky_sessions, 7, "case=sticky count");
+    assert_eq!(
+        row.rolling.as_ref().map(|m| m.percent()),
+        Some(32),
+        "case=rolling meter merged"
+    );
+    assert_eq!(
+        row.monthly.as_ref().map(|m| m.status()),
+        Some(MeterStatus::RateLimited),
+        "case=monthly meter merged"
+    );
+    assert!(row.rate_limited_skip, "case=monthly limited skips");
+    assert_eq!(calls.lock().expect("spy").len(), 1, "case=one poll per key");
+}
+
+#[tokio::test]
+async fn meter_cache_avoids_refetch_within_ttl() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "k1", KEY_A).await;
+    let (upstream, calls) = SpyUpstream::metered(false);
+    let (pool, _, _) = FakePool::new(vec![status("k1", KeyLifecycle::Active, 0)]);
+    let usecases = harness(storage, upstream, Box::new(pool));
+
+    usecases.admin_pool(&admin()).await.expect("first view");
+    usecases.admin_pool(&admin()).await.expect("second view");
+    assert_eq!(
+        calls.lock().expect("spy").len(),
+        1,
+        "case=second load within TTL does not refetch"
+    );
+}
+
+#[tokio::test]
+async fn failed_meter_poll_degrades_to_absent_meters() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "k1", KEY_A).await;
+    let (upstream, _calls) = SpyUpstream::metered(true);
+    let (pool, _, _) = FakePool::new(vec![status("k1", KeyLifecycle::Active, 0)]);
+    let usecases = harness(storage, upstream, Box::new(pool));
+
+    let view = usecases.admin_pool(&admin()).await.expect("pool view");
+    let row = &view.rows[0];
+    assert!(row.rolling.is_none(), "case=rolling absent not zero");
+    assert!(row.weekly.is_none(), "case=weekly absent not zero");
+    assert!(row.monthly.is_none(), "case=monthly absent not zero");
+    assert!(!row.rate_limited_skip, "case=no skip without meters");
+}
+
+#[tokio::test]
+async fn disabled_keys_are_not_polled() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "k1", KEY_A).await;
+    seed_key(&storage, "k2", KEY_B).await;
+    let (upstream, calls) = SpyUpstream::metered(false);
+    let disabled =
+        status("k2", KeyLifecycle::Disabled, 0).with_disabled_reason(Some(DisableReason::Manual));
+    let (pool, _, _) = FakePool::new(vec![status("k1", KeyLifecycle::Active, 0), disabled]);
+    let usecases = harness(storage, upstream, Box::new(pool));
+
+    let view = usecases.admin_pool(&admin()).await.expect("pool view");
+    assert_eq!(
+        calls.lock().expect("spy").len(),
+        1,
+        "case=only active polled"
+    );
+    assert_eq!(view.disabled, 1, "case=disabled count");
+    let row = view
+        .rows
+        .iter()
+        .find(|r| r.key_id.as_str() == "k2")
+        .expect("row");
+    assert_eq!(
+        row.disabled_reason,
+        Some(DisableReason::Manual),
+        "case=reason surfaces"
+    );
+}
+
+#[tokio::test]
+async fn cooldown_row_carries_remaining_time() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "k1", KEY_A).await;
+    let (upstream, _) = SpyUpstream::metered(false);
+    let cooling = status("k1", KeyLifecycle::Cooldown, 3).with_cooldown_until(Some(NOW + 192));
+    let (pool, _, _) = FakePool::new(vec![cooling]);
+    let usecases = harness(storage, upstream, Box::new(pool));
+
+    let view = usecases.admin_pool(&admin()).await.expect("pool view");
+    assert_eq!(view.cooldown, 1, "case=cooldown count");
+    assert_eq!(view.next_cooldown_in_secs, Some(192), "case=kpi countdown");
+    assert_eq!(
+        view.rows[0].cooldown_remaining_secs,
+        Some(192),
+        "case=row countdown"
+    );
+}
+
+#[test]
+fn masked_key_forms() {
+    assert_eq!(
+        mask_upstream_key("oc_sk_9f2abcdef1x7yz"),
+        "oc_sk_9f2a…x7yz",
+        "case=first four plus last four"
+    );
+    assert_eq!(
+        mask_upstream_key(KEY_A),
+        "oc_sk_aaaa…0001",
+        "case=boot key shape"
+    );
+    assert_eq!(mask_upstream_key("not-a-key"), "oc_sk_…", "case=bad prefix");
+}
+
+#[tokio::test]
+async fn add_pool_key_validates_stores_and_enters_runtime_pool() {
+    let storage = InMemoryStorage::new();
+    let (upstream, _) = SpyUpstream::metered(false);
+    let (pool, added, _) = FakePool::new(vec![]);
+    let usecases = harness(storage, upstream, Box::new(pool));
+
+    usecases
+        .add_pool_key(&admin(), KEY_A)
+        .await
+        .expect("add key");
+    let keys = usecases
+        .storage()
+        .list_upstream_keys()
+        .await
+        .expect("list keys");
+    assert_eq!(keys.len(), 1, "case=stored");
+    assert!(keys[0].enabled(), "case=stored enabled");
+    assert_eq!(added.lock().expect("spy").len(), 1, "case=runtime addition");
+    assert_eq!(
+        added.lock().expect("spy")[0],
+        keys[0].id().clone(),
+        "case=same id enters pool"
+    );
+}
+
+#[tokio::test]
+async fn add_pool_key_rejects_bad_shape_and_duplicates() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "k1", KEY_A).await;
+    let (upstream, _) = SpyUpstream::metered(false);
+    let (pool, added, _) = FakePool::new(vec![]);
+    let usecases = harness(storage, upstream, Box::new(pool));
+
+    for bad in [
+        "",
+        "oc_sk_short",
+        "ocpk_aaaaaaaaaaaaaaaa",
+        "oc_sk_has spaces xx",
+    ] {
+        let result = usecases.add_pool_key(&admin(), bad).await;
+        assert!(
+            matches!(result, Err(crate::ConsoleError::InvalidInput)),
+            "case=shape rejected: {bad}"
+        );
+    }
+    let result = usecases.add_pool_key(&admin(), KEY_A).await;
+    assert!(
+        matches!(result, Err(crate::ConsoleError::Conflict)),
+        "case=duplicate material rejected"
+    );
+    assert!(added.lock().expect("spy").is_empty(), "case=nothing added");
+}
+
+#[tokio::test]
+async fn set_pool_key_enabled_persists_then_propagates() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "k1", KEY_A).await;
+    let (upstream, _) = SpyUpstream::metered(false);
+    let (pool, _, enabled) = FakePool::new(vec![]);
+    let usecases = harness(storage, upstream, Box::new(pool));
+
+    usecases
+        .set_pool_key_enabled(&admin(), &KeyId::new("k1"), false)
+        .await
+        .expect("disable");
+    let keys = usecases.storage().list_upstream_keys().await.expect("list");
+    assert!(!keys[0].enabled(), "case=persisted disabled");
+    assert_eq!(
+        enabled.lock().expect("spy").as_slice(),
+        &[(KeyId::new("k1"), false)],
+        "case=runtime propagation"
+    );
+
+    let missing = usecases
+        .set_pool_key_enabled(&admin(), &KeyId::new("nope"), true)
+        .await;
+    assert!(
+        matches!(missing, Err(crate::ConsoleError::NotFound)),
+        "case=unknown key 404s"
+    );
+}
+
+#[tokio::test]
+async fn pool_operations_require_admin() {
+    let storage = InMemoryStorage::new();
+    let (upstream, _) = SpyUpstream::metered(false);
+    let (pool, _, _) = FakePool::new(vec![]);
+    let usecases = harness(storage, upstream, Box::new(pool));
+
+    assert!(
+        matches!(
+            usecases.admin_pool(&member()).await,
+            Err(crate::ConsoleError::Forbidden)
+        ),
+        "case=view forbidden"
+    );
+    assert!(
+        matches!(
+            usecases.add_pool_key(&member(), KEY_A).await,
+            Err(crate::ConsoleError::Forbidden)
+        ),
+        "case=add forbidden"
+    );
+    assert!(
+        matches!(
+            usecases
+                .set_pool_key_enabled(&member(), &KeyId::new("k1"), false)
+                .await,
+            Err(crate::ConsoleError::Forbidden)
+        ),
+        "case=enablement forbidden"
+    );
+}

@@ -426,3 +426,94 @@ async fn admin_views_reflect_seeded_pool_and_traffic() {
     .await;
     assert!(settled, "case=usage aggregates reflect the traffic");
 }
+
+#[tokio::test]
+async fn console_pool_flow_adds_masks_and_disables_keys() {
+    let rig = Rig::boot(&[VALID_KEY], vec![]).await;
+    let client = client();
+    // Provision the dev member so console routes resolve the admin identity.
+    let page = client
+        .get(format!("{}/", rig.console))
+        .send()
+        .await
+        .expect("dashboard response");
+    assert_eq!(page.status(), 200, "case=dashboard provisions dev member");
+
+    // Add a key through the console mutation.
+    let new_key = "oc_sk_e2ekey000000000001";
+    let added = client
+        .post(format!("{}/admin/pool/keys", rig.console))
+        .form(&[("key", new_key)])
+        .send()
+        .await
+        .expect("add key response");
+    assert_eq!(added.status(), 200, "case=console add key accepted");
+
+    // The pool page renders the masked form and never the material.
+    let page = client
+        .get(format!("{}/admin/pool", rig.console))
+        .send()
+        .await
+        .expect("pool page response");
+    assert_eq!(page.status(), 200, "case=pool page renders");
+    let body = page.text().await.expect("pool page body");
+    assert!(body.contains("oc_sk_e2ek…0001"), "case=masked form renders");
+    assert!(!body.contains(new_key), "case=key material never rendered");
+
+    // The runtime pool knows the new key: it appears in the machine admin
+    // pool status alongside the boot key.
+    let pool: serde_json::Value = client
+        .get(format!("{}/admin/pool", rig.edge))
+        .header("authorization", format!("Bearer {ADMIN_KEY}"))
+        .send()
+        .await
+        .expect("pool response")
+        .json()
+        .await
+        .expect("pool json");
+    let keys = pool["keys"].as_array().expect("keys array");
+    assert_eq!(keys.len(), 2, "case=boot key plus added key");
+    let added_key = keys
+        .iter()
+        .find(|k| k["id"].as_str() != Some("boot-key-1"))
+        .expect("added key present");
+    assert_eq!(
+        added_key["state"].as_str(),
+        Some("active"),
+        "case=added key enters pool active"
+    );
+    let added_id = added_key["id"].as_str().expect("id").to_owned();
+
+    // Disable it through the console; the runtime pool reflects the change
+    // without a restart.
+    let disabled = client
+        .post(format!(
+            "{}/admin/pool/keys/{added_id}/disable",
+            rig.console
+        ))
+        .send()
+        .await
+        .expect("disable response");
+    assert_eq!(disabled.status(), 200, "case=console disable accepted");
+
+    let pool: serde_json::Value = client
+        .get(format!("{}/admin/pool", rig.edge))
+        .header("authorization", format!("Bearer {ADMIN_KEY}"))
+        .send()
+        .await
+        .expect("pool response")
+        .json()
+        .await
+        .expect("pool json");
+    let key = pool["keys"]
+        .as_array()
+        .expect("keys array")
+        .iter()
+        .find(|k| k["id"].as_str() == Some(added_id.as_str()))
+        .expect("key still listed");
+    assert_eq!(
+        key["state"].as_str(),
+        Some("disabled"),
+        "case=inspector reflects disable"
+    );
+}

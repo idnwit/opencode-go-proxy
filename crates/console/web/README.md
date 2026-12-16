@@ -32,3 +32,12 @@ Page structure:
 - the requests page renders filter bar, histogram strip, and table skeleton
 - admin pages render fleet KPIs, rankings, member drill-down quota editor, and team semantics notes
 - quota editing through the HTTP surface updates the effective limit display
+
+Key pool page:
+
+- `/admin/pool` reproduces the design structure: KPI cards, state pills with cooldown countdowns and disable reasons, mini-meters with reset hints, the table note, and a Pool nav item
+- key material never renders beyond the masked form
+- the live region self-refreshes through a 30-second htmx poll and `poolkeyschanged` events
+- add-key validates shape (422) and duplicates (409), then raises the client refresh event
+- disable and enable posts return re-rendered row fragments with runtime propagation
+- all pool routes forbid members

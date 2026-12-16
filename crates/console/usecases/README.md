@@ -88,3 +88,14 @@ Admin flows:
 - admin endpoints forbid members with `console_forbidden`
 - team add/remove moves effective quota immediately, including remove-twice not-found
 - private policy editing round-trips through storage and requires admin
+
+Key pool:
+
+- pool assembly joins stored metadata, runtime state, and upstream meters into rows
+- meter polls cache per key for 60 seconds; a second load within the TTL does not refetch
+- failed meter polls degrade to absent meters, never fabricated zeros
+- disabled keys are not polled; cooldown rows carry remaining seconds
+- masked forms show the `oc_sk_` prefix with body fragments, never full material
+- add-key validates shape, rejects duplicate material, and propagates to the runtime pool
+- enablement persists first, then propagates to the runtime pool
+- every pool operation requires the admin role

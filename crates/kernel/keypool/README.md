@@ -25,3 +25,9 @@ Meters and status:
 - Fresh rate-limited meters exclude keys; stale meters and healthy meters do not.
 - Unknown-key operations return unknown-key errors; error codes remain stable.
 - Status reports lifecycle and live sticky-session counts.
+
+Runtime addition and operator detail:
+- Runtime-added keys enter the pool active and join round-robin immediately.
+- Duplicate key addition is rejected with a stable error code.
+- Added keys receive no traffic once disabled.
+- Statuses expose the disable reason (manual versus invalid credential) and the live cooldown expiry instant.

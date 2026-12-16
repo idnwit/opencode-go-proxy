@@ -77,7 +77,13 @@ fn harness() -> ConsoleUseCases<InMemoryStorage, NoopUpstream> {
         })
     });
     let clock: ClockSource = Box::new(|| NOW);
-    ConsoleUseCases::new(InMemoryStorage::new(), NoopUpstream, randomness, clock)
+    ConsoleUseCases::new(
+        InMemoryStorage::new(),
+        NoopUpstream,
+        randomness,
+        clock,
+        Box::new(crate::NullPoolRuntime),
+    )
 }
 
 /// Writes a minimal provisioned member record for membership-dependent tests.

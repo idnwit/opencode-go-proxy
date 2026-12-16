@@ -142,6 +142,15 @@ impl UpstreamMeters {
     }
 }
 
+/// Why a key is operator-ineligible.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DisableReason {
+    /// An operator disabled the key.
+    Manual,
+    /// Upstream rejected the credential itself (401 or 403).
+    InvalidCredential,
+}
+
 /// Why an upstream attempt failed before the first response byte.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FailureKind {
@@ -185,6 +194,8 @@ pub struct KeyStatus {
     lifecycle: KeyLifecycle,
     sticky_sessions: usize,
     meters: UpstreamMeters,
+    cooldown_until_unix: Option<UnixSeconds>,
+    disabled_reason: Option<DisableReason>,
 }
 
 impl KeyStatus {
@@ -200,7 +211,31 @@ impl KeyStatus {
             lifecycle,
             sticky_sessions,
             meters,
+            cooldown_until_unix: None,
+            disabled_reason: None,
         }
+    }
+
+    /// Attaches the cooldown expiry instant when the key is cooling.
+    pub fn with_cooldown_until(mut self, until: Option<UnixSeconds>) -> Self {
+        self.cooldown_until_unix = until;
+        self
+    }
+
+    /// Attaches the disable reason when the key is disabled.
+    pub fn with_disabled_reason(mut self, reason: Option<DisableReason>) -> Self {
+        self.disabled_reason = reason;
+        self
+    }
+
+    /// Returns the cooldown expiry instant when the key is cooling.
+    pub fn cooldown_until_unix(&self) -> Option<UnixSeconds> {
+        self.cooldown_until_unix
+    }
+
+    /// Returns why the key is disabled, when it is.
+    pub fn disabled_reason(&self) -> Option<DisableReason> {
+        self.disabled_reason
     }
 
     /// Returns the key id.
@@ -228,6 +263,8 @@ pub enum KeyPoolError {
     PoolExhausted,
     /// The named key is not configured.
     UnknownKey,
+    /// The key is already configured in the pool.
+    DuplicateKey,
 }
 
 impl KeyPoolError {
@@ -236,6 +273,7 @@ impl KeyPoolError {
         match self {
             Self::PoolExhausted => "pool_exhausted",
             Self::UnknownKey => "unknown_upstream_key",
+            Self::DuplicateKey => "duplicate_upstream_key",
         }
     }
 }
@@ -253,7 +291,7 @@ impl std::error::Error for KeyPoolError {}
 pub(crate) enum KeyState {
     Active,
     Cooldown { until: UnixSeconds },
-    Disabled,
+    Disabled { reason: DisableReason },
 }
 
 impl KeyState {
@@ -269,7 +307,7 @@ impl KeyState {
                     KeyLifecycle::Cooldown
                 }
             }
-            Self::Disabled => KeyLifecycle::Disabled,
+            Self::Disabled { .. } => KeyLifecycle::Disabled,
         }
     }
 }

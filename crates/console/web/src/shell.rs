@@ -47,6 +47,7 @@ pub(crate) enum Nav {
     AdminUsage,
     AdminMembers,
     AdminTeams,
+    AdminPool,
 }
 
 fn nav_item(active: Nav, item: Nav, href: &str, label: &str) -> String {
@@ -67,10 +68,12 @@ pub(crate) fn sidebar(active: Nav, email: &str, admin: bool) -> String {
       {}
       {}
       {}
+      {}
     </div>"#,
             nav_item(active, Nav::AdminUsage, "/admin/usage", "Usage"),
             nav_item(active, Nav::AdminMembers, "/admin/members", "Members"),
             nav_item(active, Nav::AdminTeams, "/admin/teams", "Teams"),
+            nav_item(active, Nav::AdminPool, "/admin/pool", "Pool"),
         )
     } else {
         String::new()

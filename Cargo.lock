@@ -743,6 +743,7 @@ dependencies = [
 name = "ocp-console-usecases"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "ocp-kernel-accounts",
  "ocp-kernel-keypool",
  "ocp-kernel-metering",
