@@ -4,7 +4,7 @@
 use axum::http::{Request, StatusCode};
 use tower::ServiceExt;
 
-use crate::testsupport::{VerdictKind, authed, body_string, get, harness};
+use crate::testsupport::{VerdictKind, authed, body_string, get, harness, harness_dev};
 
 #[tokio::test]
 async fn missing_session_redirects_to_sign_in() {
@@ -18,6 +18,32 @@ async fn missing_session_redirects_to_sign_in() {
         .unwrap_or_default()
         .to_owned();
     assert_eq!(location, "/sign-in", "case=sign-in target");
+}
+
+#[tokio::test]
+async fn dev_auth_mode_verifies_requests_without_cookie() {
+    // `docs/specs/console/01-identity.md` dev-mode rule 1: with dev auth the
+    // console treats every request as verified even when no `__session`
+    // cookie exists at all.
+    let router = harness_dev(VerdictKind::Member);
+    let response = router.oneshot(get("/")).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK, "case=dev dashboard");
+    let body = body_string(response).await;
+    assert!(
+        body.contains("an@example.com"),
+        "case=verified identity renders"
+    );
+}
+
+#[tokio::test]
+async fn non_dev_mode_still_redirects_without_cookie() {
+    let router = harness(VerdictKind::Member);
+    let response = router.oneshot(get("/")).await.expect("response");
+    assert_eq!(
+        response.status(),
+        StatusCode::SEE_OTHER,
+        "case=clerk mode unchanged"
+    );
 }
 
 #[tokio::test]

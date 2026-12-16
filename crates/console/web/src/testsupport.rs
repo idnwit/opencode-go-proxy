@@ -99,6 +99,15 @@ impl IdentityDirectory for ProgrammableVerifier {
 
 /// Builds the erased router over in-memory storage with a programmed verdict.
 pub(crate) fn harness(kind: VerdictKind) -> axum::Router {
+    harness_mode(kind, false)
+}
+
+/// Builds the harness with dev-auth mode enabled on the web configuration.
+pub(crate) fn harness_dev(kind: VerdictKind) -> axum::Router {
+    harness_mode(kind, true)
+}
+
+fn harness_mode(kind: VerdictKind, dev_auth: bool) -> axum::Router {
     let randomness: RandomnessSource = Box::new(|| {
         let mut state = 7u64;
         std::array::from_fn(|_| {
@@ -110,12 +119,13 @@ pub(crate) fn harness(kind: VerdictKind) -> axum::Router {
     });
     let clock: ClockSource = Box::new(|| NOW);
     let config = || {
-        WebConfig::new("127.0.0.1:0".to_owned(), "http://localhost:3000".to_owned())
+        let base = WebConfig::new("127.0.0.1:0".to_owned(), "http://localhost:3000".to_owned())
             .expect("valid config")
             .with_clerk(
                 "https://clerk.example.com",
                 "https://accounts.example.com/sign-in",
-            )
+            );
+        if dev_auth { base.with_dev_auth() } else { base }
     };
     let web = ConsoleWeb::new(
         InMemoryStorage::new(),

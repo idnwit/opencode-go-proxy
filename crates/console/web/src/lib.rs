@@ -29,6 +29,7 @@ pub struct WebConfig {
     public_base_url: String,
     clerk_frontend_api: String,
     sign_in_url: String,
+    dev_auth: bool,
 }
 
 impl WebConfig {
@@ -45,6 +46,7 @@ impl WebConfig {
             public_base_url: public_base_url.trim_end_matches('/').to_owned(),
             clerk_frontend_api: String::new(),
             sign_in_url: "/sign-in".to_owned(),
+            dev_auth: false,
         })
     }
 
@@ -53,6 +55,20 @@ impl WebConfig {
         self.clerk_frontend_api = frontend_api.trim_end_matches('/').to_owned();
         self.sign_in_url = sign_in_url.to_owned();
         self
+    }
+
+    /// Marks the console as dev-mode: requests without a session cookie are
+    /// still passed to the identity adapter, which in dev mode verifies every
+    /// request as the configured dev member
+    /// (`docs/specs/console/01-identity.md` dev-mode rule 1).
+    pub fn with_dev_auth(mut self) -> Self {
+        self.dev_auth = true;
+        self
+    }
+
+    /// Returns whether the console runs in dev-auth mode.
+    pub fn dev_auth(&self) -> bool {
+        self.dev_auth
     }
 
     /// Returns the bind address.

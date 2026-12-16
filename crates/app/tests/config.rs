@@ -1,10 +1,10 @@
 //! Config validation tables and secret-redaction proof.
 
 use ocp_app::{
-    AppConfig, ENV_ADMIN_KEYS, ENV_BOOTSTRAP_ADMIN_EMAILS, ENV_CLERK_BACKEND_API,
+    AppConfig, ConsoleAuth, ENV_ADMIN_KEYS, ENV_BOOTSTRAP_ADMIN_EMAILS, ENV_CLERK_BACKEND_API,
     ENV_CLERK_FRONTEND_API, ENV_CLERK_SECRET_KEY, ENV_CLERK_SIGN_IN_URL, ENV_CONSOLE_BIND,
-    ENV_EDGE_BIND, ENV_INJECT_INCLUDE_USAGE, ENV_PUBLIC_BASE_URL, ENV_UPSTREAM_BASE_URL,
-    ENV_UPSTREAM_KEYS,
+    ENV_DEV_AUTH_EMAIL, ENV_EDGE_BIND, ENV_INJECT_INCLUDE_USAGE, ENV_PUBLIC_BASE_URL,
+    ENV_UPSTREAM_BASE_URL, ENV_UPSTREAM_KEYS,
 };
 
 const UPSTREAM_KEY: &str = "oc_sk_testABC123456789";
@@ -189,6 +189,107 @@ fn comma_lists_reject_empty_entries() {
     );
     let error = parse(&pairs).expect_err("empty list item must fail");
     assert_eq!(error.detail(), "missing upstream keys");
+}
+
+/// Dev-mode pairs: drops every Clerk variable, keeps bootstrap admins.
+fn dev_pairs() -> Vec<(String, String)> {
+    let mut pairs = valid_pairs();
+    for key in [
+        ENV_CLERK_FRONTEND_API,
+        ENV_CLERK_BACKEND_API,
+        ENV_CLERK_SECRET_KEY,
+        ENV_CLERK_SIGN_IN_URL,
+    ] {
+        remove(&mut pairs, key);
+    }
+    pairs.push((ENV_DEV_AUTH_EMAIL.to_owned(), "dev@example.com".to_owned()));
+    pairs
+}
+
+#[test]
+fn dev_auth_only_config_loads() {
+    let config = parse(&dev_pairs()).expect("dev-only config is valid");
+    match config.auth() {
+        ConsoleAuth::Dev(dev) => {
+            assert_eq!(dev.email(), "dev@example.com", "case=dev email");
+            assert_eq!(
+                dev.bootstrap_admin_emails(),
+                &["admin@example.com".to_owned()],
+                "case=bootstrap admins still apply"
+            );
+        }
+        ConsoleAuth::Clerk(_) => panic!("case=dev mode must not resolve clerk"),
+    }
+    assert!(config.console_web().dev_auth(), "case=web config dev flag");
+}
+
+#[test]
+fn dev_auth_with_any_clerk_config_fails_closed() {
+    // `docs/specs/console/01-identity.md` dev-mode rule 3: combining dev auth
+    // with real Clerk config is a config error.
+    for (key, case) in [
+        (ENV_CLERK_FRONTEND_API, "frontend api"),
+        (ENV_CLERK_BACKEND_API, "backend api"),
+        (ENV_CLERK_SECRET_KEY, "secret key"),
+        (ENV_CLERK_SIGN_IN_URL, "sign-in url"),
+    ] {
+        let mut pairs = dev_pairs();
+        let value = match key {
+            ENV_CLERK_SECRET_KEY => CLERK_SECRET,
+            ENV_CLERK_SIGN_IN_URL => "https://clerk.example.test/sign-in",
+            _ => "https://clerk.example.test",
+        };
+        pairs.push((key.to_owned(), value.to_owned()));
+        let error = parse(&pairs).expect_err("dev+clerk must fail closed");
+        assert_eq!(
+            error.detail(),
+            "dev auth conflicts with clerk config",
+            "case={case}"
+        );
+    }
+    // The full Clerk set is equally invalid.
+    let mut pairs = valid_pairs();
+    pairs.push((ENV_DEV_AUTH_EMAIL.to_owned(), "dev@example.com".to_owned()));
+    let error = parse(&pairs).expect_err("dev+full clerk must fail");
+    assert_eq!(error.detail(), "dev auth conflicts with clerk config");
+}
+
+#[test]
+fn dev_auth_validation_matrix() {
+    let cases = [
+        ("", "missing clerk frontend api", "empty means absent"),
+        ("not-an-email", "invalid dev auth email", "malformed email"),
+        ("dev@example.com", "", "valid email loads"),
+    ];
+    for (email, detail, case) in cases {
+        let mut pairs = dev_pairs();
+        replace(&mut pairs, ENV_DEV_AUTH_EMAIL, email);
+        let result = parse(&pairs);
+        if detail.is_empty() {
+            assert!(result.is_ok(), "case={case}");
+        } else {
+            assert_eq!(
+                result.expect_err("must fail").detail(),
+                detail,
+                "case={case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn neither_dev_auth_nor_clerk_fails_closed() {
+    let mut pairs = valid_pairs();
+    for key in [
+        ENV_CLERK_FRONTEND_API,
+        ENV_CLERK_BACKEND_API,
+        ENV_CLERK_SECRET_KEY,
+        ENV_CLERK_SIGN_IN_URL,
+    ] {
+        remove(&mut pairs, key);
+    }
+    let error = parse(&pairs).expect_err("no identity config must fail");
+    assert_eq!(error.detail(), "missing clerk frontend api");
 }
 
 #[test]

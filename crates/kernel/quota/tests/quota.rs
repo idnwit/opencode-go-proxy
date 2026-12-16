@@ -356,3 +356,22 @@ fn virtual_quota_iteration_is_deterministic() {
     sorted.sort();
     assert_eq!(order, sorted, "BTreeMap iteration must be sorted");
 }
+
+#[test]
+fn dimension_wire_keys_match_quota_policy_serialization() {
+    let cases = [
+        (Dimension::TokensTotal, "tokens.total"),
+        (Dimension::CostTotal, "cost.total"),
+        (
+            Dimension::TokensModel(model("muse-large")),
+            "tokens.models.muse-large",
+        ),
+        (
+            Dimension::CostModel(model("muse-large")),
+            "cost.models.muse-large",
+        ),
+    ];
+    for (dimension, want) in cases {
+        assert_eq!(dimension.wire_key(), want, "case={want}");
+    }
+}
