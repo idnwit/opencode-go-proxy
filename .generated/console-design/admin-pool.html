@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Key pool · opencode-go-proxy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="components.css">
+</head>
+<body>
+<div class="app-shell">
+<aside class="sidebar" aria-label="Console navigation">
+  <div class="wordmark">opencode-go-proxy</div>
+  <nav class="nav">
+    <div class="nav-section">
+      <div class="nav-label">Personal</div>
+      <a class="nav-item" href="index.html">Dashboard</a>
+      <a class="nav-item" href="tokens.html">Tokens</a>
+      <a class="nav-item" href="requests.html">Requests</a>
+    </div>
+    <div class="nav-section">
+      <div class="nav-label">Admin</div>
+      <a class="nav-item" href="admin-usage.html">Usage</a>
+      <a class="nav-item" href="admin-members.html">Members</a>
+      <a class="nav-item" href="admin-teams.html">Teams</a>
+      <a class="nav-item active" href="admin-pool.html">Pool</a>
+    </div>
+  </nav>
+  <div class="sidebar-user">
+    <div class="email">giang@company.com</div>
+    <a href="#" hx-post="/logout" hx-target="body">Sign out</a>
+  </div>
+</aside>
+<main class="content">
+  <div class="page">
+
+    <header class="title-row">
+      <h1>Key pool</h1>
+      <button class="btn btn-primary" type="button" hx-get="/admin/pool/keys/new" hx-target="#modal-root" aria-label="Add upstream key">Add key</button>
+    </header>
+    <section class="kpi-row" aria-label="Pool summary">
+      <article class="stat-card"><div class="stat-label">Active keys</div><div><span class="stat-value">7</span></div><div class="stat-sub">of 10 in pool</div></article>
+      <article class="stat-card warn-accent"><div class="stat-label">Cooldown</div><div><span class="stat-value">1</span></div><div class="stat-sub">next expiry in 3m12s</div></article>
+      <article class="stat-card"><div class="stat-label">Disabled</div><div><span class="stat-value">2</span></div><div class="stat-sub">1 invalid credential · 1 manual</div></article>
+      <article class="stat-card"><div class="stat-label">Sessions sticky</div><div><span class="stat-value">214</span></div><div class="stat-sub">bound to a pool key</div></article>
+    </section>
+    <section class="panel table-panel">
+      <div class="table-scroll"><table class="data-table">
+        <thead><tr><th>Key</th><th>State</th><th class="num">Sticky</th><th>Rolling 5h</th><th>Weekly</th><th>Monthly</th><th aria-label="Actions"></th></tr></thead>
+        <tbody><tr>
+  <td><div class="mono">oc_sk_9f2a…x7</div><div class="month-tokens">added Mar 2</div></td>
+  <td><span class="pill pill-ok">active</span></td>
+  <td class="num">41</td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:32%"></span></div><span class="month-percent">32%</span></div><div class="month-tokens">rst 2h</div></td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:41%"></span></div><span class="month-percent">41%</span></div><div class="month-tokens">rst 3d</div></td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:38%"></span></div><span class="month-percent">38%</span></div><div class="month-tokens">rst 12d</div></td>
+  <td><button class="btn-text" type="button" hx-post="/admin/pool/keys/oc_sk_9f2a/disable" hx-target="closest tr" hx-confirm="Disable this key? Sticky sessions will be re-bound." aria-label="Disable key oc_sk_9f2a…x7">disable</button></td>
+</tr>
+<tr>
+  <td><div class="mono">oc_sk_44bd…m2</div><div class="month-tokens">added Feb 24</div></td>
+  <td><span class="pill pill-ok">active</span></td>
+  <td class="num">36</td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:51%"></span></div><span class="month-percent">51%</span></div><div class="month-tokens">rst 1h</div></td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:48%"></span></div><span class="month-percent">48%</span></div><div class="month-tokens">rst 3d</div></td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:44%"></span></div><span class="month-percent">44%</span></div><div class="month-tokens">rst 12d</div></td>
+  <td><button class="btn-text" type="button" hx-post="/admin/pool/keys/oc_sk_44bd/disable" hx-target="closest tr" hx-confirm="Disable this key? Sticky sessions will be re-bound." aria-label="Disable key oc_sk_44bd…m2">disable</button></td>
+</tr>
+<tr>
+  <td><div class="mono">oc_sk_7e11…q9</div><div class="month-tokens">added Feb 24</div></td>
+  <td><span class="pill pill-ok">active</span></td>
+  <td class="num">28</td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:12%"></span></div><span class="month-percent">12%</span></div><div class="month-tokens">rst 4h</div></td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:23%"></span></div><span class="month-percent">23%</span></div><div class="month-tokens">rst 4d</div></td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:27%"></span></div><span class="month-percent">27%</span></div><div class="month-tokens">rst 12d</div></td>
+  <td><button class="btn-text" type="button" hx-post="/admin/pool/keys/oc_sk_7e11/disable" hx-target="closest tr" hx-confirm="Disable this key? Sticky sessions will be re-bound." aria-label="Disable key oc_sk_7e11…q9">disable</button></td>
+</tr>
+<tr>
+  <td><div class="mono">oc_sk_c308…z4</div><div class="month-tokens">added Feb 11</div></td>
+  <td><span class="pill pill-ok">active</span></td>
+  <td class="num">33</td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:63%"></span></div><span class="month-percent">63%</span></div><div class="month-tokens">rst 2h</div></td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:58%"></span></div><span class="month-percent">58%</span></div><div class="month-tokens">rst 3d</div></td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:61%"></span></div><span class="month-percent">61%</span></div><div class="month-tokens">rst 12d</div></td>
+  <td><button class="btn-text" type="button" hx-post="/admin/pool/keys/oc_sk_c308/disable" hx-target="closest tr" hx-confirm="Disable this key? Sticky sessions will be re-bound." aria-label="Disable key oc_sk_c308…z4">disable</button></td>
+</tr>
+<tr>
+  <td><div class="mono">oc_sk_5f77…b1</div><div class="month-tokens">added Feb 11</div></td>
+  <td><span class="pill pill-ok">active</span> <span class="pill pill-dim">rate-limited skip</span></td>
+  <td class="num">52</td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:74%"></span></div><span class="month-percent">74%</span></div><div class="month-tokens">rst 1h</div></td>
+  <td><div class="month-top"><div class="mini-meter warn" style="width:90px"><span style="width:96%"></span></div><span class="month-percent">96%</span></div><div class="month-tokens">rst 2d</div></td>
+  <td><div class="month-top"><div class="mini-meter err" style="width:90px"><span style="width:100%"></span></div><span class="month-percent">100%</span></div><div class="month-tokens">rst 12d</div></td>
+  <td><button class="btn-text" type="button" hx-post="/admin/pool/keys/oc_sk_5f77/disable" hx-target="closest tr" hx-confirm="Disable this key? Sticky sessions will be re-bound." aria-label="Disable key oc_sk_5f77…b1">disable</button></td>
+</tr>
+<tr>
+  <td><div class="mono">oc_sk_1a9e…d5</div><div class="month-tokens">added Feb 11</div></td>
+  <td><span class="pill pill-warn">cooldown 3m12s</span></td>
+  <td class="num">8</td>
+  <td><div class="month-top"><div class="mini-meter warn" style="width:90px"><span style="width:87%"></span></div><span class="month-percent">87%</span></div><div class="month-tokens">rst 3h</div></td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:66%"></span></div><span class="month-percent">66%</span></div><div class="month-tokens">rst 3d</div></td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:55%"></span></div><span class="month-percent">55%</span></div><div class="month-tokens">rst 12d</div></td>
+  <td><button class="btn-text" type="button" hx-post="/admin/pool/keys/oc_sk_1a9e/disable" hx-target="closest tr" hx-confirm="Disable this key? Sticky sessions will be re-bound." aria-label="Disable key oc_sk_1a9e…d5">disable</button></td>
+</tr>
+<tr class="dimmed">
+  <td><div class="mono">oc_sk_82c4…h0</div><div class="month-tokens">added Jan 30</div></td>
+  <td><span class="pill pill-err">disabled</span><div class="month-tokens">invalid credential</div></td>
+  <td class="num">0</td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:0%"></span></div><span class="month-percent">—</span></div><div class="month-tokens">rst —</div></td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:0%"></span></div><span class="month-percent">—</span></div><div class="month-tokens">rst —</div></td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:0%"></span></div><span class="month-percent">—</span></div><div class="month-tokens">rst —</div></td>
+  <td><button class="btn-text" type="button" hx-post="/admin/pool/keys/oc_sk_82c4/enable" hx-target="closest tr" aria-label="Enable key oc_sk_82c4…h0">enable</button></td>
+</tr>
+<tr class="dimmed">
+  <td><div class="mono">oc_sk_6b33…n8</div><div class="month-tokens">added Jan 30</div></td>
+  <td><span class="pill pill-dim">disabled</span><div class="month-tokens">manual</div></td>
+  <td class="num">16</td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:22%"></span></div><span class="month-percent">22%</span></div><div class="month-tokens">rst 2h</div></td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:31%"></span></div><span class="month-percent">31%</span></div><div class="month-tokens">rst 3d</div></td>
+  <td><div class="month-top"><div class="mini-meter" style="width:90px"><span style="width:35%"></span></div><span class="month-percent">35%</span></div><div class="month-tokens">rst 12d</div></td>
+  <td><button class="btn-text" type="button" hx-post="/admin/pool/keys/oc_sk_6b33/enable" hx-target="closest tr" aria-label="Enable key oc_sk_6b33…n8">enable</button></td>
+</tr></tbody>
+      </table></div>
+    </section>
+    <p class="table-note">Selection is sticky-session first, then round-robin skipping keys whose rolling or monthly meter is rate-limited. Cooldowns expire automatically.</p>
+
+  </div>
+</main>
+</div>
+<div class="modal-static-backdrop" aria-hidden="true"></div>
+<dialog class="modal" open aria-modal="true" aria-labelledby="add-key-title" id="modal-root">
+  <div class="modal-inner">
+    <h2 class="modal-title" id="add-key-title">Add upstream key</h2>
+    <p class="modal-help">Paste an opencode-go upstream key. It enters the pool as active immediately.</p>
+    <form hx-post="/admin/pool/keys" hx-target="closest dialog">
+      <input class="inline-input mono" type="text" name="key" placeholder="oc_sk_…" aria-label="Upstream key" autocomplete="off" spellcheck="false" style="width:100%;height:32px;margin-bottom:10px">
+      <p class="modal-help" style="margin-bottom:15px">The key is stored in the proxy storage and never shown again.</p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" type="button" data-close-dialog>Cancel</button>
+        <button class="btn btn-primary" type="submit">Add key</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+<script>
+document.addEventListener('click', async (event) => {
+  const copyButton = event.target.closest('[data-copy]');
+  if (copyButton) {
+    const text = copyButton.getAttribute('data-copy');
+    try { await navigator.clipboard.writeText(text); } catch (_) {
+      const input = document.createElement('textarea');
+      input.value = text; document.body.appendChild(input); input.select();
+      document.execCommand('copy'); input.remove();
+    }
+    copyButton.classList.add('copied');
+    const old = copyButton.textContent;
+    copyButton.textContent = 'copied';
+    setTimeout(() => { copyButton.classList.remove('copied'); copyButton.textContent = old; }, 1200);
+  }
+  const dialogClose = event.target.closest('[data-close-dialog]');
+  if (dialogClose) dialogClose.closest('dialog').close();
+  if (event.target.matches('dialog')) event.target.close();
+  if (event.target.closest('[data-close-drawer]') || event.target.classList.contains('drawer-backdrop')) {
+    document.querySelector('.detail-drawer')?.remove();
+    document.querySelector('.drawer-backdrop')?.remove();
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  document.querySelector('dialog[open]')?.close();
+  document.querySelector('.detail-drawer')?.remove();
+  document.querySelector('.drawer-backdrop')?.remove();
+});
+</script>
+</body>
+</html>
