@@ -88,8 +88,16 @@ fn run_cli_blocking(
     let stdout = fs::File::create(&stdout_path).expect("stdout log");
     let stderr = fs::File::create(&stderr_path).expect("stderr log");
     let mut command = Command::new(program);
+    // Scrub the inherited environment so developer machine provider
+    // credentials or config variables can never leak into the CLI under
+    // test; only a minimal deterministic base plus explicit test envs.
+    let inherited_path = std::env::var("PATH").unwrap_or_default();
     command
         .args(args)
+        .env_clear()
+        .env("PATH", inherited_path)
+        .env("HOME", dir)
+        .env("TERM", "dumb")
         .envs(envs)
         .current_dir(dir)
         .env("NO_PROXY", "127.0.0.1,localhost")
