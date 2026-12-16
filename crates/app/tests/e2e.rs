@@ -156,6 +156,32 @@ async fn proxy_flow_roundtrip_streams_and_meters() {
 }
 
 #[tokio::test]
+async fn inference_query_string_passes_through_upstream() {
+    let rig = Rig::boot(&[VALID_KEY], vec![]).await;
+    let client = client();
+    let token = rig.provision_inference(&client).await;
+
+    let response = client
+        .post(format!("{}/anthropic/v1/messages?beta=true", rig.edge))
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(inference_body(true))
+        .send()
+        .await
+        .expect("query inference response");
+    assert_eq!(response.status(), 200, "case=query request opens");
+    let _ = response.text().await;
+
+    let captures = rig.fake.captures();
+    assert!(
+        captures
+            .iter()
+            .any(|capture| capture.path == "/anthropic/v1/messages?beta=true"),
+        "case=query string reaches upstream unchanged: {captures:?}"
+    );
+}
+
+#[tokio::test]
 async fn quota_enforcement_rejects_with_dimension_naming_envelope() {
     let rig = Rig::boot(&[VALID_KEY], vec![]).await;
     let client = client();

@@ -14,7 +14,7 @@ Abstract: The proxy exposes three pass-through protocol families so existing cod
 | OpenAI Chat Completions | `POST /openai/v1/chat/completions` | Pi, Hermes, generic tooling |
 | Model catalog | `GET /openai/v1/models` | any client discovery |
 
-1. Every inference path forwards to the same path suffix on the upstream Go base URL. See `../providers/01-opencode-go.md`.
+1. Every inference path forwards to the same path suffix on the upstream Go base URL. The query string is part of that suffix and forwards unchanged. See `../providers/01-opencode-go.md`.
 2. Any other path returns `404` without contacting upstream.
 3. The catalog response may be cached for at most 300 seconds.
 

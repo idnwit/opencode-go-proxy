@@ -89,9 +89,16 @@ async fn inference(
     };
     let session = header_value(&headers, "x-opencode-session");
     let pass_headers = pass_through_headers(&headers);
+    // The request target includes the query string. Real clients use it —
+    // Claude Code calls `/v1/messages?beta=true` — and pass-through means the
+    // upstream observes the same target suffix, not just the bare path.
+    let target = uri
+        .path_and_query()
+        .map(|target| target.as_str().to_owned())
+        .unwrap_or_else(|| uri.path().to_owned());
     let request = match InferenceRequest::new(
         protocol,
-        uri.path().to_owned(),
+        target,
         pass_headers,
         body.to_vec(),
         DownstreamCredential::new(credential),

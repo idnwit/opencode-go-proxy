@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 
@@ -59,6 +59,8 @@ pub const OUTPUT_TOKENS: u64 = 5;
 pub const COST_LEXEME: &str = "0.0015";
 /// Fixed cost in integer micro-USD after normalization.
 pub const COST_MICRO_USD: u64 = 1500;
+
+const TOTAL_TOKENS: u64 = INPUT_TOKENS + OUTPUT_TOKENS;
 
 impl FakeUpstream {
     /// Spawns the fake with a per-key behavior table; keys absent from the
@@ -186,10 +188,15 @@ fn anthropic_json(model: &str) -> String {
 
 async fn anthropic_messages(
     State(state): State<Arc<FakeState>>,
+    uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    capture(&state, "POST", "/anthropic/v1/messages", &headers, &body);
+    let target = uri
+        .path_and_query()
+        .map(|target| target.as_str())
+        .unwrap_or_else(|| uri.path());
+    capture(&state, "POST", target, &headers, &body);
     if let Some(injected) = injected(&state, &headers) {
         return injected;
     }
@@ -202,18 +209,26 @@ async fn anthropic_messages(
 }
 
 fn responses_sse(model: &str) -> String {
+    // Codex rejects a bare `response.output_text.delta` with
+    // "OutputTextDelta without active item"; the fake therefore emits the
+    // item/part lifecycle a real Responses server sends around the delta.
     let ext = opencode_extension();
     format!(
-        "event: response.created\ndata: {{\"type\":\"response.created\",\"response\":{{\"id\":\"resp_fake02\",\"object\":\"response\",\"model\":\"{model}\",\"status\":\"in_progress\"}}}}\n\nevent: response.output_text.delta\ndata: {{\"type\":\"response.output_text.delta\",\"item_id\":\"item_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"hello\"}}\n\nevent: response.completed\ndata: {{\"type\":\"response.completed\",\"response\":{{\"id\":\"resp_fake02\",\"object\":\"response\",\"model\":\"{model}\",\"status\":\"completed\",\"usage\":{{\"input_tokens\":{INPUT_TOKENS},\"output_tokens\":{OUTPUT_TOKENS},\"total_tokens\":{INPUT_TOKENS},{ext}}}}}}}\n\n"
+        "event: response.created\ndata: {{\"type\":\"response.created\",\"response\":{{\"id\":\"resp_fake02\",\"object\":\"response\",\"model\":\"{model}\",\"status\":\"in_progress\",\"output\":[]}}}}\n\nevent: response.output_item.added\ndata: {{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{{\"id\":\"item_1\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}}}\n\nevent: response.content_part.added\ndata: {{\"type\":\"response.content_part.added\",\"item_id\":\"item_1\",\"output_index\":0,\"content_index\":0,\"part\":{{\"type\":\"output_text\",\"text\":\"\"}}}}\n\nevent: response.output_text.delta\ndata: {{\"type\":\"response.output_text.delta\",\"item_id\":\"item_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"hello\"}}\n\nevent: response.output_text.done\ndata: {{\"type\":\"response.output_text.done\",\"item_id\":\"item_1\",\"output_index\":0,\"content_index\":0,\"text\":\"hello\"}}\n\nevent: response.content_part.done\ndata: {{\"type\":\"response.content_part.done\",\"item_id\":\"item_1\",\"output_index\":0,\"content_index\":0,\"part\":{{\"type\":\"output_text\",\"text\":\"hello\"}}}}\n\nevent: response.output_item.done\ndata: {{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{{\"id\":\"item_1\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{{\"type\":\"output_text\",\"text\":\"hello\"}}]}}}}\n\nevent: response.completed\ndata: {{\"type\":\"response.completed\",\"response\":{{\"id\":\"resp_fake02\",\"object\":\"response\",\"model\":\"{model}\",\"status\":\"completed\",\"output\":[{{\"id\":\"item_1\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{{\"type\":\"output_text\",\"text\":\"hello\"}}]}}],\"usage\":{{\"input_tokens\":{INPUT_TOKENS},\"output_tokens\":{OUTPUT_TOKENS},\"total_tokens\":{TOTAL_TOKENS},{ext}}}}}}}\n\n"
     )
 }
 
 async fn openai_responses(
     State(state): State<Arc<FakeState>>,
+    uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    capture(&state, "POST", "/openai/v1/responses", &headers, &body);
+    let target = uri
+        .path_and_query()
+        .map(|target| target.as_str())
+        .unwrap_or_else(|| uri.path());
+    capture(&state, "POST", target, &headers, &body);
     if let Some(injected) = injected(&state, &headers) {
         return injected;
     }
@@ -223,7 +238,7 @@ async fn openai_responses(
     } else {
         let ext = opencode_extension();
         json(format!(
-            r#"{{"id":"resp_fake02","object":"response","model":"{model}","status":"completed","output_text":"hello","usage":{{"input_tokens":{INPUT_TOKENS},"output_tokens":{OUTPUT_TOKENS},"total_tokens":17,{ext}}}}}"#
+            r#"{{"id":"resp_fake02","object":"response","created_at":1766000000,"model":"{model}","status":"completed","output":[{{"id":"item_1","type":"message","status":"completed","role":"assistant","content":[{{"type":"output_text","text":"hello","annotations":[]}}]}}],"output_text":"hello","usage":{{"input_tokens":{INPUT_TOKENS},"output_tokens":{OUTPUT_TOKENS},"total_tokens":{TOTAL_TOKENS},{ext}}}}}"#
         ))
     }
 }
@@ -240,23 +255,22 @@ fn chat_completions_sse(model: &str) -> String {
         "data: {{\"id\":\"chatcmpl-fake03\",\"object\":\"chat.completion.chunk\",\"created\":1766000000,\"model\":\"{model}\",\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"stop\"}}],\"usage\":null}}\n\n"
     );
     let usage = format!(
-        "data: {{\"id\":\"chatcmpl-fake03\",\"object\":\"chat.completion.chunk\",\"created\":1766000000,\"model\":\"{model}\",\"choices\":[],\"usage\":{{\"prompt_tokens\":{INPUT_TOKENS},\"completion_tokens\":{OUTPUT_TOKENS},\"total_tokens\":{INPUT_TOKENS},{ext}}}}}\n\ndata: [DONE]\n\n"
+        "data: {{\"id\":\"chatcmpl-fake03\",\"object\":\"chat.completion.chunk\",\"created\":1766000000,\"model\":\"{model}\",\"choices\":[],\"usage\":{{\"prompt_tokens\":{INPUT_TOKENS},\"completion_tokens\":{OUTPUT_TOKENS},\"total_tokens\":{TOTAL_TOKENS},{ext}}}}}\n\ndata: [DONE]\n\n"
     );
     format!("{head}{delta}{stop}{usage}")
 }
 
 async fn chat_completions(
     State(state): State<Arc<FakeState>>,
+    uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    capture(
-        &state,
-        "POST",
-        "/openai/v1/chat/completions",
-        &headers,
-        &body,
-    );
+    let target = uri
+        .path_and_query()
+        .map(|target| target.as_str())
+        .unwrap_or_else(|| uri.path());
+    capture(&state, "POST", target, &headers, &body);
     if let Some(injected) = injected(&state, &headers) {
         return injected;
     }
