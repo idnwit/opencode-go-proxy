@@ -28,6 +28,7 @@ pub type SharedRandomness = Arc<dyn Fn() -> [u8; 32] + Send + Sync>;
 pub struct AccountServiceConfig {
     service_token: ServiceToken,
     admin_keys: Vec<String>,
+    bootstrap_admin_emails: Vec<String>,
 }
 
 impl AccountServiceConfig {
@@ -41,7 +42,25 @@ impl AccountServiceConfig {
         Self {
             service_token,
             admin_keys,
+            bootstrap_admin_emails: Vec::new(),
         }
+    }
+
+    /// Sets the bootstrap admin emails used at member provisioning.
+    ///
+    /// First-sign-in provisioning resolves the initial role server-side
+    /// (`docs/specs/console/01-identity.md` bootstrap rule): a provisioned
+    /// member whose email is listed enters as admin, every other as member.
+    /// The role never arrives from the console client — the trusted-member
+    /// channel authenticates identity, never privilege.
+    pub fn with_bootstrap_admins(mut self, emails: Vec<String>) -> Self {
+        self.bootstrap_admin_emails = emails;
+        self
+    }
+
+    /// Returns the bootstrap admin emails.
+    pub fn bootstrap_admin_emails(&self) -> &[String] {
+        &self.bootstrap_admin_emails
     }
 
     /// Returns the inter-service token.

@@ -74,6 +74,8 @@ sequenceDiagram
 1. The console is server-rendered; it needs no public API of its own and there is no separate member API. Console data flows go through internal service endpoints `/internal/console/` scoped by use case, authenticated with the service credential plus the verified member identity in a trusted-header form. v1 mechanism: the static bearer service token plus the `x-ocp-member` header over loopback or TLS; the member role is always resolved from the stored member record, never from the header, so a forged header cannot escalate privileges.
 2. The machine admin API surface is `05-admin-api.md`, unchanged in shape and unchanged in auth: machine keys only, for automation. Console admin screens do not use it; they use the internal console endpoints with role checks on the verified identity.
 3. Internal console endpoints are an internal contract, not a public API: they may change shape whenever the console and account service deploy together.
+4. First-sign-in provisioning crosses `POST /internal/console/provision`: the console forwards the verified identity profile (subject, email, display name) of the member it authenticated. The account service resolves the initial role server-side from its own configured bootstrap admin emails — the role never arrives from the client, because the trusted-header channel authenticates identity, never privilege. An existing member is never mutated by provisioning; the stored role wins forever.
+5. The account service holds no identity-provider directory and no upstream provider client: profile data arrives with the provision call, and pool meter rendering derives from last-known sync state. Endpoints whose assembly needs a live provider read are deferred until that state is renderable.
 
 ## Versioning
 

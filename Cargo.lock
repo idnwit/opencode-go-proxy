@@ -726,6 +726,7 @@ dependencies = [
  "axum",
  "futures-util",
  "getrandom 0.2.17",
+ "ocp-account",
  "ocp-console-clerk",
  "ocp-console-usecases",
  "ocp-console-web",
@@ -884,12 +885,14 @@ name = "ocp-internal-client"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "ocp-console-usecases",
  "ocp-edge-api",
  "ocp-edge-forward",
  "ocp-internal-api",
  "ocp-kernel-accounts",
  "ocp-kernel-keypool",
  "ocp-kernel-metering",
+ "ocp-kernel-quota",
  "ocp-pipeline-core",
  "reqwest",
  "serde",
@@ -985,6 +988,26 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "opencode-go-account"
+version = "0.1.0"
+dependencies = [
+ "ocp-app",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "opencode-go-console"
+version = "0.1.0"
+dependencies = [
+ "ocp-app",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
 
 [[package]]
 name = "opencode-go-proxy"

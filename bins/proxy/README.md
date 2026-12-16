@@ -1,22 +1,25 @@
 # opencode-go-proxy binary
 
-Boots the proxy process and delegates to the application library.
+Boots the inference proxy process of the three-service composition: a thin
+routing edge with no storage adapter and no upstream key material in
+configuration. Validation, usage reporting, and the authoritative key pool
+all cross the account service internal API.
 
-## Quick start
+Remote mode only: `OCP_ACCOUNT_SERVICE_URL` + `OCP_SERVICE_TOKEN` are
+required. The single-process in-process composition (all roles in one
+binary) remains the dev/test path inside `ocp-app` — it is what the e2e
+test suite boots.
 
-The binary owns process boot only; reusable wiring lives in `ocp-app`.
+Configuration is environment-only:
 
-Configuration is environment-only, so the binary has no command-line arguments.
-This avoids a `clap` dependency whose only value would be a help wrapper around static environment names.
-The full environment contract lives in `crates/app/README.md`.
+- `OCP_EDGE_BIND` — inference listener, default `127.0.0.1:8080`
+- `OCP_UPSTREAM_BASE_URL` — upstream provider base URL
+- `OCP_USER_AGENT` — upstream user-agent prefix
+- `OCP_INJECT_INCLUDE_USAGE` — usage-injection toggle, default true
+- `OCP_ACCOUNT_SERVICE_URL` + `OCP_SERVICE_TOKEN` — required service pair
+- `OCP_POOL_SYNC_INTERVAL_SECS` — pool sync interval, default 10
+- `OCP_METER_POLL_INTERVAL_SECS` — upstream meter poll interval, default 60
 
-Logging uses `tracing-subscriber`; `RUST_LOG` controls filtering.
-
-## Exit codes
-
-| Code | Meaning |
-|---:|---|
-| `0` | graceful shutdown |
-| `1` | HTTP serving failure |
-| `2` | invalid configuration |
-| `3` | adapter construction failure |
+Boot behavior: the runtime pool is empty until the first successful pool
+sync round (spec rule 0) — inference rejects fail-closed for at most one
+sync round-trip after boot.

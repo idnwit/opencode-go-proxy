@@ -50,8 +50,16 @@ flowchart LR
 - Key material distribution over pool sync makes the inter-service channel security-critical: TLS or loopback only.
 - Local development keeps the single-process composition, so e2e tests need no network namespace or service orchestration.
 
+## Realized in wave 4
+
+1. Three binaries exist: `bins/proxy` (remote-only thin edge), `bins/account` (storage owner), `bins/console` (thin SSR client). Composition roots live in `crates/app/` as `compose_proxy.rs`, `compose_account.rs`, `compose_console.rs`; the bins are boot-only.
+2. One shared HTTP transport brick: `crates/internal-client` carries the proxy-facing clients plus the typed `ConsoleClient` of `/internal/console/`; the wire parse-back mirrors the account-side translation inside the same crate.
+3. The account service serves the merged `/internal/` + `/admin/` surfaces on **one** listener — the surfaces authenticate independently, so a second listener buys no isolation on loopback.
+4. The proxy owns upstream meter polling in the split: `OCP_METER_POLL_INTERVAL_SECS`, default 60 seconds; snapshots feed selection directly and ride the sync report.
+5. Thin in this wave: member dashboard, tokens, request history, login flows incl. first-sign-in provisioning, and the admin read screens (members, member detail, fleet, teams). Deferred: admin mutations and the admin key-pool screen — the endpoints do not exist yet, the closures fail as backend errors, and the screens degrade.
+6. The three-process smoke test `crates/app/tests/split_smoke.rs` boots all three real compositions on loopback and proves the loop: provision → token → remote-validated inference to a fake upstream → usage report → usage visible through the thin console.
+
 ## Open questions
 
-- TBD: does `crates/svc/` expose one shared HTTP transport brick or per-endpoint clients?
-- TBD: does the account service binary embed the member/admin HTTP surfaces in one listener or two?
-- TBD: single-process dev composition — do the inter-service ports collapse to in-process calls, or does dev still run the HTTP loopback path for fidelity?
+- TBD: single-process dev composition — do the inter-service ports collapse to in-process calls, or does dev still run the HTTP loopback path for fidelity? (Wave 4 keeps the in-process collapse; the split smoke covers the HTTP path.)
+- TBD: durable storage adapter replacing the in-memory v1 adapter of the account service.

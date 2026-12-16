@@ -53,6 +53,10 @@ pub(crate) fn console_router(ops: Arc<AccountOps>) -> Router {
         )
         .route("/internal/console/tokens/{id}", delete(handle_token_revoke))
         .route("/internal/console/requests", get(handle_requests))
+        .route(
+            "/internal/console/provision",
+            axum::routing::post(handle_provision),
+        )
         .route("/internal/console/admin/members", get(handle_admin_members))
         .route(
             "/internal/console/admin/members/{id}",
@@ -219,6 +223,41 @@ async fn handle_requests(
     .await
     {
         Ok(page) => Json(console_json::history_json(&page)).into_response(),
+        Err(error) => console_failure(&error),
+    }
+}
+
+#[derive(Deserialize)]
+struct ProvisionBody {
+    subject: String,
+    email: String,
+    display_name: String,
+}
+
+/// First-sign-in provisioning: the one endpoint that must work before the
+/// member exists, so it authenticates the raw trusted header directly rather
+/// than resolving through storage. Input shape validation happens inside the
+/// member type; role resolution is entirely server-side.
+async fn handle_provision(
+    State(ops): State<Arc<AccountOps>>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<ProvisionBody>,
+) -> Response {
+    let Some(user_id) = headers.get(MEMBER_HEADER).and_then(|v| v.to_str().ok()) else {
+        return console_failure(&ConsoleError::Unauthenticated);
+    };
+    if user_id.trim().is_empty() {
+        return console_failure(&ConsoleError::Unauthenticated);
+    }
+    match (ops.provision)((
+        user_id.to_owned(),
+        body.subject,
+        body.email,
+        body.display_name,
+    ))
+    .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => console_failure(&error),
     }
 }
