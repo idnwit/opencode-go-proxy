@@ -696,6 +696,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "ocp-account"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "ocp-console-usecases",
+ "ocp-edge-admin",
+ "ocp-edge-api",
+ "ocp-internal-api",
+ "ocp-kernel-accounts",
+ "ocp-kernel-keypool",
+ "ocp-kernel-metering",
+ "ocp-kernel-quota",
+ "ocp-pipeline-core",
+ "ocp-storage-contract",
+ "ocp-storage-inmem",
+ "ocp-upstream-contract",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "tracing",
+]
+
+[[package]]
 name = "ocp-app"
 version = "0.1.0"
 dependencies = [
