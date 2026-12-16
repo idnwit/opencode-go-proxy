@@ -58,8 +58,9 @@ pub(crate) fn admin_router() -> Router<Arc<AccountOps>> {
 
 #[derive(Deserialize)]
 struct PolicyBody {
-    /// `null` clears the member's private policy entirely.
-    policy: Option<serde_json::Value>,
+    /// Outer `None` (key absent) is malformed input and rejected; inner
+    /// `None` (explicit `null`) clears the member's private policy entirely.
+    policy: Option<Option<serde_json::Value>>,
 }
 
 async fn handle_set_private_policy(
@@ -73,8 +74,11 @@ async fn handle_set_private_policy(
         Err(error) => return console_failure(&error),
     };
     let policy = match &body.policy {
-        None => None,
-        Some(wire) => match console_json::policy_from_wire(wire) {
+        None => {
+            return console_failure(&ocp_console_usecases::ConsoleError::InvalidInput);
+        }
+        Some(None) => None,
+        Some(Some(wire)) => match console_json::policy_from_wire(wire) {
             Ok(policy) => Some(policy),
             Err(error) => return console_failure(&error),
         },
