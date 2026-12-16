@@ -4,11 +4,14 @@ mod escape;
 mod fmt;
 mod handlers;
 mod handlers_admin;
+mod handlers_pool;
 mod handlers_teams;
 mod ops;
 #[cfg(test)]
 mod page_tests;
 mod pages;
+#[cfg(test)]
+mod pool_tests;
 mod routes;
 mod shell;
 mod svg;
@@ -19,7 +22,7 @@ mod testsupport;
 
 pub use ops::{ConsoleOps, OpFuture};
 
-use ocp_console_usecases::{ConsoleUseCases, IdentityDirectory, SessionVerifier};
+use ocp_console_usecases::{ConsoleUseCases, IdentityDirectory, PoolRuntime, SessionVerifier};
 use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
 use ocp_upstream_contract::UpstreamClient;
 
@@ -115,9 +118,10 @@ where
         config: WebConfig,
         randomness: ocp_console_usecases::RandomnessSource,
         clock: ocp_console_usecases::ClockSource,
+        pool: Box<dyn PoolRuntime>,
     ) -> Self {
         Self {
-            usecases: ConsoleUseCases::new(storage, upstream, randomness, clock),
+            usecases: ConsoleUseCases::new(storage, upstream, randomness, clock, pool),
             identity,
             config,
         }

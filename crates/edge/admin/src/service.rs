@@ -183,6 +183,9 @@ where
             self.now(),
         );
         self.storage.upsert_upstream_key(&record).await?;
+        // Runtime propagation per `docs/specs/console/06-key-pool.md`: the
+        // key enters the live pool active without a restart.
+        self.pool.add_key(record.id());
         Ok(views::UpstreamKeyView::new(
             id,
             true,

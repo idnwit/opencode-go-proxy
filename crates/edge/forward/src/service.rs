@@ -154,6 +154,22 @@ where
         }
     }
 
+    /// Adds one key to the live pool in the active state.
+    ///
+    /// `docs/specs/console/06-key-pool.md` actions rule 1: runtime addition
+    /// enters the pool immediately; a duplicate id is a no-op because the
+    /// persistence write already succeeded and retry must stay idempotent.
+    pub fn add_pool_key(&self, key: KeyId) {
+        if let Err(error) = self.pool().add_key(key) {
+            tracing::info!(code = error.code(), "runtime key addition ignored");
+        }
+    }
+
+    /// Returns operator-visible status for every key in the live pool.
+    pub fn pool_statuses(&self, now: u64) -> Vec<KeyStatus> {
+        self.pool().statuses(now)
+    }
+
     fn facts(
         &self,
         auth: &crate::authenticate::Authenticated,

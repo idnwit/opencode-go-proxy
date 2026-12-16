@@ -15,7 +15,7 @@ use ocp_console_usecases::{ConsoleIdentity, SessionToken, SessionVerdict};
 use ocp_kernel_accounts::Role;
 
 use crate::ops::ConsoleOps;
-use crate::{WebConfig, handlers, handlers_admin, handlers_teams, shell};
+use crate::{WebConfig, handlers, handlers_admin, handlers_pool, handlers_teams, shell};
 
 /// Console HTTP state shared by every handler.
 pub(crate) struct AppState {
@@ -199,6 +199,18 @@ pub(crate) fn build(ops: ConsoleOps, config: WebConfig) -> axum::Router {
         .route(
             "/admin/teams/{id}/members/{user}",
             delete(handlers_teams::remove_member),
+        )
+        .route("/admin/pool", get(handlers_pool::admin_pool))
+        .route("/admin/pool/live", get(handlers_pool::admin_pool_live))
+        .route("/admin/pool/keys/new", get(handlers_pool::add_key_form))
+        .route("/admin/pool/keys", post(handlers_pool::add_key))
+        .route(
+            "/admin/pool/keys/{id}/disable",
+            post(handlers_pool::disable_key),
+        )
+        .route(
+            "/admin/pool/keys/{id}/enable",
+            post(handlers_pool::enable_key),
         )
         .route("/sign-in", get(handlers::sign_in_page))
         .route("/logout", post(handlers::logout))

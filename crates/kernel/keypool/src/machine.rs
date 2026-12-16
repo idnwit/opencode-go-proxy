@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 
 use crate::types::{
-    KeyId, KeyLifecycle, KeyPoolError, KeySelection, KeyState, KeyStatus, MeterStatus, SessionId,
-    UpstreamMeters,
+    DisableReason, KeyId, KeyLifecycle, KeyPoolError, KeySelection, KeyState, KeyStatus,
+    MeterStatus, SessionId, UpstreamMeters,
 };
 use crate::{
     FAILURE_COOLDOWN_SECS, FailureKind, MAX_STICKY_SESSIONS, RATE_LIMIT_COOLDOWN_SECS,
@@ -68,6 +68,24 @@ impl KeyPool {
         self.keys.is_empty()
     }
 
+    /// Adds one key to the pool in the active state.
+    ///
+    /// `docs/specs/console/06-key-pool.md` actions rule 1: a key added at
+    /// runtime enters the pool active immediately — no restart. Rejecting
+    /// duplicates keeps one pool entry per key id, so round-robin weight and
+    /// sticky bookkeeping never split across two entries for one credential.
+    pub fn add_key(&mut self, key: KeyId) -> Result<(), KeyPoolError> {
+        if self.index_of(&key).is_some() {
+            return Err(KeyPoolError::DuplicateKey);
+        }
+        self.keys.push(KeyEntry {
+            id: key,
+            state: KeyState::Active,
+            meters: UpstreamMeters::new(None, None, None),
+        });
+        Ok(())
+    }
+
     /// Returns the current round-robin cursor position.
     pub fn cursor(&self) -> usize {
         self.cursor
@@ -124,7 +142,9 @@ impl KeyPool {
             FailureKind::ServerError | FailureKind::Network => KeyState::Cooldown {
                 until: now.saturating_add(FAILURE_COOLDOWN_SECS),
             },
-            FailureKind::InvalidCredential => KeyState::Disabled,
+            FailureKind::InvalidCredential => KeyState::Disabled {
+                reason: DisableReason::InvalidCredential,
+            },
         };
         let picked = self
             .pick_round_robin(now)
@@ -152,7 +172,9 @@ impl KeyPool {
         self.keys[index].state = if enabled {
             KeyState::Active
         } else {
-            KeyState::Disabled
+            KeyState::Disabled {
+                reason: DisableReason::Manual,
+            }
         };
         Ok(())
     }
@@ -160,18 +182,42 @@ impl KeyPool {
     /// Returns operator-visible status for one key.
     pub fn status(&self, key: &KeyId, now: UnixSeconds) -> Result<KeyStatus, KeyPoolError> {
         let index = self.index_of(key).ok_or(KeyPoolError::UnknownKey)?;
+        Ok(self.status_at(index, now))
+    }
+
+    /// Returns operator-visible status for every configured key in pool order.
+    pub fn statuses(&self, now: UnixSeconds) -> Vec<KeyStatus> {
+        (0..self.keys.len())
+            .map(|index| self.status_at(index, now))
+            .collect()
+    }
+
+    fn status_at(&self, index: usize, now: UnixSeconds) -> KeyStatus {
         let entry = &self.keys[index];
         let sticky_sessions = self
             .sticky
             .values()
             .filter(|s| s.key_index == index && s.live(now))
             .count();
-        Ok(KeyStatus::new(
+        let lifecycle = entry.state.at(now);
+        // Cooldown expiry is a function of time: an expired cooldown reports
+        // active and carries no remaining time.
+        let cooldown_until = match (entry.state, lifecycle) {
+            (KeyState::Cooldown { until }, KeyLifecycle::Cooldown) => Some(until),
+            _ => None,
+        };
+        let disabled_reason = match entry.state {
+            KeyState::Disabled { reason } => Some(reason),
+            _ => None,
+        };
+        KeyStatus::new(
             entry.id.clone(),
-            entry.state.at(now),
+            lifecycle,
             sticky_sessions,
             entry.meters.clone(),
-        ))
+        )
+        .with_cooldown_until(cooldown_until)
+        .with_disabled_reason(disabled_reason)
     }
 
     fn index_of(&self, key: &KeyId) -> Option<usize> {

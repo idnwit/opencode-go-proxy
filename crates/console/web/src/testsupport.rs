@@ -5,10 +5,11 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::Request;
 use ocp_console_usecases::{
-    ClockSource, ConsoleError, ConsoleIdentity, IdentityDirectory, IdentityProfile,
+    ClockSource, ConsoleError, ConsoleIdentity, IdentityDirectory, IdentityProfile, PoolRuntime,
     RandomnessSource, SessionToken, SessionVerdict, SessionVerifier,
 };
 use ocp_kernel_accounts::{Role, UserId};
+use ocp_kernel_keypool::{KeyId, KeyStatus, UnixSeconds};
 use ocp_storage_inmem::InMemoryStorage;
 use ocp_upstream_contract::{
     ModelCatalog, UpstreamClient, UpstreamCredential, UpstreamError, UpstreamExchange,
@@ -134,6 +135,7 @@ fn harness_mode(kind: VerdictKind, dev_auth: bool) -> axum::Router {
         config(),
         randomness,
         clock,
+        Box::new(ocp_console_usecases::NullPoolRuntime),
     );
     let web = Arc::new(web);
     let ops = crate::erase_console!(web);
@@ -171,4 +173,126 @@ pub(crate) fn authed_post(path: &str, form: &str) -> Request<Body> {
         .header("content-type", "application/x-www-form-urlencoded")
         .body(Body::from(form.to_owned()))
         .expect("request")
+}
+
+use std::sync::Mutex as StdMutex;
+
+use ocp_storage_contract::{KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
+
+/// Programmable runtime pool for pool-page tests: fixed statuses plus
+/// recorded mutations.
+pub(crate) struct FakePoolRuntime {
+    statuses: Vec<KeyStatus>,
+    added: std::sync::Arc<StdMutex<Vec<KeyId>>>,
+    enabled: std::sync::Arc<StdMutex<Vec<(KeyId, bool)>>>,
+}
+
+type AddedSpy = std::sync::Arc<StdMutex<Vec<KeyId>>>;
+type EnabledSpy = std::sync::Arc<StdMutex<Vec<(KeyId, bool)>>>;
+
+impl FakePoolRuntime {
+    pub(crate) fn new(statuses: Vec<KeyStatus>) -> (Self, AddedSpy, EnabledSpy) {
+        let added = std::sync::Arc::new(StdMutex::new(Vec::new()));
+        let enabled = std::sync::Arc::new(StdMutex::new(Vec::new()));
+        (
+            Self {
+                statuses,
+                added: std::sync::Arc::clone(&added),
+                enabled: std::sync::Arc::clone(&enabled),
+            },
+            added,
+            enabled,
+        )
+    }
+}
+
+impl PoolRuntime for FakePoolRuntime {
+    fn statuses(&self, _now: UnixSeconds) -> Vec<KeyStatus> {
+        self.statuses.clone()
+    }
+    fn set_enabled(&self, key: &KeyId, enabled: bool) {
+        self.enabled
+            .lock()
+            .expect("spy lock")
+            .push((key.clone(), enabled));
+    }
+    fn add_key(&self, key: &KeyId) {
+        self.added.lock().expect("spy lock").push(key.clone());
+    }
+}
+
+/// An upstream whose `/v1/usage` answers fixed non-empty meters.
+pub(crate) struct MeteredUpstream;
+
+impl UpstreamClient for MeteredUpstream {
+    type Exchange = NoopExchange;
+    async fn open_exchange(
+        &self,
+        _r: UpstreamRequest,
+        _c: &UpstreamCredential,
+    ) -> Result<(UpstreamResponseHead, Self::Exchange), UpstreamError> {
+        Err(UpstreamError::Unreachable)
+    }
+    async fn model_catalog(&self, _c: &UpstreamCredential) -> Result<ModelCatalog, UpstreamError> {
+        Ok(ModelCatalog::from_bytes(b"{}".to_vec()))
+    }
+    async fn usage(&self, _c: &UpstreamCredential) -> Result<UpstreamUsage, UpstreamError> {
+        use ocp_upstream_contract::UpstreamMeter;
+        Ok(UpstreamUsage::new(
+            Some(UpstreamMeter::new(false, 32, NOW + 7_200)),
+            Some(UpstreamMeter::new(false, 41, NOW + 3 * 86_400)),
+            Some(UpstreamMeter::new(false, 100, NOW + 12 * 86_400)),
+        ))
+    }
+}
+
+/// Builds the admin harness with seeded upstream keys and a programmable
+/// runtime pool. Returns the router plus the add/enable mutation spies.
+pub(crate) async fn harness_pool(
+    seed: &[(&str, &str)],
+    statuses: Vec<KeyStatus>,
+) -> (axum::Router, AddedSpy, EnabledSpy) {
+    let storage = InMemoryStorage::new();
+    for (id, secret) in seed {
+        let record = StoredUpstreamKey::new(
+            KeyId::new(*id),
+            UpstreamKeySecret::new((*secret).to_owned()),
+            true,
+            NOW - 86_400,
+        );
+        storage
+            .upsert_upstream_key(&record)
+            .await
+            .expect("seed key");
+    }
+    let counter = std::sync::Arc::new(StdMutex::new(0u8));
+    let randomness: RandomnessSource = Box::new(move || {
+        let mut guard = counter.lock().expect("test lock");
+        *guard = guard.wrapping_add(1);
+        let mut state = u64::from(*guard) | 1;
+        std::array::from_fn(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % 256) as u8
+        })
+    });
+    let clock: ClockSource = Box::new(|| NOW);
+    let config = || {
+        WebConfig::new("127.0.0.1:0".to_owned(), "http://localhost:3000".to_owned())
+            .expect("valid config")
+    };
+    let (pool, added, enabled) = FakePoolRuntime::new(statuses);
+    let web = ConsoleWeb::new(
+        storage,
+        MeteredUpstream,
+        ProgrammableVerifier::new(VerdictKind::Admin),
+        config(),
+        randomness,
+        clock,
+        Box::new(pool),
+    );
+    let web = Arc::new(web);
+    let ops = crate::erase_console!(web);
+    (console_router(ops, config()), added, enabled)
 }

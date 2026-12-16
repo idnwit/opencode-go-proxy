@@ -96,6 +96,8 @@ impl PoolInspector for SpyPoolInspector {
             calls.push((key.clone(), enabled));
         }
     }
+
+    fn add_key(&self, _key: &KeyId) {}
 }
 
 /// Builds the service under test over real in-memory storage.
