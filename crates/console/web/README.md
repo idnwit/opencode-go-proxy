@@ -16,7 +16,9 @@ the shell and every handler serves full pages or fragments depending on the
 Auth wiring:
 
 - missing sessions redirect to `/sign-in`; invalid sessions fail closed the same way
-- absent sessions with Clerk client cookies and expired sessions redirect `307` to the FAPI handshake with an encoded `redirect_url`
+- absent sessions with Clerk client cookies and expired sessions redirect `307` to the FAPI handshake with an encoded `redirect_url` that preserves the query string
+- the sidebar shows the verified email claim instead of the opaque user id
+- sign-out clears every Clerk cookie with `Secure`, `HttpOnly`, and `SameSite=Lax`
 - no console page renders for an unverified session across every route
 - `/admin` routes return 403 for members and render for admins
 - htmx requests receive bare fragments; plain navigation receives the full shell

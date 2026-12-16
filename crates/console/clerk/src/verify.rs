@@ -22,6 +22,8 @@ pub struct Claims {
     pub exp: Option<u64>,
     /// Not-before in unix seconds.
     pub nbf: Option<u64>,
+    /// Issuer: the Clerk frontend API origin.
+    pub iss: Option<String>,
     /// Primary email when surfaced by the session token template.
     pub email: Option<String>,
     /// Organization role claim `o.rol` surfaced as a flattened field.
@@ -74,7 +76,7 @@ pub(crate) async fn verify_token(
     match result {
         Ok(data) => {
             let claims = data.claims;
-            if claims.sub.is_empty() || claims.sid.is_empty() {
+            if !required_claims_valid(&claims, config) {
                 return Ok(VerifyOutcome::Invalid);
             }
             let Some(identity) =
@@ -96,4 +98,19 @@ pub(crate) async fn verify_token(
             }
         }
     }
+}
+
+/// `docs/specs/console/01-identity.md` verification rule 3: required claims
+/// are `sub`, `sid`, and `exp` — a token without expiry is invalid. The
+/// `iss` claim must match the configured frontend API origin exactly after
+/// trailing-slash normalization; Clerk issues `iss` as the frontend API
+/// origin.
+fn required_claims_valid(claims: &Claims, config: &ClerkConfig) -> bool {
+    if claims.sub.is_empty() || claims.sid.is_empty() || claims.exp.is_none() {
+        return false;
+    }
+    claims
+        .iss
+        .as_deref()
+        .is_some_and(|iss| iss.trim_end_matches('/') == config.frontend_api())
 }

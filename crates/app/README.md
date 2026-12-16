@@ -55,5 +55,6 @@ Use [`build`] to inspect the wired routers without serving them.
 - The fully composed inference endpoint returns 401 without a downstream bearer.
 - The composed console renders `/sign-in` with the configured Clerk link.
 - The machine-admin endpoint returns 401 without the configured static bearer.
+- The machine-admin bearer scheme matches case-insensitively; short admin keys fail boot validation.
 - The machine-admin pool endpoint reports the seeded runtime key as active.
 - Machine-admin key disablement propagates into the live forwarding pool.

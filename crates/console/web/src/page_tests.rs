@@ -121,7 +121,7 @@ async fn requests_page_renders_rows_and_histogram() {
         ("<h1>Requests</h1>", "title"),
         ("filter-bar", "filter bar"),
         ("select-filter", "filters"),
-        ("Request volume histogram", "histogram"),
+        ("Loaded requests per minute", "honest histogram label"),
         ("data-table", "table"),
         ("filters persist in URL", "url persistence note"),
     ];
@@ -215,4 +215,102 @@ async fn team_creation_flow() {
         StatusCode::SEE_OTHER,
         "case=redirect to teams"
     );
+}
+
+#[tokio::test]
+async fn request_filters_carry_names_and_values() {
+    let router = harness(VerdictKind::Member);
+    router
+        .clone()
+        .oneshot(authed_post("/tokens", "name=laptop"))
+        .await
+        .expect("create token");
+    let response = router
+        .oneshot(authed(
+            "/requests?status=200&model=kimi-k3&from=2024-02-01&to=2024-02-15",
+        ))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK, "case=renders");
+    let body = body_string(response).await;
+    let cases = [
+        (r#"name="token""#, "token select named"),
+        (r#"name="model""#, "model select named"),
+        (r#"name="status""#, "status select named"),
+        (r#"name="from""#, "from date input named"),
+        (r#"name="to""#, "to date input named"),
+        (r#"value="ocpkey_"#, "token option value is the key id"),
+        (r#"value="200" selected"#, "status selection reflected"),
+        (r#"value="kimi-k3" selected"#, "model selection reflected"),
+        (r#"value="2024-02-01""#, "from date reflected"),
+        (r#"value="2024-02-15""#, "to date reflected"),
+        (">laptop</option>", "token option label is the name"),
+    ];
+    for (needle, case) in cases {
+        assert!(body.contains(needle), "case={case}");
+    }
+}
+
+#[tokio::test]
+async fn admin_token_revocation_roundtrip() {
+    let router = harness(VerdictKind::Admin);
+    // The admin's own tokens are revocable through the admin drill-down of
+    // their own member id, exercising the same path cross-member revocation
+    // uses.
+    let created = router
+        .clone()
+        .oneshot(authed_post("/tokens", "name=ci-bot"))
+        .await
+        .expect("create");
+    assert_eq!(created.status(), StatusCode::OK, "case=admin self token");
+    let detail = router
+        .clone()
+        .oneshot(authed("/admin/members/admin-1"))
+        .await
+        .expect("detail");
+    let body = body_string(detail).await;
+    assert!(body.contains("ci-bot"), "case=token listed in drill-down");
+    let marker = "hx-delete=\"/admin/members/admin-1/tokens/";
+    let start = body.find(marker).expect("revoke action") + marker.len();
+    let end = body[start..].find('"').expect("id end") + start;
+    let token_id = body[start..end].to_owned();
+    let revoke = Request::builder()
+        .method("DELETE")
+        .uri(format!("/admin/members/admin-1/tokens/{token_id}"))
+        .header("cookie", "__session=fake-test-token")
+        .body(axum::body::Body::empty())
+        .expect("request");
+    let response = router.clone().oneshot(revoke).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK, "case=revoke renders");
+    let body = body_string(response).await;
+    assert!(body.contains("pill pill-dim"), "case=revoked pill shown");
+}
+
+#[tokio::test]
+async fn member_cannot_reach_admin_token_revocation() {
+    let router = harness(VerdictKind::Member);
+    let request = Request::builder()
+        .method("DELETE")
+        .uri("/admin/members/user-1/tokens/ocpkey_fake")
+        .header("cookie", "__session=fake-test-token")
+        .body(axum::body::Body::empty())
+        .expect("request");
+    let response = router.oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN, "case=member 403");
+}
+
+#[tokio::test]
+async fn duplicate_team_name_conflicts() {
+    let router = harness(VerdictKind::Admin);
+    let first = router
+        .clone()
+        .oneshot(authed_post("/admin/teams", "name=eng"))
+        .await
+        .expect("first");
+    assert_eq!(first.status(), StatusCode::SEE_OTHER, "case=first created");
+    let second = router
+        .oneshot(authed_post("/admin/teams", "name=eng"))
+        .await
+        .expect("second");
+    assert_eq!(second.status(), StatusCode::CONFLICT, "case=duplicate 409");
 }

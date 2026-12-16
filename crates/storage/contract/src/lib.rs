@@ -76,6 +76,8 @@ pub enum UsageGroup {
     User,
     /// Group by exact model id.
     Model,
+    /// Group by endpoint protocol family.
+    Protocol,
     /// Group by UTC day.
     Day,
 }
@@ -204,6 +206,14 @@ pub trait AccountStore {
     /// Lists all members in deterministic id order.
     async fn list_members(&self) -> Result<Vec<Member>, StorageError>;
     /// Creates or updates a member provisioned from console identity.
+    ///
+    /// Private quota policies have exactly one source of truth: the
+    /// [`QuotaStore`] port. When the upserted member carries a private policy
+    /// it syncs into that store as if set through it; a member carrying no
+    /// policy leaves any existing policy unchanged, because provisioning
+    /// upserts are unconditional and must never clear operator-set policies.
+    /// Member reads always reflect the policy store, so the two views can
+    /// never disagree.
     async fn upsert_member(&self, member: &Member) -> Result<(), StorageError>;
     /// Stores newly created token metadata.
     async fn create_token(&self, token: &DownstreamToken) -> Result<(), StorageError>;
@@ -243,7 +253,9 @@ pub trait UsageStore {
     reason = "native async port traits are intentional workspace contracts"
 )]
 pub trait QuotaStore {
-    /// Reads one member's private policy.
+    /// Reads one member's private policy. This port is the single source of
+    /// truth for private policies; copies carried on member aggregates are
+    /// write-time sync input only.
     async fn private_policy(&self, user: &UserId) -> Result<Option<QuotaPolicy>, StorageError>;
     /// Replaces one member's private policy.
     async fn set_private_policy(

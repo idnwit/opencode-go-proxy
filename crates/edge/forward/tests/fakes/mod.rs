@@ -2,6 +2,11 @@
 //! client and deterministic storage seeding. No real network, per
 //! `.rules/verification.md` rule 6.
 
+// Each integration test binary compiles this module separately and uses a
+// different subset of the scripting surface; unused-in-one-binary items are
+// still live test utilities for the others.
+#![allow(dead_code)]
+
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -37,12 +42,21 @@ pub(crate) enum Script {
         chunks: Vec<Vec<u8>>,
         terminal_error: Option<UpstreamError>,
     },
+    /// A response head with arbitrary headers plus ordered chunks.
+    RespondWithHeaders {
+        status: u16,
+        headers: Vec<(&'static str, &'static str)>,
+        chunks: Vec<Vec<u8>>,
+    },
+    /// The exchange opens but never produces a byte or an error.
+    Stall,
 }
 
 /// Scriptable fake exchange; drop and cancel are observable.
 pub(crate) struct FakeExchange {
     chunks: VecDeque<Vec<u8>>,
     terminal_error: Option<UpstreamError>,
+    stall: bool,
     state: Arc<Mutex<ExchangeObservations>>,
 }
 
@@ -62,6 +76,12 @@ impl Drop for FakeExchange {
 impl UpstreamExchange for FakeExchange {
     async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, UpstreamError> {
         self.state.lock().expect("observation lock").chunk_reads += 1;
+        if self.stall {
+            // A stalled upstream: never a byte, never an error. First-byte
+            // deadline tests control time, so this pending future resolves
+            // only through exchange drop.
+            std::future::pending::<()>().await;
+        }
         if let Some(chunk) = self.chunks.pop_front() {
             return Ok(Some(chunk));
         }
@@ -182,9 +202,50 @@ impl UpstreamClient for FakeUpstream {
                 let exchange = FakeExchange {
                     chunks: chunks.into(),
                     terminal_error,
+                    stall: false,
                     state,
                 };
                 Ok((UpstreamResponseHead::new(status, headers), exchange))
+            }
+            Script::RespondWithHeaders {
+                status,
+                headers,
+                chunks,
+            } => {
+                let headers: Vec<UpstreamHeader> = headers
+                    .into_iter()
+                    .map(|(name, value)| UpstreamHeader::new(name.to_owned(), value.to_owned()))
+                    .collect();
+                let state = Arc::new(Mutex::new(ExchangeObservations::default()));
+                self.exchange_states
+                    .lock()
+                    .expect("states lock")
+                    .push(Arc::clone(&state));
+                let exchange = FakeExchange {
+                    chunks: chunks.into(),
+                    terminal_error: None,
+                    stall: false,
+                    state,
+                };
+                Ok((UpstreamResponseHead::new(status, headers), exchange))
+            }
+            Script::Stall => {
+                let headers = vec![UpstreamHeader::new(
+                    "content-type".to_owned(),
+                    "text/event-stream".to_owned(),
+                )];
+                let state = Arc::new(Mutex::new(ExchangeObservations::default()));
+                self.exchange_states
+                    .lock()
+                    .expect("states lock")
+                    .push(Arc::clone(&state));
+                let exchange = FakeExchange {
+                    chunks: VecDeque::new(),
+                    terminal_error: None,
+                    stall: true,
+                    state,
+                };
+                Ok((UpstreamResponseHead::new(200, headers), exchange))
             }
         }
     }

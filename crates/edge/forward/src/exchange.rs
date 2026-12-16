@@ -19,10 +19,11 @@ use crate::{ClockFn, IdGenFn};
 /// One live forwarding exchange.
 ///
 /// `next_chunk` forwards the exact upstream bytes in order; the shadow
-/// metering copy never alters them. The stream ends at upstream EOF, and also
-/// at mid-stream upstream failure — the downstream wire has no error frame,
-/// so truncation is the only honest signal; the usage record carries the
-/// `failed` status either way.
+/// metering copy never alters them. The stream ends at upstream EOF. A
+/// mid-stream upstream failure finalizes the usage record `failed` and
+/// surfaces as an error: the erased downstream boundary carries typed stream
+/// errors, so the transport aborts the response body rather than letting a
+/// truncation pass for a complete response.
 pub struct ForwardExchange<E>
 where
     E: UpstreamExchange,
@@ -62,7 +63,7 @@ where
         ids: IdGenFn,
         sink: UsageSink,
     ) -> Self {
-        let shadow = MeterShadow::new(is_sse, facts.protocol);
+        let shadow = MeterShadow::new(is_sse, facts.protocol, facts.request_model.as_deref());
         Self {
             head,
             live: Some(Live {
@@ -107,13 +108,16 @@ where
 
     /// Finalizes exactly once, taking the live state out so the upstream
     /// exchange drops (or is cancelled) at most once as well.
+    ///
+    /// The shadow flushes for every terminal status, not just completion:
+    /// trailing usage bytes observed before a cancel, failure, or downstream
+    /// disconnect still count toward the final record
+    /// (docs/specs/core/04-metering.md incomplete-record rules).
     fn finalize_once(&mut self, status: UsageStatus) {
         let Some(mut live) = self.live.take() else {
             return;
         };
-        if status == UsageStatus::Completed {
-            live.shadow.finish();
-        }
+        live.shadow.finish();
         finalize(
             &self.facts,
             live.shadow.observation(),
@@ -148,7 +152,10 @@ where
                 Err(error) => {
                     tracing::debug!(code = error.code(), "upstream stream failed mid-exchange");
                     self.finalize_once(UsageStatus::Failed);
-                    return Ok(None);
+                    return Err(ProxyError::new(
+                        ocp_edge_api::ErrorCode::UpstreamUnreachableError,
+                        "upstream stream failed mid-exchange",
+                    ));
                 }
             },
         };
@@ -167,7 +174,10 @@ where
     }
 
     async fn cancel(mut self) -> Result<(), ProxyError> {
-        if let Some(live) = self.live.take() {
+        if let Some(mut live) = self.live.take() {
+            // Trailing shadow bytes complete before the incomplete record is
+            // built: usage observed up to cancellation is never lost.
+            live.shadow.finish();
             finalize(
                 &self.facts,
                 live.shadow.observation(),

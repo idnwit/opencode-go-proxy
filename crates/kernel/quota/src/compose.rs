@@ -21,9 +21,15 @@ impl VirtualQuota {
     /// empty or all-unlimited policy is a source. Use [`virtual_quota`] when
     /// deriving enforcement state so zero-source members stay distinguishable.
     pub fn from_dimensions(dimensions: BTreeMap<Dimension, QuotaBound>) -> Self {
+        Self::from_parts(dimensions, 1)
+    }
+
+    /// Creates a virtual quota from composed dimension entries plus the exact
+    /// number of allocation sources that fed the composition.
+    pub fn from_parts(dimensions: BTreeMap<Dimension, QuotaBound>, source_count: usize) -> Self {
         Self {
             dimensions,
-            source_count: 1,
+            source_count,
         }
     }
 
@@ -78,8 +84,5 @@ pub fn virtual_quota<'a>(sources: impl IntoIterator<Item = &'a QuotaPolicy>) -> 
             }
         }
     }
-    VirtualQuota {
-        dimensions,
-        source_count,
-    }
+    VirtualQuota::from_parts(dimensions, source_count)
 }

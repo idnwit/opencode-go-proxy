@@ -13,6 +13,8 @@ pub enum AdminError {
     NotFound(&'static str),
     /// A uniqueness or state precondition conflicted.
     Conflict(&'static str),
+    /// The path exists but not for this method.
+    MethodNotAllowed,
     /// The storage backend is unavailable.
     BackendUnavailable,
 }
@@ -24,6 +26,7 @@ impl AdminError {
             Self::InvalidInput(_) => "invalid_admin_input",
             Self::NotFound(_) => "admin_not_found",
             Self::Conflict(_) => "admin_conflict",
+            Self::MethodNotAllowed => "admin_method_not_allowed",
             Self::BackendUnavailable => "admin_backend_unavailable",
         }
     }
@@ -34,6 +37,7 @@ impl AdminError {
             Self::InvalidInput(detail) => format!("invalid input: {detail}"),
             Self::NotFound(entity) => format!("{entity} not found"),
             Self::Conflict(detail) => format!("conflict: {detail}"),
+            Self::MethodNotAllowed => "method not allowed on this admin path".to_owned(),
             Self::BackendUnavailable => "storage backend unavailable".to_owned(),
         }
     }
@@ -46,6 +50,7 @@ impl AdminError {
             Self::InvalidInput(_) => 400,
             Self::NotFound(_) => 404,
             Self::Conflict(_) => 409,
+            Self::MethodNotAllowed => 405,
             Self::BackendUnavailable => 500,
         }
     }

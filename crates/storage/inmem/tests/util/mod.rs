@@ -84,13 +84,39 @@ pub fn record(
     output: u64,
     cost_micro: u64,
 ) -> UsageRecord {
+    record_full(
+        id,
+        user,
+        timestamp_unix_ms,
+        model,
+        input,
+        output,
+        cost_micro,
+        ProtocolFamily::OpenAiChatCompletions,
+        UsageStatus::Completed,
+    )
+}
+
+/// Creates a usage record fixture with explicit protocol and status.
+#[allow(clippy::too_many_arguments)]
+pub fn record_full(
+    id: &str,
+    user: &str,
+    timestamp_unix_ms: u64,
+    model: &str,
+    input: u64,
+    output: u64,
+    cost_micro: u64,
+    protocol: ProtocolFamily,
+    status: UsageStatus,
+) -> UsageRecord {
     let cost = ObservedCost::from_decimal_lexeme(format!(
         "{}.{:06}",
         cost_micro / 1_000_000,
         cost_micro % 1_000_000
     ));
     let observation = UsageObservation::new(
-        ProtocolFamily::OpenAiChatCompletions,
+        protocol,
         Some(model.to_owned()),
         ObservedTokens::new(Some(input), Some(output), None, None, None),
         Some(cost),
@@ -109,7 +135,7 @@ pub fn record(
         &observation,
         attribution,
         timing,
-        UsageStatus::Completed,
+        status,
     )
     .expect("fixture record is valid")
 }

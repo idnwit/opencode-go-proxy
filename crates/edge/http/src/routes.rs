@@ -7,8 +7,6 @@
 //! envelope for proxy-generated failures. Any other path is axum's default
 //! `404`, which never contacts upstream (spec rule 2).
 
-use std::convert::Infallible;
-
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, Response, StatusCode, Uri};
@@ -23,17 +21,31 @@ use ocp_pipeline_core::ProtocolFamily;
 
 use crate::types::InferenceOpen;
 
-/// Hop-by-hop and transport-managed headers never enter the pass-through set;
-/// they are recomputed per leg (docs/specs/core/01-downstream-api.md header
-/// rule 2).
-const HOP_BY_HOP: [&str; 6] = [
-    "connection",
-    "transfer-encoding",
-    "content-length",
-    "host",
-    "keep-alive",
-    "upgrade",
-];
+/// Transport-managed headers beyond the RFC 7230 §6.1 hop-by-hop list that
+/// never enter the pass-through set; they are recomputed per leg
+/// (docs/specs/core/01-downstream-api.md header rule 2).
+const TRANSPORT_MANAGED: [&str; 2] = ["content-length", "host"];
+
+/// True when a header never crosses the downstream boundary: static or
+/// `Connection`-nominated hop-by-hop (RFC 7230 §6.1), transport-managed, or
+/// consumed structurally by the proxy itself.
+fn stripped_downstream(name: &str, nominated: &[String]) -> bool {
+    let lower = name.to_ascii_lowercase();
+    ocp_edge_api::hop::is_stripped(&lower, nominated)
+        || TRANSPORT_MANAGED.contains(&lower.as_str())
+        || lower == "authorization"
+        || lower == "x-opencode-session"
+}
+
+/// Collects RFC 7230 §6.1 `Connection` nominations from a header map.
+fn nominations(headers: &HeaderMap) -> Vec<String> {
+    ocp_edge_api::hop::connection_nominations(
+        headers
+            .get_all("connection")
+            .iter()
+            .filter_map(|value| value.to_str().ok()),
+    )
+}
 
 /// Builds the inference router over the type-erased open operation.
 ///
@@ -109,14 +121,10 @@ fn header_value(headers: &HeaderMap, name: &str) -> Option<String> {
 }
 
 fn pass_through_headers(headers: &HeaderMap) -> Vec<DownstreamHeader> {
+    let nominated = nominations(headers);
     headers
         .iter()
-        .filter(|(name, _)| {
-            let lower = name.as_str().to_ascii_lowercase();
-            !HOP_BY_HOP.contains(&lower.as_str())
-                && lower != "authorization"
-                && lower != "x-opencode-session"
-        })
+        .filter(|(name, _)| !stripped_downstream(name.as_str(), &nominated))
         .filter_map(|(name, value)| {
             value
                 .to_str()
@@ -132,9 +140,18 @@ fn pass_through_headers(headers: &HeaderMap) -> Vec<DownstreamHeader> {
 fn streaming_response(exchange: crate::ErasedExchange) -> Response<Body> {
     let head = exchange.head();
     let status = StatusCode::from_u16(head.status()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let nominated = ocp_edge_api::hop::connection_nominations(
+        head.headers()
+            .iter()
+            .filter(|h| h.name().eq_ignore_ascii_case("connection"))
+            .map(|h| h.value()),
+    );
     let mut builder = Response::builder().status(status);
     for header in head.headers() {
-        if HOP_BY_HOP.contains(&header.name().to_ascii_lowercase().as_str()) {
+        let lower = header.name().to_ascii_lowercase();
+        if ocp_edge_api::hop::is_stripped(&lower, &nominated)
+            || TRANSPORT_MANAGED.contains(&lower.as_str())
+        {
             continue;
         }
         if let (Ok(name), Ok(value)) = (
@@ -144,9 +161,12 @@ fn streaming_response(exchange: crate::ErasedExchange) -> Response<Body> {
             builder = builder.header(name, value);
         }
     }
+    // Exchange failures reach the body stream as errors: hyper then aborts
+    // the response mid-body instead of terminating it cleanly, so downstream
+    // never mistakes truncation for a complete response.
     let stream = exchange
         .into_stream()
-        .map(|chunk| Ok::<Bytes, Infallible>(Bytes::from(chunk)));
+        .map(|chunk| chunk.map(Bytes::from).map_err(axum::Error::new));
     builder
         .body(Body::from_stream(stream))
         .unwrap_or_else(|_| Response::new(Body::empty()))

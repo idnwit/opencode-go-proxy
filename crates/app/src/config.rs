@@ -45,6 +45,11 @@ pub const ENV_USER_AGENT: &str = "OCP_USER_AGENT";
 /// Whether to inject `stream_options.include_usage` when absent.
 pub const ENV_INJECT_INCLUDE_USAGE: &str = "OCP_INJECT_INCLUDE_USAGE";
 
+/// Minimum static admin key length in bytes.
+///
+/// `docs/specs/core/05-admin-api.md` authentication rule 2.
+pub const MIN_ADMIN_KEY_LEN: usize = 16;
+
 const DEFAULT_EDGE_BIND: &str = "127.0.0.1:8080";
 const DEFAULT_CONSOLE_BIND: &str = "127.0.0.1:8081";
 const DEFAULT_PUBLIC_BASE_URL: &str = "http://127.0.0.1:8081";
@@ -106,6 +111,11 @@ impl AppConfig {
         }
         if admin_keys.is_empty() || admin_keys.iter().any(|key| key.trim().is_empty()) {
             return Err(AppError::Config("missing admin keys"));
+        }
+        // `docs/specs/core/05-admin-api.md` authentication rule 2: static
+        // admin keys are at least 16 characters; fail closed at boot.
+        if admin_keys.iter().any(|key| key.len() < MIN_ADMIN_KEY_LEN) {
+            return Err(AppError::Config("admin key too short"));
         }
         Ok(Self {
             edge_http,

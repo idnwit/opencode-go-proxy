@@ -5,27 +5,13 @@
 //! already valid value cannot fail; the error paths exist only because the
 //! constructors are fallible in general.
 
-use ocp_kernel_accounts::{DownstreamToken, Member, Team};
+use ocp_kernel_accounts::{DownstreamToken, Team};
 use ocp_kernel_metering::{
     Attribution, RequestTiming, UsageRecord, UsageRecordId, record_from_observation,
 };
 use ocp_kernel_quota::QuotaPolicy;
 use ocp_pipeline_core::{ObservedCost, ObservedTokens, UsageObservation};
 use ocp_storage_contract::{StorageError, StoredUpstreamKey, UpstreamKeySecret};
-
-/// Copies a member, including its private policy when present.
-pub(crate) fn member(source: &Member) -> Result<Member, StorageError> {
-    Member::new(
-        source.id().clone(),
-        source.clerk_subject().to_owned(),
-        source.email().to_owned(),
-        source.display_name().to_owned(),
-        source.role(),
-        source.enabled(),
-        source.private_policy().map(policy),
-    )
-    .map_err(|_| StorageError::InvalidInput)
-}
 
 /// Copies a quota policy dimension by dimension.
 pub(crate) fn policy(source: &QuotaPolicy) -> QuotaPolicy {

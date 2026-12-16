@@ -61,3 +61,12 @@ impl AdminHandler for StubAdmin {
     }
 }
 ```
+
+## Tested behaviors
+
+- CRLF and control bytes in header names or values reject at request
+  construction with `ValidationError`
+- control bytes in the inference path reject at construction
+- ordinary token-shaped headers pass validation
+- RFC 7230 §6.1 static hop-by-hop names and `Connection`-nominated headers
+  strip; end-to-end headers do not

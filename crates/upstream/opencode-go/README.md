@@ -14,21 +14,25 @@ body bytes untouched, classifies errors for key-pool failover, and reads the
 ## Tested behaviors
 
 Configuration and time:
-- HTTPS base URLs and loopback-only HTTP test URLs validate; non-loopback HTTP and empty user agents reject.
-- Trailing slashes normalize out of configured base URLs.
-- RFC3339 `...Z` meter timestamps convert exactly and reject malformed dates, offsets, and invalid leap days.
+- HTTPS base URLs validate; cleartext HTTP is accepted only for exact loopback IP literals — hostnames, including `localhost`, never qualify.
+- Base URLs carrying userinfo, query, or fragment components reject.
+- Trailing slashes normalize out of configured base URLs; empty user agents reject.
+- RFC3339 `...Z` meter timestamps convert exactly and reject malformed dates, offsets, invalid leap days, pre-epoch years, and non-ASCII input without panicking.
 
 Exchange streaming:
-- Inference requests carry authorization, session, composed user-agent, custom headers, and path upstream.
+- Inference requests carry authorization, session, composed user-agent, custom headers, and path upstream; request bodies pass through byte-identical, including binary payloads.
 - Response chunks stream incrementally without buffering.
-- Cancellation releases stalled streams promptly.
-- Connection refusal and mid-stream disconnects surface as unreachable errors.
+- Cancellation releases stalled streams promptly and the upstream connection itself closes, which the fake server observes.
+- Connection refusals surface as unreachable network errors; mid-stream body failures surface as malformed-response errors, never key failures.
+- Hop-by-hop response headers strip, including `proxy-connection` and headers nominated by the `connection` header.
 
 Error mapping:
 - 401/403/429/5xx statuses classify for failover, including entitlement envelopes; malformed bodies fall back to status.
+- Error-body reads are byte-bounded and time-bounded: a stalled error body still classifies promptly from its status alone.
 - Non-failover 4xx responses pass through with status and body intact.
 
 Catalog and usage:
 - Model catalog payloads pass byte-identically, and non-JSON payloads reject as malformed.
+- Successful catalog and usage bodies are byte-bounded; oversized payloads reject as malformed.
 - Usage fixtures parse rolling/weekly/monthly status, percent, and reset times; malformed meters reject.
 - Usage endpoint error statuses classify, while ordinary pass-through statuses are not errors.

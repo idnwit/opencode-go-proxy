@@ -88,3 +88,7 @@ Wire mapping:
 - plaintext appears in exactly one response ever, never in listings
 - pool status serializes state, sticky counts, and meters per spec
 - routing never panics on arbitrary path bytes
+- known paths reject wrong methods with 405; GET never fires a mutation
+- `PUT /admin/users/<id>/quota` sets and clears the private policy; GET reads
+  the effective quota
+- bare `POST`/`DELETE` at `teams/<id>/members/<user>` add and remove members

@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod admin;
+mod admin_teams;
 #[cfg(test)]
 mod admin_tests;
 mod dashboard;
@@ -18,10 +19,8 @@ use std::fmt;
 
 use ocp_kernel_accounts::{DownstreamToken, PlaintextToken, Role, UserId};
 
-pub use admin::{
-    AdminFleetView, AdminMemberRow, AdminMemberView, AdminTeamRow, AdminTeamView, FleetMemberRow,
-    TeamMemberRow,
-};
+pub use admin::{AdminFleetView, AdminMemberRow, AdminMemberView, FleetMemberRow};
+pub use admin_teams::{AdminTeamRow, AdminTeamView, TeamMemberRow};
 pub use dashboard::{DashboardView, DaySeriesRow, ModelRow, QuotaSourceRow, QuotaSummary, Totals};
 pub use period::Period;
 pub use quota_view::{DimensionProgress, build_usage_totals, compose_virtual_quota};
@@ -34,6 +33,7 @@ pub struct ConsoleIdentity {
     user_id: UserId,
     role: Role,
     session_id: String,
+    email: Option<String>,
 }
 
 impl ConsoleIdentity {
@@ -43,7 +43,18 @@ impl ConsoleIdentity {
             user_id,
             role,
             session_id,
+            email: None,
         }
+    }
+
+    /// Attaches the verified email claim when the token carries one.
+    ///
+    /// The email comes from the verified JWT claims only, never from
+    /// request parameters, so displaying it in the shell keeps the
+    /// `01-identity.md` rule-4 invariant.
+    pub fn with_email(mut self, email: Option<String>) -> Self {
+        self.email = email.filter(|email| !email.is_empty());
+        self
     }
 
     /// Returns the local member id.
@@ -57,6 +68,10 @@ impl ConsoleIdentity {
     /// Returns the Clerk session id.
     pub fn session_id(&self) -> &str {
         &self.session_id
+    }
+    /// Returns the verified email claim when present.
+    pub fn email(&self) -> Option<&str> {
+        self.email.as_deref()
     }
 }
 
@@ -140,9 +155,12 @@ pub trait SessionVerifier {
 
 /// Provisions the local member for one verified identity when missing.
 ///
-/// Provisioning upserts unconditionally; this is safe because member role
-/// and enablement are not mutable through any other surface yet — bootstrap
-/// admin emails dominate org roles at resolution time.
+/// `docs/specs/console/01-identity.md` users-and-roles rule 4: provisioning
+/// is lazy. An already-provisioned member returns without any identity-backend
+/// call; only a first sign-in fetches the profile and upserts. Concurrent
+/// first requests may both upsert — the write is idempotent because member
+/// role and enablement are not mutable through any other surface yet, and
+/// bootstrap admin emails dominate org roles at resolution time.
 pub async fn provision_member<S, D>(
     storage: &S,
     directory: &D,
@@ -152,6 +170,13 @@ where
     S: ocp_storage_contract::AccountStore,
     D: IdentityDirectory,
 {
+    if let Some(member) = storage
+        .find_member(identity.user_id())
+        .await
+        .map_err(|_| ConsoleError::Backend)?
+    {
+        return Ok(member);
+    }
     let profile = directory.profile(identity.user_id().as_str()).await?;
     let member = ocp_kernel_accounts::Member::new(
         identity.user_id().clone(),

@@ -4,7 +4,8 @@
 //! against the header rules of `docs/specs/core/01-downstream-api.md`:
 //!
 //! - the request path gains the upstream base path prefix,
-//! - `Authorization` is replaced with the upstream key,
+//! - `Authorization` is replaced with the upstream key, or stripped when no
+//!   upstream key is configured,
 //! - `x-opencode-session` is forwarded when present, synthesized otherwise,
 //! - `User-Agent` is replaced with the proxy agent plus the client's agent,
 //! - Chat Completions bodies gain `stream_options.include_usage` when missing.
@@ -178,10 +179,10 @@ fn rewrite_head(
                     out.push_str(": ");
                     out.push_str(secret.expose());
                     out.push_str("\r\n");
-                } else {
-                    out.push_str(line);
-                    out.push_str("\r\n");
                 }
+                // No upstream secret configured: the inbound header is
+                // stripped, never forwarded — downstream credentials must
+                // never leak upstream.
             }
             "user-agent" => {
                 out.push_str(name);

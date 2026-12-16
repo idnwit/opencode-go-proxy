@@ -3,6 +3,7 @@
 mod escape;
 mod fmt;
 mod handlers;
+mod handlers_admin;
 mod handlers_teams;
 mod ops;
 #[cfg(test)]

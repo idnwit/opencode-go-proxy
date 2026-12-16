@@ -28,9 +28,52 @@ fn config_rejects_non_loopback_http() {
 
 #[test]
 fn config_accepts_loopback_http_for_fake_upstreams() {
-    for url in ["http://127.0.0.1:8080", "http://localhost:9"] {
+    for url in [
+        "http://127.0.0.1:8080",
+        "http://127.0.0.2:9",
+        "http://[::1]:9",
+    ] {
         let config = OpenCodeGoConfig::new(url.to_string(), "ocp-test/1.0".to_string());
         assert!(config.is_ok(), "case=loopback url={url}");
+    }
+}
+
+#[test]
+fn config_rejects_cleartext_hostnames_even_localhost() {
+    // Name resolution is environment-dependent, so cleartext HTTP is only
+    // ever valid for exact loopback IP literals; `localhost` does not qualify.
+    for url in [
+        "http://localhost:9",
+        "http://localhost.localdomain",
+        "http://[0:0:0:0:0:0:0:1].example.com",
+        "http://opencode.ai",
+    ] {
+        let config = OpenCodeGoConfig::new(url.to_string(), "ocp-test/1.0".to_string());
+        assert_eq!(
+            config.err(),
+            Some(OpenCodeGoConfigError::InvalidBaseUrl),
+            "case=cleartext_hostname url={url}"
+        );
+    }
+}
+
+#[test]
+fn config_rejects_userinfo_query_and_fragment() {
+    // Credentials in URLs, query strings, and fragments never belong in a
+    // service base URL; accepting them silently would leak or confuse.
+    for url in [
+        "https://user@opencode.ai",
+        "https://user:pass@opencode.ai",
+        "https://opencode.ai/inference/go?token=x",
+        "https://opencode.ai/inference/go#frag",
+        "http://user@127.0.0.1:8080",
+    ] {
+        let config = OpenCodeGoConfig::new(url.to_string(), "ocp-test/1.0".to_string());
+        assert_eq!(
+            config.err(),
+            Some(OpenCodeGoConfigError::InvalidBaseUrl),
+            "case=url_components url={url}"
+        );
     }
 }
 
@@ -147,5 +190,38 @@ fn rejects_non_entitlement_envelopes() {
         b"".as_slice(),
     ] {
         assert!(parse_entitlement_envelope(body).is_none(), "case={body:?}");
+    }
+}
+
+#[test]
+fn rejects_adversarial_years_without_panicking() {
+    // Year 0000 underflowed the civil-date conversion before; every
+    // pre-epoch or zero-shaped year must reject, never panic.
+    for input in [
+        "0000-01-01T00:00:00Z",
+        "0000-02-29T00:00:00Z",
+        "0000-12-31T23:59:59Z",
+        "0001-01-01T00:00:00Z",
+        "1969-12-31T23:59:59Z",
+    ] {
+        assert_eq!(parse_iso8601_z(input), None, "case={input}");
+    }
+    assert_eq!(
+        parse_iso8601_z("1970-01-01T00:00:00Z"),
+        Some(0),
+        "case=epoch_start"
+    );
+}
+
+#[test]
+fn rejects_non_ascii_without_slice_panics() {
+    // Multibyte characters straddle the fixed parse positions; rejection
+    // must never panic on untrusted meter payloads.
+    for input in [
+        "202é-11-21T15:00:00Z",
+        "２０２６-11-21T15:00:00Z",
+        "2026-11-21T15:00:00Z\u{85}",
+    ] {
+        assert_eq!(parse_iso8601_z(input), None, "case={input}");
     }
 }

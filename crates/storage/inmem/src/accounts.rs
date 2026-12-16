@@ -5,7 +5,23 @@ use ocp_kernel_accounts::{
 };
 use ocp_storage_contract::{AccountStore, StorageError};
 
-use crate::{InMemoryStorage, rebuild};
+use crate::{InMemoryStorage, rebuild, state::State};
+
+/// Rebuilds a stored member with its private policy merged from the policy
+/// store, the single source of truth (see the storage contract). Members are
+/// stored without their policy so the two views can never disagree.
+fn member_with_policy(state: &State, member: &Member) -> Result<Member, StorageError> {
+    Member::new(
+        member.id().clone(),
+        member.clerk_subject().to_owned(),
+        member.email().to_owned(),
+        member.display_name().to_owned(),
+        member.role(),
+        member.enabled(),
+        state.private_policies.get(member.id()).map(rebuild::policy),
+    )
+    .map_err(|_| StorageError::InvalidInput)
+}
 
 impl AccountStore for InMemoryStorage {
     async fn find_token(
@@ -13,34 +29,74 @@ impl AccountStore for InMemoryStorage {
         hash: &TokenHash,
     ) -> Result<Option<(Member, DownstreamToken)>, StorageError> {
         let state = self.read()?;
+        // The hash index prefilters candidates in expected constant time.
+        // Index equality on cryptographic digests is not meaningfully
+        // timing-sensitive — an attacker cannot iterate on hash prefixes
+        // through the random oracle — but the final verification still
+        // compares in constant time, as docs/specs/core/03-accounts.md
+        // demands of every authentication comparison.
         let Some(id) = state.token_hashes.get(hash) else {
             return Ok(None);
         };
         let Some(token) = state.tokens.get(id) else {
             return Ok(None);
         };
+        if !token.hash().constant_time_eq(hash) {
+            return Ok(None);
+        }
         let Some(member) = state.members.get(token.owner()) else {
             return Ok(None);
         };
         if !member.enabled() {
             return Ok(None);
         }
-        Ok(Some((rebuild::member(member)?, rebuild::token(token))))
+        Ok(Some((
+            member_with_policy(&state, member)?,
+            rebuild::token(token),
+        )))
     }
 
     async fn find_member(&self, id: &UserId) -> Result<Option<Member>, StorageError> {
         let state = self.read()?;
-        state.members.get(id).map(rebuild::member).transpose()
+        state
+            .members
+            .get(id)
+            .map(|member| member_with_policy(&state, member))
+            .transpose()
     }
 
     async fn list_members(&self) -> Result<Vec<Member>, StorageError> {
         let state = self.read()?;
-        state.members.values().map(rebuild::member).collect()
+        state
+            .members
+            .values()
+            .map(|member| member_with_policy(&state, member))
+            .collect()
     }
 
     async fn upsert_member(&self, member: &Member) -> Result<(), StorageError> {
-        let copy = rebuild::member(member)?;
-        self.write()?.members.insert(copy.id().clone(), copy);
+        let mut state = self.write()?;
+        // A carried policy syncs into the policy store; absence carries no
+        // meaning because provisioning upserts are unconditional, so it
+        // never clears an operator-set policy (see the storage contract).
+        if let Some(policy) = member.private_policy() {
+            state
+                .private_policies
+                .insert(member.id().clone(), rebuild::policy(policy));
+        }
+        // Members are stored stripped of their policy: the policy store is
+        // the single source of truth and read paths merge from it.
+        let stripped = Member::new(
+            member.id().clone(),
+            member.clerk_subject().to_owned(),
+            member.email().to_owned(),
+            member.display_name().to_owned(),
+            member.role(),
+            member.enabled(),
+            None,
+        )
+        .map_err(|_| StorageError::InvalidInput)?;
+        state.members.insert(stripped.id().clone(), stripped);
         Ok(())
     }
 

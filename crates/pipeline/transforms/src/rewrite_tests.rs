@@ -128,6 +128,27 @@ fn authorization_injected_when_absent_and_secret_available() {
 }
 
 #[test]
+fn inbound_authorization_stripped_when_no_upstream_secret() {
+    let mut rewrite = IngressRewrite::new(config());
+    let head = "POST /openai/v1/responses HTTP/1.1\r\nAuthorization: Bearer downstream-secret\r\nHost: x\r\n\r\n";
+    let context = TransformContext::new(
+        Direction::DownstreamToUpstream,
+        ProtocolFamily::OpenAiResponses,
+        Some("sess-1".to_owned()),
+        None,
+    );
+    let out = rewritten_head(rewrite.transform(head_frame(head), &context));
+    assert!(
+        !out.to_ascii_lowercase().contains("authorization"),
+        "downstream credential must be stripped, got: {out}"
+    );
+    assert!(
+        !out.contains("downstream-secret"),
+        "downstream key leaked: {out}"
+    );
+}
+
+#[test]
 fn unrelated_headers_preserved_verbatim_in_order() {
     let mut rewrite = IngressRewrite::new(config());
     let head = "POST /anthropic/v1/messages HTTP/1.1\r\nanthropic-beta: interleaved-thinking-2025-05-14\r\nX-Custom: yes\r\nanthropic-version: 2023-06-01\r\n\r\n";

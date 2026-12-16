@@ -72,12 +72,15 @@ pub(crate) async fn create_team(
         QuotaPolicy::from_dimensions(dimensions),
     ))
     .await
-    .map_err(|_| {
-        (
+    .map_err(|error| match error {
+        ocp_console_usecases::ConsoleError::Conflict => {
+            (StatusCode::CONFLICT, "a team with this name already exists").into_response()
+        }
+        _ => (
             StatusCode::UNPROCESSABLE_ENTITY,
             "team names are 1–64 characters",
         )
-            .into_response()
+            .into_response(),
     })?;
     Ok(Redirect::to("/admin/teams").into_response())
 }
@@ -123,7 +126,14 @@ pub(crate) async fn add_member(
         UserId::new(form.user_id.trim()),
     ))
     .await
-    .map_err(|_| internal_error())?;
+    .map_err(|error| match error {
+        ocp_console_usecases::ConsoleError::NotFound => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unknown member or team — members appear after their first sign-in",
+        )
+            .into_response(),
+        _ => internal_error(),
+    })?;
     Ok(Redirect::to(&format!("/admin/teams/{id}")).into_response())
 }
 

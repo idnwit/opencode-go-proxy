@@ -150,3 +150,75 @@ async fn hx_request_returns_fragment_without_shell() {
         "case=no sidebar in fragment"
     );
 }
+
+#[tokio::test]
+async fn handshake_redirect_preserves_query_string() {
+    let router = harness(VerdictKind::Member);
+    let request = Request::builder()
+        .uri("/?period=7d")
+        .header("cookie", "__client_uat=12345")
+        .body(axum::body::Body::empty())
+        .expect("request");
+    let response = router.oneshot(request).await.expect("response");
+    assert_eq!(
+        response.status(),
+        StatusCode::TEMPORARY_REDIRECT,
+        "case=307 handshake"
+    );
+    let location = response
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        location.contains("%3Fperiod%3D7d"),
+        "case=query string survives in redirect_url, got {location}"
+    );
+}
+
+#[tokio::test]
+async fn sidebar_shows_verified_email_not_user_id() {
+    let router = harness(VerdictKind::Member);
+    let response = router.oneshot(authed("/")).await.expect("response");
+    let body = body_string(response).await;
+    assert!(
+        body.contains(r#"<div class="email">an@example.com</div>"#),
+        "case=email in sidebar"
+    );
+    assert!(
+        !body.contains(r#"<div class="email">user-1</div>"#),
+        "case=no raw user id in sidebar"
+    );
+}
+
+#[tokio::test]
+async fn logout_clears_all_clerk_cookies_with_attributes() {
+    let router = harness(VerdictKind::Member);
+    let request = Request::builder()
+        .method("POST")
+        .uri("/logout")
+        .header("cookie", "__session=fake-test-token")
+        .body(axum::body::Body::empty())
+        .expect("request");
+    let response = router.oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::SEE_OTHER, "case=redirect");
+    let cookies: Vec<&str> = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    for name in ["__session", "__client_uat", "__clerk_db_jwt"] {
+        assert!(
+            cookies.iter().any(|c| c.starts_with(&format!("{name}="))),
+            "case={name} cleared"
+        );
+    }
+    for cookie in &cookies {
+        assert!(cookie.contains("Max-Age=0"), "case=expiry zeroed");
+        assert!(cookie.contains("HttpOnly"), "case=httponly");
+        assert!(cookie.contains("Secure"), "case=secure");
+        assert!(cookie.contains("SameSite=Lax"), "case=samesite");
+    }
+}

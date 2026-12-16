@@ -112,6 +112,20 @@ async fn full_app_enforces_boundary_authentication() {
         assert_eq!(response.status(), want, "case={case}");
     }
 
+    // The bearer scheme is case-insensitive per RFC 9110.
+    for (scheme, case) in [
+        ("bearer", "lowercase scheme"),
+        ("BEARER", "uppercase scheme"),
+    ] {
+        let response = client
+            .get(format!("{edge_url}/admin/pool"))
+            .header("authorization", format!("{scheme} {ADMIN_KEY}"))
+            .send()
+            .await
+            .expect("admin response");
+        assert_eq!(response.status(), 200, "case={case}");
+    }
+
     let pool: serde_json::Value = client
         .get(format!("{edge_url}/admin/pool"))
         .header("authorization", format!("Bearer {ADMIN_KEY}"))

@@ -16,7 +16,9 @@ pub use types::{ErasedExchange, HttpConfig, HttpError, InferenceOpen, OpenFuture
 /// concrete there: their `async fn` trait futures are then provably `Send`,
 /// which generic library code cannot prove for `async fn` in trait contracts.
 /// The exchange lives inside the response stream state: dropping the stream —
-/// downstream disconnect — drops the exchange and cancels upstream.
+/// downstream disconnect — drops the exchange and cancels upstream. Exchange
+/// errors surface as one terminal `Err` stream item, so the transport aborts
+/// the response body instead of presenting silent truncation as a clean EOF.
 ///
 /// ```ignore
 /// let forwarder = std::sync::Arc::new(forwarder);
@@ -43,6 +45,12 @@ macro_rules! erase_inference {
                         })
                         .collect(),
                 );
+                // Exchange errors surface as one terminal `Err` item rather
+                // than silent EOF: the transport then aborts the body
+                // mid-stream, the only honest failure signal once the status
+                // line is committed. Erasure boundary constraint: the item
+                // type is `Result<Vec<u8>, ProxyError>` because axum body
+                // streams require a typed error per frame.
                 let stream = ::futures_util::stream::unfold(
                     ::std::option::Option::Some(exchange),
                     |state| async move {
@@ -50,11 +58,17 @@ macro_rules! erase_inference {
                         match ::ocp_edge_api::InferenceExchange::next_chunk(&mut exchange).await {
                             ::std::result::Result::Ok(::std::option::Option::Some(chunk)) => {
                                 ::std::option::Option::Some((
-                                    chunk,
+                                    ::std::result::Result::Ok(chunk),
                                     ::std::option::Option::Some(exchange),
                                 ))
                             }
-                            _ => ::std::option::Option::None,
+                            ::std::result::Result::Ok(::std::option::Option::None) => {
+                                ::std::option::Option::None
+                            }
+                            ::std::result::Result::Err(error) => ::std::option::Option::Some((
+                                ::std::result::Result::Err(error),
+                                ::std::option::Option::None,
+                            )),
                         }
                     },
                 );

@@ -16,5 +16,6 @@ session revocation.
 - unknown key ids, tampered signatures, and garbage input fail closed as invalid
 - the verifier port maps detailed outcomes to `SessionVerdict` correctly
 - bootstrap admin emails resolve admin regardless of org role, case-insensitively; org `admin` role also resolves admin
-- config refuses missing bootstrap admins and invalid URLs
+- tokens without `exp`, without `iss`, or with an issuer other than the configured frontend API origin fail closed; a trailing-slash issuer normalizes
+- config refuses missing bootstrap admins, invalid URLs, and non-loopback plaintext HTTP
 - handshake decisions: expired/absent sessions with Clerk cookies redirect, fresh visitors go to sign-in

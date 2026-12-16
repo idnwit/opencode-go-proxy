@@ -20,6 +20,13 @@ pub const FAILURE_COOLDOWN_SECS: u64 = 60;
 pub const STICKY_SESSION_TTL_SECS: u64 = 3600;
 /// Maximum upstream keys tried for one request.
 pub const MAX_FAILOVER_ATTEMPTS: usize = 3;
+/// Maximum sticky-session mappings held at once.
+///
+/// Insertion beyond this bound first sweeps expired mappings, then evicts the
+/// stalest mapping, so distinct-session floods cannot grow memory without
+/// limit. Named bound per `.rules/engineering.md`; the spec carries no number
+/// (`TBD` there), this is the proxy-chosen bound.
+pub const MAX_STICKY_SESSIONS: usize = 65_536;
 
 #[cfg(test)]
 mod tests;

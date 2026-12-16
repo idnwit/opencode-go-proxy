@@ -33,6 +33,12 @@ where
         let now_secs = seed.started_at_unix_ms / 1000;
         let mut selection = self.select_key(&seed.session_id, now_secs)?;
         let mut rewrite = self.rewrite();
+        // Whether any upstream open was attempted. Metering consequence per
+        // docs/specs/core/04-metering.md: a terminal failure after upstream
+        // contact still yields one `failed` usage record; pool exhaustion
+        // before any contact (or a key missing from storage) yields none,
+        // because nothing meterable ever reached a provider.
+        let mut upstream_contacted = false;
         for attempt in 1..=MAX_FAILOVER_ATTEMPTS {
             let final_attempt = attempt == MAX_FAILOVER_ATTEMPTS;
             let outcome = match secrets.get(selection.key_id().as_str()) {
@@ -44,6 +50,7 @@ where
                         secret,
                     )?;
                     let credential = UpstreamCredential::new(secret.clone());
+                    upstream_contacted = true;
                     crate::attempt::probe(
                         &self.upstream,
                         upstream_request,
@@ -68,17 +75,24 @@ where
                 Probe::Retryable(kind) => {
                     tracing::info!(?kind, attempt, "upstream attempt failed before first byte");
                     if final_attempt {
-                        return self.terminal_failure(kind, seed, &selection);
+                        return self.terminal_failure(kind, seed, &selection, upstream_contacted);
                     }
                     match self.failover(&seed.session_id, &selection, kind, now_secs) {
                         Some(next) => selection = next,
                         // No further key is eligible: the last failure becomes
                         // the terminal outcome per failover rule 4.
-                        None => return self.terminal_failure(kind, seed, &selection),
+                        None => {
+                            return self.terminal_failure(
+                                kind,
+                                seed,
+                                &selection,
+                                upstream_contacted,
+                            );
+                        }
                     }
                 }
                 Probe::FinalFailure(kind) => {
-                    return self.terminal_failure(kind, seed, &selection);
+                    return self.terminal_failure(kind, seed, &selection, upstream_contacted);
                 }
             }
         }
@@ -119,8 +133,28 @@ where
         kind: FailureKind,
         seed: &UsageFactsSeed,
         selection: &KeySelection,
+        upstream_contacted: bool,
     ) -> Result<ForwardExchange<U::Exchange>, ProxyError> {
         if kind == FailureKind::Network {
+            // Every key failed pre-first-byte with a network-class error.
+            // When upstream was actually contacted the request is meterable
+            // work that failed: emit exactly one `failed` record even though
+            // no exchange ever exists. When the pool was exhausted before
+            // any contact — or keys were missing from storage — nothing
+            // reached a provider and no record is emitted. `TBD:` whether
+            // per-attempt granularity is worth recording once the metering
+            // spec addresses attempt-level detail.
+            if upstream_contacted {
+                let facts = self.finalize_facts(seed, selection.key_id().clone());
+                finalize(
+                    &facts,
+                    None,
+                    UsageStatus::Failed,
+                    &self.clock,
+                    &self.ids,
+                    &self.sink,
+                );
+            }
             return Err(ProxyError::new(
                 ErrorCode::UpstreamUnreachableError,
                 "network failure on every attempted key",
@@ -147,8 +181,17 @@ where
             &self.ids,
             &self.sink,
         );
+        // The body is a JSON error envelope; the head must say so or
+        // downstream clients cannot content-match the failure shape.
+        let head = InferenceResponseHead::new(
+            status,
+            vec![ocp_edge_api::DownstreamHeader::new(
+                "content-type".to_owned(),
+                "application/json".to_owned(),
+            )],
+        );
         ForwardExchange::preloaded(
-            InferenceResponseHead::new(status, vec![]),
+            head,
             body,
             facts,
             Arc::clone(&self.clock),

@@ -443,3 +443,75 @@ fn key_selection_reports_failover_flag() {
     let first = pool.select(&session("s1"), 0).expect("select");
     assert!(!first.failover(), "plain select is not a failover");
 }
+
+// ---- Sticky map bounds ----
+
+fn sticky_total(pool: &KeyPool, now: u64) -> usize {
+    ["a", "b", "c"]
+        .iter()
+        .map(|k| {
+            pool.status(&KeyId::new(*k), now)
+                .expect("status")
+                .sticky_sessions()
+        })
+        .sum()
+}
+
+#[test]
+fn sticky_map_is_bounded_at_max_sessions() {
+    let mut pool = pool3();
+    for i in 0..MAX_STICKY_SESSIONS {
+        let name = format!("flood-{i}");
+        select_key(&mut pool, &name, 0);
+    }
+    assert_eq!(sticky_total(&pool, 0), MAX_STICKY_SESSIONS);
+    // One more live session cannot grow the map past the bound: the stalest
+    // live mapping is evicted to make room.
+    select_key(&mut pool, "overflow", 1);
+    assert_eq!(
+        sticky_total(&pool, 1),
+        MAX_STICKY_SESSIONS,
+        "map must stay bounded"
+    );
+}
+
+#[test]
+fn sticky_eviction_removes_the_stalest_mapping() {
+    let mut pool = pool3();
+    // The victim is uniquely oldest: bound at t=0, everything else at t=1.
+    select_key(&mut pool, "victim", 0);
+    for i in 0..MAX_STICKY_SESSIONS - 1 {
+        let name = format!("flood-{i}");
+        select_key(&mut pool, &name, 1);
+    }
+    select_key(&mut pool, "overflow", 2);
+    // The victim's mapping is gone: reselecting it does not reuse its
+    // original key binding, it rebinds wherever round-robin now stands.
+    let rebound = select_key(&mut pool, "victim", 3);
+    assert_eq!(
+        select_key(&mut pool, "victim", 4),
+        rebound,
+        "rebound sticks"
+    );
+    // A session flooded in later kept its original mapping.
+    let survivor = select_key(&mut pool, "flood-1", 5);
+    assert_eq!(
+        survivor,
+        select_key(&mut pool, "flood-1", 6),
+        "survivor mapping sticky"
+    );
+}
+
+#[test]
+fn expired_mappings_are_swept_before_any_eviction() {
+    let mut pool = pool3();
+    for i in 0..MAX_STICKY_SESSIONS {
+        let name = format!("stale-{i}");
+        select_key(&mut pool, &name, 0);
+    }
+    // Everything is expired now: inserting one session must sweep rather
+    // than evict a live mapping.
+    let now = STICKY_SESSION_TTL_SECS + 1;
+    select_key(&mut pool, "fresh", now);
+    assert_eq!(sticky_total(&pool, now), 1, "expired mappings swept");
+}

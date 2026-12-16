@@ -19,8 +19,17 @@ pub(crate) fn valid_upstream_key(secret: &str) -> bool {
     })
 }
 
+/// The public console origin enters Clerk handshake redirect URLs, so it
+/// follows the same transport rule as service URLs: HTTPS everywhere except
+/// loopback development and test fixtures.
 pub(crate) fn valid_public_url(value: &str) -> bool {
-    parse_clean_http_url(value).is_some()
+    let Some(url) = parse_clean_http_url(value) else {
+        return false;
+    };
+    if url.scheme() == "https" {
+        return true;
+    }
+    url.host_str().is_some_and(loopback_host)
 }
 
 /// Clerk-hosted sign-in URLs may carry redirect query parameters, unlike API

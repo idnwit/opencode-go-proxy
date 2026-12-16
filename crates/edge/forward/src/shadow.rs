@@ -24,17 +24,25 @@ pub(crate) struct MeterShadow {
 }
 
 impl MeterShadow {
-    pub(crate) fn new(is_sse: bool, protocol: ProtocolFamily) -> Self {
+    pub(crate) fn new(is_sse: bool, protocol: ProtocolFamily, request_model: Option<&str>) -> Self {
         let mode = if is_sse {
             FrameDecoderMode::ServerSentEvents
         } else {
             FrameDecoderMode::BodyChunks
         };
+        let mut metering = EgressMetering::new();
+        // docs/specs/core/04-metering.md: the record model source is the
+        // request body; Anthropic response payloads never carry one, so the
+        // transform needs it up front or streaming Anthropic exchanges can
+        // never produce a complete record.
+        if let Some(model) = request_model {
+            metering.set_request_model(model);
+        }
         Self {
             is_sse,
             protocol,
             decoder: FrameDecoder::new(mode),
-            metering: EgressMetering::new(),
+            metering,
             observation: None,
             shadow_body: Vec::new(),
         }

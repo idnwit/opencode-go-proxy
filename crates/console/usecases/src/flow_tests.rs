@@ -13,7 +13,7 @@ use ocp_kernel_metering::{
 };
 use ocp_kernel_quota::{Dimension, QuotaBound, QuotaPolicy};
 use ocp_pipeline_core::{ProtocolFamily, UsageObservation};
-use ocp_storage_contract::UsageStore;
+use ocp_storage_contract::{AccountStore, UsageStore};
 use ocp_storage_inmem::InMemoryStorage;
 use ocp_upstream_contract::{
     ModelCatalog, UpstreamClient, UpstreamCredential, UpstreamError, UpstreamExchange,
@@ -80,6 +80,24 @@ fn harness() -> ConsoleUseCases<InMemoryStorage, NoopUpstream> {
     });
     let clock: ClockSource = Box::new(|| NOW);
     ConsoleUseCases::new(InMemoryStorage::new(), NoopUpstream, randomness, clock)
+}
+
+/// Writes a minimal provisioned member record for membership-dependent tests.
+async fn provision<S>(storage: &S, user: &str)
+where
+    S: AccountStore,
+{
+    let member = ocp_kernel_accounts::Member::new(
+        UserId::new(user),
+        format!("sub-{user}"),
+        format!("{user}@example.com"),
+        user.to_owned(),
+        Role::Member,
+        true,
+        None,
+    )
+    .expect("valid member");
+    storage.upsert_member(&member).await.expect("upsert member");
 }
 
 fn member_identity() -> ConsoleIdentity {
@@ -326,6 +344,7 @@ async fn team_editing_flows_move_effective_quota() {
         )
         .await
         .expect("create team");
+    provision(service.storage(), "user-1").await;
     service
         .add_team_member(&admin_identity(), &team_id, &user)
         .await
@@ -357,4 +376,212 @@ async fn team_editing_flows_move_effective_quota() {
         Some(ConsoleError::NotFound),
         "case=remove twice"
     );
+}
+
+struct SpyDirectory {
+    calls: Arc<Mutex<usize>>,
+}
+
+impl crate::IdentityDirectory for SpyDirectory {
+    async fn profile(&self, subject: &str) -> Result<crate::IdentityProfile, ConsoleError> {
+        *self.calls.lock().expect("test lock") += 1;
+        Ok(crate::IdentityProfile::new(
+            subject.to_owned(),
+            "an@example.com".to_owned(),
+            "An Nguyen".to_owned(),
+        ))
+    }
+    async fn revoke_session(&self, _session_id: &str) -> Result<(), ConsoleError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn lazy_provisioning_skips_backend_once_member_exists() {
+    let service = harness();
+    let calls = Arc::new(Mutex::new(0usize));
+    let directory = SpyDirectory {
+        calls: Arc::clone(&calls),
+    };
+    let identity = member_identity();
+    crate::provision_member(service.storage(), &directory, &identity)
+        .await
+        .expect("first sign-in provisions");
+    crate::provision_member(service.storage(), &directory, &identity)
+        .await
+        .expect("second request provisions lazily");
+    assert_eq!(
+        *calls.lock().expect("test lock"),
+        1,
+        "case=second request does not call the identity backend"
+    );
+}
+
+#[tokio::test]
+async fn team_name_uniqueness_conflicts_on_create() {
+    let service = harness();
+    service
+        .create_team(
+            &admin_identity(),
+            "eng".to_owned(),
+            policy(&[(Dimension::TokensTotal, finite(5_000))]),
+        )
+        .await
+        .expect("first team");
+    let duplicate = service
+        .create_team(
+            &admin_identity(),
+            "eng".to_owned(),
+            policy(&[(Dimension::TokensTotal, finite(1_000))]),
+        )
+        .await;
+    assert_eq!(
+        duplicate.err(),
+        Some(ConsoleError::Conflict),
+        "case=duplicate name conflicts"
+    );
+}
+
+#[tokio::test]
+async fn add_team_member_requires_existing_member_and_team() {
+    let service = harness();
+    let team_id = service
+        .create_team(
+            &admin_identity(),
+            "eng".to_owned(),
+            policy(&[(Dimension::TokensTotal, finite(5_000))]),
+        )
+        .await
+        .expect("create team");
+    let ghost = service
+        .add_team_member(&admin_identity(), &team_id, &UserId::new("user-ghost"))
+        .await;
+    assert_eq!(
+        ghost.err(),
+        Some(ConsoleError::NotFound),
+        "case=unprovisioned member rejected"
+    );
+    provision(service.storage(), "user-1").await;
+    let no_team = service
+        .add_team_member(
+            &admin_identity(),
+            &ocp_kernel_accounts::TeamId::new("team-nope"),
+            &UserId::new("user-1"),
+        )
+        .await;
+    assert_eq!(
+        no_team.err(),
+        Some(ConsoleError::NotFound),
+        "case=unknown team rejected"
+    );
+}
+
+#[tokio::test]
+async fn admin_revokes_other_members_token() {
+    let service = harness();
+    let creation = service
+        .create_token(&member_identity(), TokenName::new("ci-bot").expect("name"))
+        .await
+        .expect("create");
+    let token_id = creation.metadata().id().clone();
+    let forbidden = service
+        .admin_revoke_token(&member_identity(), &UserId::new("user-1"), &token_id)
+        .await;
+    assert_eq!(
+        forbidden.err(),
+        Some(ConsoleError::Forbidden),
+        "case=member cannot admin-revoke"
+    );
+    service
+        .admin_revoke_token(&admin_identity(), &UserId::new("user-1"), &token_id)
+        .await
+        .expect("admin revokes");
+    let rows = service.list_tokens(&member_identity()).await.expect("list");
+    assert!(!rows[0].active, "case=token revoked");
+    let cross = service
+        .admin_revoke_token(&admin_identity(), &UserId::new("user-2"), &token_id)
+        .await;
+    assert_eq!(
+        cross.err(),
+        Some(ConsoleError::NotFound),
+        "case=token id never crosses members"
+    );
+}
+
+#[tokio::test]
+async fn request_history_filters_actually_filter() {
+    let service = harness();
+    let creation = service
+        .create_token(&member_identity(), TokenName::new("laptop").expect("name"))
+        .await
+        .expect("create");
+    let key_id = creation.metadata().id().as_str().to_owned();
+    service
+        .storage()
+        .append_usage(usage_record(
+            "r1",
+            "user-1",
+            &key_id,
+            "kimi-k3",
+            NOW * 1_000 - 60_000,
+            100,
+            50,
+            0,
+        ))
+        .await
+        .expect("append");
+    service
+        .storage()
+        .append_usage(usage_record(
+            "r2",
+            "user-1",
+            "other-key",
+            "glm-5.3",
+            NOW * 1_000 - 30_000,
+            100,
+            50,
+            0,
+        ))
+        .await
+        .expect("append");
+    let identity = member_identity();
+
+    let filters = crate::RequestFilters {
+        model: Some("kimi-k3".to_owned()),
+        ..Default::default()
+    };
+    let page = service
+        .request_history(&identity, &filters, None, 25)
+        .await
+        .expect("history");
+    assert_eq!(page.rows.len(), 1, "case=model filter excludes r2");
+    assert_eq!(page.rows[0].id, "r1");
+
+    let filters = crate::RequestFilters {
+        token: Some(key_id.clone()),
+        ..Default::default()
+    };
+    let page = service
+        .request_history(&identity, &filters, None, 25)
+        .await
+        .expect("history");
+    assert_eq!(page.rows.len(), 1, "case=token filter excludes r2");
+    assert_eq!(page.rows[0].id, "r1");
+
+    let filters = crate::RequestFilters {
+        from_ms: Some(NOW * 1_000 - 45_000),
+        ..Default::default()
+    };
+    let page = service
+        .request_history(&identity, &filters, None, 25)
+        .await
+        .expect("history");
+    assert_eq!(page.rows.len(), 1, "case=date filter excludes r1");
+    assert_eq!(page.rows[0].id, "r2");
+
+    let page = service
+        .request_history(&identity, &crate::RequestFilters::default(), None, 25)
+        .await
+        .expect("history");
+    assert_eq!(page.rows.len(), 2, "case=no filters returns both");
 }

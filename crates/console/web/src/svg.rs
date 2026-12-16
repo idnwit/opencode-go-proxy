@@ -82,11 +82,13 @@ pub(crate) fn stacked_bars(days: &[DaySeriesRow], models: &[String], label: &str
 /// Renders the request-volume histogram strip over 60 buckets.
 ///
 /// Geometry copies `requests.html`: `viewBox="0 0 299 40"`, 5px pitch, 3px
-/// bars, accent fill at 40% opacity.
+/// bars, accent fill at 40% opacity. The label states honestly what the
+/// buckets cover: the loaded history rows bucketed by minute-of-age across
+/// the last hour, not a fleet-wide per-minute series.
 pub(crate) fn histogram(bucket_counts: &[u64]) -> String {
     let max = bucket_counts.iter().copied().max().unwrap_or(0).max(1);
     let mut svg = String::from(
-        r#"<svg viewBox="0 0 299 40" preserveAspectRatio="none" role="img" aria-label="Request volume histogram" style="width:100%;height:40px;display:block">"#,
+        r#"<svg viewBox="0 0 299 40" preserveAspectRatio="none" role="img" aria-label="Loaded requests per minute over the last hour" style="width:100%;height:40px;display:block">"#,
     );
     for (index, count) in bucket_counts.iter().enumerate().take(60) {
         let height = ((*count as f64 / max as f64) * 38.0).max(1.0) as u32;

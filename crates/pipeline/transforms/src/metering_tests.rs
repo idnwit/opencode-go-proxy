@@ -357,3 +357,90 @@ fn cost_lexeme_is_never_reformatted() {
         );
     }
 }
+
+#[test]
+fn request_model_overrides_missing_response_model() {
+    // Anthropic message_delta never carries a model field; the observation
+    // model must come from the request body per spec core/04-metering.md.
+    let mut metering = EgressMetering::new();
+    metering.set_request_model("muse-large");
+    let actions = metering.transform(
+        sse_frame(ANTHROPIC_MESSAGE_DELTA),
+        &downstream_context(ProtocolFamily::AnthropicMessages),
+    );
+    let (_, emitted) = split_actions(actions);
+    assert_eq!(emitted.len(), 1);
+    assert_eq!(emitted[0].model(), Some("muse-large"));
+}
+
+#[test]
+fn response_model_used_when_request_model_unset() {
+    let mut metering = EgressMetering::new();
+    let actions = metering.transform(
+        sse_frame(RESPONSES_COMPLETED),
+        &downstream_context(ProtocolFamily::OpenAiResponses),
+    );
+    let (_, emitted) = split_actions(actions);
+    assert_eq!(emitted[0].model(), Some("muse-large"));
+}
+
+#[test]
+fn request_model_wins_over_response_model() {
+    let mut metering = EgressMetering::new();
+    metering.set_request_model("requested-alias");
+    let actions = metering.transform(
+        sse_frame(RESPONSES_COMPLETED),
+        &downstream_context(ProtocolFamily::OpenAiResponses),
+    );
+    let (_, emitted) = split_actions(actions);
+    assert_eq!(
+        emitted[0].model(),
+        Some("requested-alias"),
+        "spec: model source is the request body"
+    );
+}
+
+#[test]
+fn multi_chunk_non_streaming_body_is_reassembled_and_metered() {
+    let body = br#"{"id":"chatcmpl-fake07","object":"chat.completion","model":"deepseek-v4","choices":[],"usage":{"prompt_tokens":50,"completion_tokens":17,"opencode":{"cost":0.00001234,"tokens":{"input":50,"output":17}}}}"#;
+    let split = body.len() / 2;
+    let mut metering = EgressMetering::new();
+    let context = downstream_context(ProtocolFamily::OpenAiChatCompletions);
+    let first = Frame::BodyChunk(BodyChunk::from_bytes(body[..split].to_vec()));
+    let (_, emitted_first) = split_actions(metering.transform(first, &context));
+    assert!(
+        emitted_first.is_empty(),
+        "partial json must not yield an observation"
+    );
+    let second = Frame::BodyChunk(BodyChunk::from_bytes(body[split..].to_vec()));
+    let (_, emitted_second) = split_actions(metering.transform(second, &context));
+    assert_eq!(emitted_second.len(), 1, "reassembled body must meter");
+    assert_eq!(emitted_second[0].input_tokens(), Some(50));
+    assert_eq!(emitted_second[0].output_tokens(), Some(17));
+}
+
+#[test]
+fn oversized_non_streaming_body_still_forwards_byte_identical() {
+    // A body beyond the reassembly cap forwards untouched; metering is
+    // skipped rather than buffering without bound.
+    let mut body =
+        br#"{"id":"x","object":"chat.completion","usage":{"prompt_tokens":1,"completion_tokens":1},"pad":""#
+            .to_vec();
+    body.extend(std::iter::repeat_n(b'x', 1024 * 1024));
+    body.extend(br#""}"#.to_vec());
+    let mut metering = EgressMetering::new();
+    let context = downstream_context(ProtocolFamily::OpenAiChatCompletions);
+    let half = body.len() / 2;
+    let first = Frame::BodyChunk(BodyChunk::from_bytes(body[..half].to_vec()));
+    let raw_first = first.as_bytes().to_vec();
+    let (forwarded_first, _) = split_actions(metering.transform(first, &context));
+    assert_eq!(forwarded_first, vec![raw_first]);
+    let second = Frame::BodyChunk(BodyChunk::from_bytes(body[half..].to_vec()));
+    let raw_second = second.as_bytes().to_vec();
+    let (forwarded_second, emitted) = split_actions(metering.transform(second, &context));
+    assert_eq!(forwarded_second, vec![raw_second], "byte-identical");
+    assert!(
+        emitted.is_empty(),
+        "over-cap bodies are not metered but must forward"
+    );
+}

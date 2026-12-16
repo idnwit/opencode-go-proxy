@@ -22,7 +22,12 @@ pub fn record_from_observation(
         .model()
         .map(str::to_owned)
         .ok_or(MeteringError::MissingField)?;
-    let cost = observation.cost().map(normalize_cost).transpose()?;
+    // A malformed or overflowing cost lexeme degrades to cost-absent rather
+    // than discarding the record: the schema records whatever was observed,
+    // and token fields must survive a bad cost number.
+    let cost = observation
+        .cost()
+        .and_then(|observed| normalize_cost(observed).ok());
     Ok(UsageRecord {
         id,
         timestamp_unix_ms: timing.started_at_unix_ms(),

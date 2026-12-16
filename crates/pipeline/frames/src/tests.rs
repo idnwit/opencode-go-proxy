@@ -79,12 +79,44 @@ fn partial_frames_never_emit_before_blank_line() {
 }
 
 #[test]
-fn trailing_partial_event_is_dropped_at_finish() {
-    let frames = decode_all(
-        FrameDecoderMode::ServerSentEvents,
-        &[b"data: complete\n\ndata: partial-no-terminator"],
+fn trailing_partial_event_is_preserved_at_finish() {
+    let input: &[u8] = b"data: complete\n\ndata: partial-no-terminator";
+    let frames = decode_all(FrameDecoderMode::ServerSentEvents, &[input]);
+    assert_eq!(frames.len(), 2, "partial trailing bytes form one frame");
+    assert_eq!(
+        reconstructed(&frames),
+        input,
+        "trailing bytes survive byte-identical"
     );
+    let Frame::ServerSentEvent(event) = &frames[1] else {
+        panic!("expected sse frame");
+    };
+    assert_eq!(event.data(), b"partial-no-terminator");
+}
+
+#[test]
+fn finish_on_empty_buffer_emits_nothing() {
+    let mut decoder = FrameDecoder::new(FrameDecoderMode::ServerSentEvents);
+    assert!(decoder.finish().is_empty());
+}
+
+#[test]
+fn colonless_data_line_is_empty_value_field() {
+    let frames = decode_all(FrameDecoderMode::ServerSentEvents, &[b"data\nevent\n\n"]);
     assert_eq!(frames.len(), 1);
+    let Frame::ServerSentEvent(event) = &frames[0] else {
+        panic!("expected sse frame");
+    };
+    assert_eq!(
+        event.data(),
+        b"",
+        "colon-less data line carries an empty value"
+    );
+    assert_eq!(
+        event.event(),
+        Some(""),
+        "colon-less event line carries an empty value"
+    );
 }
 
 #[test]

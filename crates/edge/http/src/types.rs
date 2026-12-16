@@ -22,17 +22,20 @@ pub type OpenFuture = Pin<
 /// A type-erased live exchange: response metadata plus the chunk stream.
 ///
 /// The stream owns the concrete exchange; dropping the stream cancels the
-/// exchange, which is how downstream disconnects reach upstream.
+/// exchange, which is how downstream disconnects reach upstream. Mid-stream
+/// exchange failures surface as exactly one terminal `Err` item — never as
+/// silent truncation — so the transport can abort the downstream body with a
+/// genuine stream error instead of a clean-looking EOF.
 pub struct ErasedExchange {
     head: InferenceResponseHead,
-    stream: Pin<Box<dyn Stream<Item = Vec<u8>> + Send>>,
+    stream: Pin<Box<dyn Stream<Item = Result<Vec<u8>, ocp_edge_api::ProxyError>> + Send>>,
 }
 
 impl ErasedExchange {
     /// Creates an erased exchange from its parts.
     pub fn new(
         head: InferenceResponseHead,
-        stream: Pin<Box<dyn Stream<Item = Vec<u8>> + Send>>,
+        stream: Pin<Box<dyn Stream<Item = Result<Vec<u8>, ocp_edge_api::ProxyError>> + Send>>,
     ) -> Self {
         Self { head, stream }
     }
@@ -43,7 +46,9 @@ impl ErasedExchange {
     }
 
     /// Returns the owned chunk stream.
-    pub fn into_stream(self) -> Pin<Box<dyn Stream<Item = Vec<u8>> + Send>> {
+    pub fn into_stream(
+        self,
+    ) -> Pin<Box<dyn Stream<Item = Result<Vec<u8>, ocp_edge_api::ProxyError>> + Send>> {
         self.stream
     }
 }

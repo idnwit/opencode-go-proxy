@@ -7,9 +7,10 @@ Abstract: The admin API provisions users and upstream keys and exposes usage sta
 
 ## Authentication and namespace
 
-1. All admin endpoints require `Authorization: Bearer <admin key>`; failures return `401`.
-2. Every admin path starts with `/admin/`; inference paths never accept admin keys.
-3. Admin traffic follows the same redaction rules as inference traffic.
+1. All admin endpoints require `Authorization: Bearer <admin key>`; failures return `401`. The scheme keyword is case-insensitive per RFC 9110, and key comparison is constant-time.
+2. Static admin keys are at least 16 characters; the process refuses to start with a shorter key.
+3. Every admin path starts with `/admin/`; inference paths never accept admin keys.
+4. Admin traffic follows the same redaction rules as inference traffic.
 
 ## Endpoints
 
