@@ -46,6 +46,16 @@ pub trait PoolRuntime: Send + Sync {
     /// skips rate-limited keys (`docs/specs/core/02-key-pool.md` quota
     /// awareness rule 2).
     fn update_meters(&self, key: &KeyId, meters: UpstreamMeters);
+    /// Whether the statuses are last-known pool-sync reports rather than
+    /// the live pool.
+    ///
+    /// Split-mode account services answer `true`: mutations persist to
+    /// storage immediately but reach the proxy's runtime pool on the next
+    /// sync round, and rendered meters are the proxy's reported snapshots.
+    /// The live-pool wiring answers `false` — mutations apply in-process.
+    fn last_known(&self) -> bool {
+        false
+    }
 }
 
 /// A pool runtime for tests and bootstrap wiring without a live forwarder.
@@ -110,6 +120,9 @@ pub struct AdminPoolView {
     pub invalid_credential: usize,
     /// Keys disabled manually.
     pub manual: usize,
+    /// Whether the view renders last-known sync state: mutations apply to
+    /// the proxy on the next sync round rather than in-process.
+    pub last_known: bool,
 }
 
 /// The masked display form: `oc_sk_` prefix plus the body's first and last
@@ -195,7 +208,15 @@ where
         let Some(record) = records.iter().find(|r| r.id() == status.key_id()) else {
             continue;
         };
-        let meters = cache.get(status.key_id());
+        // Meter source precedence: the console's own latest-successful poll
+        // cache first; otherwise the snapshots the status itself carries.
+        // For a live pool those are the same polls pushed back through
+        // `update_meters`; for a last-known registry they are the proxy's
+        // latest sync report (`docs/specs/console/06-key-pool.md` rule 4).
+        let meters = cache
+            .get(status.key_id())
+            .or_else(|| Some(status.meters().clone()))
+            .filter(|m| m.rolling().is_some() || m.weekly().is_some() || m.monthly().is_some());
         let rolling = meters.as_ref().and_then(|m| m.rolling().cloned());
         let weekly = meters.as_ref().and_then(|m| m.weekly().cloned());
         let monthly = meters.as_ref().and_then(|m| m.monthly().cloned());
@@ -242,5 +263,6 @@ where
             .filter(|row| row.disabled_reason == Some(DisableReason::Manual))
             .count(),
         rows,
+        last_known: pool.last_known(),
     })
 }

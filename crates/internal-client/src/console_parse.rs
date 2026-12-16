@@ -19,37 +19,37 @@ use ocp_kernel_quota::{Dimension, ModelId, QuotaBound, QuotaPolicy, UsageTotals,
 use ocp_pipeline_core::ProtocolFamily;
 use serde_json::Value;
 
-fn err() -> ConsoleError {
+pub(crate) fn err() -> ConsoleError {
     ConsoleError::Backend
 }
 
-fn as_u64(value: &Value) -> Result<u64, ConsoleError> {
+pub(crate) fn as_u64(value: &Value) -> Result<u64, ConsoleError> {
     value.as_u64().ok_or_else(err)
 }
 
-fn as_str(value: &Value) -> Result<&str, ConsoleError> {
+pub(crate) fn as_str(value: &Value) -> Result<&str, ConsoleError> {
     value.as_str().ok_or_else(err)
 }
 
-fn field<'a>(value: &'a Value, key: &str) -> Result<&'a Value, ConsoleError> {
+pub(crate) fn field<'a>(value: &'a Value, key: &str) -> Result<&'a Value, ConsoleError> {
     value.get(key).ok_or_else(err)
 }
 
-fn opt_u64(value: &Value) -> Result<Option<u64>, ConsoleError> {
+pub(crate) fn opt_u64(value: &Value) -> Result<Option<u64>, ConsoleError> {
     if value.is_null() {
         return Ok(None);
     }
     Ok(Some(as_u64(value)?))
 }
 
-fn opt_string(value: &Value) -> Result<Option<String>, ConsoleError> {
+pub(crate) fn opt_string(value: &Value) -> Result<Option<String>, ConsoleError> {
     if value.is_null() {
         return Ok(None);
     }
     Ok(Some(as_str(value)?.to_owned()))
 }
 
-fn opt_array(value: &Value, key: &str) -> Result<Vec<Value>, ConsoleError> {
+pub(crate) fn opt_array(value: &Value, key: &str) -> Result<Vec<Value>, ConsoleError> {
     match value.get(key) {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(array) => array.as_array().cloned().ok_or_else(err),

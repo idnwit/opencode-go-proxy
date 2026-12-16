@@ -32,6 +32,7 @@ const SERVICE_TOKEN_CONSOLE: &str = "split-smoke-console-token-32chars-min!";
 const ADMIN_KEY: &str = "split-smoke-machine-admin-key";
 const DEV_EMAIL: &str = "dev@example.com";
 const UPSTREAM_SECRET: &str = "oc_sk_splitsmokekey00001";
+const CONSOLE_ADDED_SECRET: &str = "oc_sk_consoleaddedkey0002";
 
 async fn spawn(router: Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -99,7 +100,11 @@ async fn boot_console(account_url: &str) -> String {
 
 #[tokio::test]
 async fn three_service_split_proves_the_full_loop() {
-    let fake = FakeUpstream::spawn(vec![(UPSTREAM_SECRET.to_owned(), Behavior::Valid)]).await;
+    let fake = FakeUpstream::spawn(vec![
+        (UPSTREAM_SECRET.to_owned(), Behavior::Valid),
+        (CONSOLE_ADDED_SECRET.to_owned(), Behavior::Valid),
+    ])
+    .await;
     let account = boot_account().await;
     let proxy = boot_proxy(&account, fake.url()).await;
     let console = boot_console(&account).await;
@@ -210,6 +215,100 @@ async fn three_service_split_proves_the_full_loop() {
         })
         .await,
         "case=dashboard-shows-usage"
+    );
+
+    // 8. An admin quota edit through the thin console UI changes validate
+    // behavior: a 1-token private policy makes inference 429, and restoring
+    // a large policy through the same console POST makes it serve again.
+    let denied = client
+        .post(format!("{console}/admin/members/{dev_user}/quota"))
+        .form(&[("tokens_total", "1")])
+        .send()
+        .await
+        .expect("quota form response");
+    assert_eq!(denied.status(), 200, "case=thin-quota-edit-accepted");
+    assert!(
+        eventually(|| async {
+            client
+                .post(format!("{proxy}/openai/v1/chat/completions"))
+                .header("authorization", format!("Bearer {plaintext}"))
+                .header("content-type", "application/json")
+                .body(r#"{"model":"gpt-split","stream":true,"messages":[]}"#)
+                .send()
+                .await
+                .map(|response| response.status() == 429)
+                .unwrap_or(false)
+        })
+        .await,
+        "case=console-quota-edit-429s-inference"
+    );
+    let restored = client
+        .post(format!("{console}/admin/members/{dev_user}/quota"))
+        .form(&[("tokens_total", "1000000000")])
+        .send()
+        .await
+        .expect("quota restore response");
+    assert_eq!(restored.status(), 200, "case=thin-quota-restore-accepted");
+
+    // 9. The admin pool screen renders thinly from last-known sync state and
+    // honestly discloses the propagation lag.
+    assert!(
+        eventually(|| async {
+            let page = client
+                .get(format!("{console}/admin/pool"))
+                .send()
+                .await
+                .expect("pool page");
+            page.status() == 200
+                && page
+                    .text()
+                    .await
+                    .map(|body| {
+                        body.contains("oc_sk_spli…0001") && body.contains("last sync report")
+                    })
+                    .unwrap_or(false)
+        })
+        .await,
+        "case=pool-screen-thin-last-known"
+    );
+
+    // 10. Pool actions via the thin console persist on the account service
+    // and propagate to the proxy within the sync interval: add one key,
+    // disable the seeded boot key, then inference must reach the upstream
+    // with the console-added material — it is the only enabled key left.
+    let added = client
+        .post(format!("{console}/admin/pool/keys"))
+        .form(&[("key", CONSOLE_ADDED_SECRET)])
+        .send()
+        .await
+        .expect("add key response");
+    assert_eq!(added.status(), 200, "case=thin-pool-add-key");
+    let disabled = client
+        .post(format!("{console}/admin/pool/keys/boot-key-1/disable"))
+        .send()
+        .await
+        .expect("disable key response");
+    assert_eq!(disabled.status(), 200, "case=thin-pool-disable-key");
+    assert!(
+        eventually(|| async {
+            let response = client
+                .post(format!("{proxy}/openai/v1/chat/completions"))
+                .header("authorization", format!("Bearer {plaintext}"))
+                .header("content-type", "application/json")
+                .body(r#"{"model":"gpt-split","stream":true,"messages":[]}"#)
+                .send()
+                .await;
+            matches!(response, Ok(r) if r.status() == 200)
+                && fake.captures().iter().any(|capture| {
+                    capture.method == "POST"
+                        && capture
+                            .authorization
+                            .as_deref()
+                            .is_some_and(|value| value.contains(CONSOLE_ADDED_SECRET))
+                })
+        })
+        .await,
+        "case=console-pool-actions-propagate"
     );
     if std::env::var("SPLIT_SMOKE_DEBUG").is_ok() {
         let raw = client

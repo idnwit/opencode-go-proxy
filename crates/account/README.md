@@ -29,3 +29,6 @@ and key-pool metadata behind the storage port, per
 - Distinct proxy and console service tokens never cross-authenticate; neither service token authenticates machine admin.
 - Organization-role and bootstrap provisioning resolve admin server-side, case-insensitively for bootstrap email, and refresh stored role changes without restart.
 - Console request history rejects invalid status filters and limits outside `1..=200`; valid bounds pass.
+- Console admin endpoints (policy replace, token revocation, team lifecycle, key pool) resolve the admin role server-side and reject member callers with 403 and unknown members with 401.
+- Malformed wire policies reject the whole mutation closed; duplicate or misshapen upstream keys conflict or fail validation.
+- The console key-pool view renders last-known sync state with reported meters and the `last_known` flag; pool mutations write storage and appear in the next authoritative sync response.

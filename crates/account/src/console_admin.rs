@@ -1,0 +1,219 @@
+//! `/internal/console/admin/` mutation and pool endpoints for the thin
+//! console.
+//!
+//! Same trust model as `console.rs` (`docs/specs/core/06-account-service.md`
+//! member-and-admin rule 1): service token plus the trusted `x-ocp-member`
+//! header, with the admin role resolved server-side inside the reused
+//! console use cases — never from the header. Pool endpoints render and
+//! mutate last-known sync state: mutations persist to storage and propagate
+//! to the proxy's runtime pool on the next sync round (`console/06-key-pool.md`
+//! actions rules 1-2).
+
+use std::sync::Arc;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{Router, delete, get, post};
+use ocp_kernel_accounts::{DownstreamKeyId, TeamId, UserId};
+use ocp_kernel_keypool::KeyId;
+use serde::Deserialize;
+
+use crate::console::{console_failure, resolve_identity};
+use crate::console_json;
+use crate::ops::AccountOps;
+
+/// Builds the admin mutation and pool routes; merged into the console
+/// router before the shared `Arc<AccountOps>` state is attached.
+pub(crate) fn admin_router() -> Router<Arc<AccountOps>> {
+    Router::new()
+        .route(
+            "/internal/console/admin/members/{id}/policy",
+            axum::routing::put(handle_set_private_policy),
+        )
+        .route(
+            "/internal/console/admin/members/{id}/tokens/{token}",
+            delete(handle_admin_revoke_token),
+        )
+        .route("/internal/console/admin/teams", post(handle_team_create))
+        .route(
+            "/internal/console/admin/teams/{id}/members",
+            post(handle_team_add_member),
+        )
+        .route(
+            "/internal/console/admin/teams/{id}/members/{user}",
+            delete(handle_team_remove_member),
+        )
+        .route("/internal/console/admin/pool", get(handle_pool_view))
+        .route(
+            "/internal/console/admin/pool/keys",
+            post(handle_pool_add_key),
+        )
+        .route(
+            "/internal/console/admin/pool/keys/{id}/enabled",
+            post(handle_pool_set_enabled),
+        )
+}
+
+#[derive(Deserialize)]
+struct PolicyBody {
+    /// `null` clears the member's private policy entirely.
+    policy: Option<serde_json::Value>,
+}
+
+async fn handle_set_private_policy(
+    State(ops): State<Arc<AccountOps>>,
+    headers: axum::http::HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<PolicyBody>,
+) -> Response {
+    let identity = match resolve_identity(&ops, &headers).await {
+        Ok(identity) => identity,
+        Err(error) => return console_failure(&error),
+    };
+    let policy = match &body.policy {
+        None => None,
+        Some(wire) => match console_json::policy_from_wire(wire) {
+            Ok(policy) => Some(policy),
+            Err(error) => return console_failure(&error),
+        },
+    };
+    match (ops.set_private_policy)((identity, UserId::new(id), policy)).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => console_failure(&error),
+    }
+}
+
+async fn handle_admin_revoke_token(
+    State(ops): State<Arc<AccountOps>>,
+    headers: axum::http::HeaderMap,
+    Path((id, token)): Path<(String, String)>,
+) -> Response {
+    let identity = match resolve_identity(&ops, &headers).await {
+        Ok(identity) => identity,
+        Err(error) => return console_failure(&error),
+    };
+    match (ops.admin_revoke_token)((identity, UserId::new(id), DownstreamKeyId::new(token))).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => console_failure(&error),
+    }
+}
+
+#[derive(Deserialize)]
+struct CreateTeamBody {
+    name: String,
+    policy: serde_json::Value,
+}
+
+async fn handle_team_create(
+    State(ops): State<Arc<AccountOps>>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<CreateTeamBody>,
+) -> Response {
+    let identity = match resolve_identity(&ops, &headers).await {
+        Ok(identity) => identity,
+        Err(error) => return console_failure(&error),
+    };
+    let policy = match console_json::policy_from_wire(&body.policy) {
+        Ok(policy) => policy,
+        Err(error) => return console_failure(&error),
+    };
+    match (ops.create_team)((identity, body.name, policy)).await {
+        Ok(team_id) => Json(serde_json::json!({ "team_id": team_id.as_str() })).into_response(),
+        Err(error) => console_failure(&error),
+    }
+}
+
+#[derive(Deserialize)]
+struct MemberBody {
+    user_id: String,
+}
+
+async fn handle_team_add_member(
+    State(ops): State<Arc<AccountOps>>,
+    headers: axum::http::HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<MemberBody>,
+) -> Response {
+    let identity = match resolve_identity(&ops, &headers).await {
+        Ok(identity) => identity,
+        Err(error) => return console_failure(&error),
+    };
+    match (ops.add_team_member)((identity, TeamId::new(id), UserId::new(body.user_id))).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => console_failure(&error),
+    }
+}
+
+async fn handle_team_remove_member(
+    State(ops): State<Arc<AccountOps>>,
+    headers: axum::http::HeaderMap,
+    Path((id, user)): Path<(String, String)>,
+) -> Response {
+    let identity = match resolve_identity(&ops, &headers).await {
+        Ok(identity) => identity,
+        Err(error) => return console_failure(&error),
+    };
+    match (ops.remove_team_member)((identity, TeamId::new(id), UserId::new(user))).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => console_failure(&error),
+    }
+}
+
+async fn handle_pool_view(
+    State(ops): State<Arc<AccountOps>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let identity = match resolve_identity(&ops, &headers).await {
+        Ok(identity) => identity,
+        Err(error) => return console_failure(&error),
+    };
+    match (ops.pool_view)(identity).await {
+        Ok(view) => Json(console_json::admin_pool_json(&view)).into_response(),
+        Err(error) => console_failure(&error),
+    }
+}
+
+#[derive(Deserialize)]
+struct AddKeyBody {
+    /// Plaintext upstream key; transmitted only over the trusted pair
+    /// channel and never logged, echoed, or stored anywhere but the pool.
+    key: String,
+}
+
+async fn handle_pool_add_key(
+    State(ops): State<Arc<AccountOps>>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<AddKeyBody>,
+) -> Response {
+    let identity = match resolve_identity(&ops, &headers).await {
+        Ok(identity) => identity,
+        Err(error) => return console_failure(&error),
+    };
+    match (ops.add_pool_key)((identity, body.key)).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => console_failure(&error),
+    }
+}
+
+#[derive(Deserialize)]
+struct EnabledBody {
+    enabled: bool,
+}
+
+async fn handle_pool_set_enabled(
+    State(ops): State<Arc<AccountOps>>,
+    headers: axum::http::HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<EnabledBody>,
+) -> Response {
+    let identity = match resolve_identity(&ops, &headers).await {
+        Ok(identity) => identity,
+        Err(error) => return console_failure(&error),
+    };
+    match (ops.set_pool_key_enabled)((identity, KeyId::new(id), body.enabled)).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => console_failure(&error),
+    }
+}

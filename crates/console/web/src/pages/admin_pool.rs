@@ -159,6 +159,14 @@ pub(crate) fn live_html(view: &AdminPoolView, now: u64) -> String {
     if view.rows.is_empty() {
         rows = r#"<tr><td colspan="7"><div class="empty-state"><p>No upstream keys in the pool yet.</p></div></td></tr>"#.to_owned();
     }
+    // Honest propagation timing (`docs/specs/console/06-key-pool.md`
+    // actions rules 1-2): last-known sync views disclose that mutations and
+    // meters lag one pool sync interval; a live-pool view stays silent.
+    let propagation = if view.last_known {
+        " State and meters are the proxy’s last sync report; add, disable, and enable apply to the runtime pool within one sync interval."
+    } else {
+        ""
+    };
     format!(
         r##"<div id="pool-live" hx-get="/admin/pool/live" hx-trigger="every 30s, poolkeyschanged from:body" hx-swap="outerHTML">
     <section class="kpi-row" aria-label="Pool summary">
@@ -170,7 +178,7 @@ pub(crate) fn live_html(view: &AdminPoolView, now: u64) -> String {
         <tbody>{rows}</tbody>
       </table></div>
     </section>
-    <p class="table-note">Selection is sticky-session first, then round-robin skipping keys whose rolling or monthly meter is rate-limited. Cooldowns expire automatically.</p>
+    <p class="table-note">Selection is sticky-session first, then round-robin skipping keys whose rolling or monthly meter is rate-limited. Cooldowns expire automatically.{propagation}</p>
 </div>"##,
         kpi_cards(view),
     )

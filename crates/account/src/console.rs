@@ -7,13 +7,14 @@
 //! this is an internal contract — shapes may change whenever the console and
 //! the account service deploy together.
 //!
-//! Scope of this wave: member read paths (dashboard, tokens, request
-//! history), the token-flow mutations (create, revoke), and admin read paths
-//! (members, member detail, teams, team detail, fleet). Deferred to wave 3:
-//! admin mutations (policy edits, team management), and the pool assembly
-//! rendered from last-known sync state held in `sync::RuntimeRegistry` —
-//! the use-case pool assembly polls a live upstream the provider-neutral
-//! account service deliberately does not have.
+//! Scope: member read paths (dashboard, tokens, request history), the
+//! token-flow mutations (create, revoke), admin read paths (members, member
+//! detail, teams, team detail, fleet), and — in `console_admin.rs` — the
+//! admin mutations (private policy, team management, admin token
+//! revocation) plus the key-pool screen. The pool assembly renders
+//! last-known sync state held in `sync::RuntimeRegistry` through the
+//! registry-backed `PoolRuntime`; the provider-neutral account service
+//! never polls an upstream.
 //!
 //! Handlers are non-generic over the erased operations of `ops.rs`.
 
@@ -65,11 +66,12 @@ pub(crate) fn console_router(ops: Arc<AccountOps>) -> Router {
         .route("/internal/console/admin/fleet", get(handle_admin_fleet))
         .route("/internal/console/admin/teams", get(handle_admin_teams))
         .route("/internal/console/admin/teams/{id}", get(handle_admin_team))
+        .merge(crate::console_admin::admin_router())
         .with_state(ops)
 }
 
 /// Resolves the trusted identity header through the erased storage lookup.
-async fn resolve_identity(
+pub(crate) async fn resolve_identity(
     ops: &AccountOps,
     headers: &axum::http::HeaderMap,
 ) -> Result<ConsoleIdentity, ConsoleError> {
@@ -79,7 +81,7 @@ async fn resolve_identity(
     (ops.resolve_identity)(raw.to_owned()).await
 }
 
-fn console_failure(error: &ConsoleError) -> Response {
+pub(crate) fn console_failure(error: &ConsoleError) -> Response {
     let status = match error {
         ConsoleError::Unauthenticated => StatusCode::UNAUTHORIZED,
         ConsoleError::Forbidden => StatusCode::FORBIDDEN,
