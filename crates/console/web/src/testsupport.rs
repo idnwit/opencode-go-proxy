@@ -9,7 +9,7 @@ use ocp_console_usecases::{
     RandomnessSource, SessionToken, SessionVerdict, SessionVerifier,
 };
 use ocp_kernel_accounts::{Role, UserId};
-use ocp_kernel_keypool::{KeyId, KeyStatus, UnixSeconds};
+use ocp_kernel_keypool::{KeyId, KeyPoolError, KeyStatus, UnixSeconds, UpstreamMeters};
 use ocp_storage_inmem::InMemoryStorage;
 use ocp_upstream_contract::{
     ModelCatalog, UpstreamClient, UpstreamCredential, UpstreamError, UpstreamExchange,
@@ -182,7 +182,7 @@ use ocp_storage_contract::{KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
 /// Programmable runtime pool for pool-page tests: fixed statuses plus
 /// recorded mutations.
 pub(crate) struct FakePoolRuntime {
-    statuses: Vec<KeyStatus>,
+    statuses: StdMutex<Vec<KeyStatus>>,
     added: std::sync::Arc<StdMutex<Vec<KeyId>>>,
     enabled: std::sync::Arc<StdMutex<Vec<(KeyId, bool)>>>,
 }
@@ -196,7 +196,7 @@ impl FakePoolRuntime {
         let enabled = std::sync::Arc::new(StdMutex::new(Vec::new()));
         (
             Self {
-                statuses,
+                statuses: StdMutex::new(statuses),
                 added: std::sync::Arc::clone(&added),
                 enabled: std::sync::Arc::clone(&enabled),
             },
@@ -208,17 +208,29 @@ impl FakePoolRuntime {
 
 impl PoolRuntime for FakePoolRuntime {
     fn statuses(&self, _now: UnixSeconds) -> Vec<KeyStatus> {
-        self.statuses.clone()
+        self.statuses.lock().expect("spy lock").clone()
     }
-    fn set_enabled(&self, key: &KeyId, enabled: bool) {
+    fn set_enabled(&self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError> {
         self.enabled
             .lock()
             .expect("spy lock")
             .push((key.clone(), enabled));
+        Ok(())
     }
-    fn add_key(&self, key: &KeyId) {
+    fn add_key(&self, key: &KeyId) -> Result<(), KeyPoolError> {
         self.added.lock().expect("spy lock").push(key.clone());
+        // Mirror production: a runtime addition enters the pool active, so
+        // later status reads include the row — the re-rendered fragment a
+        // mutation response carries can show the new key.
+        self.statuses.lock().expect("spy lock").push(KeyStatus::new(
+            key.clone(),
+            ocp_kernel_keypool::KeyLifecycle::Active,
+            0,
+            UpstreamMeters::new(None, None, None),
+        ));
+        Ok(())
     }
+    fn update_meters(&self, _key: &KeyId, _meters: UpstreamMeters) {}
 }
 
 /// An upstream whose `/v1/usage` answers fixed non-empty meters.

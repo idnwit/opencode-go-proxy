@@ -12,6 +12,8 @@ mod pool;
 mod pool_meters;
 #[cfg(test)]
 mod pool_tests;
+#[cfg(test)]
+mod pool_wiring_tests;
 mod quota_view;
 mod requests;
 mod service;

@@ -17,6 +17,8 @@ pub enum AdminError {
     MethodNotAllowed,
     /// The storage backend is unavailable.
     BackendUnavailable,
+    /// Persistence succeeded but the runtime pool rejected the mutation.
+    RuntimePropagation,
 }
 
 impl AdminError {
@@ -28,6 +30,7 @@ impl AdminError {
             Self::Conflict(_) => "admin_conflict",
             Self::MethodNotAllowed => "admin_method_not_allowed",
             Self::BackendUnavailable => "admin_backend_unavailable",
+            Self::RuntimePropagation => "admin_runtime_propagation_failed",
         }
     }
 
@@ -39,6 +42,9 @@ impl AdminError {
             Self::Conflict(detail) => format!("conflict: {detail}"),
             Self::MethodNotAllowed => "method not allowed on this admin path".to_owned(),
             Self::BackendUnavailable => "storage backend unavailable".to_owned(),
+            Self::RuntimePropagation => {
+                "runtime pool rejected the change after persistence succeeded".to_owned()
+            }
         }
     }
 
@@ -52,6 +58,7 @@ impl AdminError {
             Self::Conflict(_) => 409,
             Self::MethodNotAllowed => 405,
             Self::BackendUnavailable => 500,
+            Self::RuntimePropagation => 500,
         }
     }
 }

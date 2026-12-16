@@ -38,6 +38,7 @@ Key pool page:
 - `/admin/pool` reproduces the design structure: KPI cards, state pills with cooldown countdowns and disable reasons, mini-meters with reset hints, the table note, and a Pool nav item
 - key material never renders beyond the masked form
 - the live region self-refreshes through a 30-second htmx poll and `poolkeyschanged` events
-- add-key validates shape (422) and duplicates (409), then raises the client refresh event
+- add-key validates shape (422) and duplicates (409); the success response carries the re-rendered live fragment retargeted onto `#pool-live` plus the out-of-band modal close — no dependence on the client event reaching a listener
+- absent meters render as `—` in every tier, never as a fabricated `0%`
 - disable and enable posts return re-rendered row fragments with runtime propagation
-- all pool routes forbid members
+- all pool routes forbid members, including enable and disable posts

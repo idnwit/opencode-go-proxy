@@ -97,5 +97,8 @@ Key pool:
 - disabled keys are not polled; cooldown rows carry remaining seconds
 - masked forms show the `oc_sk_` prefix with body fragments, never full material
 - add-key validates shape, rejects duplicate material, and propagates to the runtime pool
-- enablement persists first, then propagates to the runtime pool
+- concurrent duplicate additions of one secret resolve to exactly one success and one conflict through atomic storage enforcement
+- enablement persists first, then propagates to the runtime pool; propagation failures surface instead of pretending success
+- polled rate-limited meters land in the real kernel pool: selection exhausts a single rate-limited key and releases it after the 600-second staleness window
+- a failed re-poll never clears meters already pushed into the runtime pool
 - every pool operation requires the admin role

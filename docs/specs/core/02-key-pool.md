@@ -24,7 +24,7 @@ stateDiagram-v2
 | Disabled | no | operator-controlled |
 
 1. Cooldown duration: 300 seconds after `429`; 60 seconds after `5xx` or network error. `TBD: tune with production data`
-2. State is runtime-only; a restart starts every configured key in `Active`.
+2. Failure state is runtime-only; a restart clears cooldowns. Operator enablement is persisted: on boot the runtime pool seeds from every stored upstream key (not only config-seeded ones) and stored-disabled keys seed disabled, so runtime-added keys and their enablement survive restarts whenever the storage backend does.
 
 ## Selection for a new session
 
@@ -63,9 +63,9 @@ sequenceDiagram
 
 ## Quota awareness
 
-1. The proxy records `usage.opencode.allowance` and upstream `/v1/usage` meter data per key when observable.
+1. The proxy records `usage.opencode.allowance` and upstream `/v1/usage` meter data per key when observable. Console page-load polls of `/v1/usage` (`console/06-key-pool.md`) push their successful snapshots into the selecting pool — meters feed selection, not only rendering.
 2. Round-robin skips keys whose monthly or rolling meter reports `rate-limited`.
-3. Meter data older than 600 seconds is stale and ignored. `TBD: poll upstream /v1/usage proactively, or rely on response data only?`
+3. Meter data older than 600 seconds is stale and ignored. Failed polls never clear meters already in the pool; staleness is their only expiry. `TBD: poll upstream /v1/usage proactively, or rely on response data only?`
 
 ## Invariants
 

@@ -70,7 +70,17 @@ pub async fn build(config: &AppConfig) -> Result<AppServices, AppError> {
     assert_upstream_port::<ProductionUpstream>();
 
     let storage = SharedStorage::new();
-    let key_ids = seed_upstream_keys(config, &storage).await?;
+    seed_upstream_keys(config, &storage).await?;
+    // Boot reconciliation (`docs/specs/core/02-key-pool.md` key-states rule
+    // 2): the runtime pool seeds from every stored upstream key — not only
+    // config-seeded ones — so keys added at runtime through the console or
+    // machine admin survive a restart whenever the storage backend does,
+    // and operator-disabled keys seed disabled.
+    let stored_keys = storage
+        .list_upstream_keys()
+        .await
+        .map_err(|_| AppError::Adapter("upstream key storage unreadable at boot"))?;
+    let keypool = boot_pool(&stored_keys);
     let upstream = build_upstream(config)?;
     let storage_arc = Arc::new(storage.clone());
     let sink = ocp_edge_forward::spawn_usage_sink!(storage_arc);
@@ -89,7 +99,7 @@ pub async fn build(config: &AppConfig) -> Result<AppServices, AppError> {
     let forwarder: ProductionForwarder = Forwarder::new(
         upstream.clone(),
         Arc::clone(&storage_arc),
-        KeyPool::new(key_ids.clone()),
+        keypool,
         rewrite,
         clock,
         ids,
@@ -132,12 +142,8 @@ where
 
 fn assert_upstream_port<T: ocp_upstream_contract::UpstreamClient>() {}
 
-async fn seed_upstream_keys(
-    config: &AppConfig,
-    storage: &SharedStorage,
-) -> Result<Vec<KeyId>, AppError> {
+async fn seed_upstream_keys(config: &AppConfig, storage: &SharedStorage) -> Result<(), AppError> {
     let now = now_unix_seconds();
-    let mut ids = Vec::with_capacity(config.upstream_keys().len());
     for (index, secret) in config.upstream_keys().iter().enumerate() {
         let id = KeyId::new(format!("boot-key-{}", index + 1));
         let record = StoredUpstreamKey::new(
@@ -150,9 +156,23 @@ async fn seed_upstream_keys(
             .upsert_upstream_key(&record)
             .await
             .map_err(|_| AppError::Adapter("upstream key storage seeding failed"))?;
-        ids.push(id);
     }
-    Ok(ids)
+    Ok(())
+}
+
+/// Seeds the runtime pool from stored key records: every key enters, and
+/// operator-disabled records seed disabled so enablement survives restarts
+/// (`docs/specs/core/02-key-pool.md` key-states rule 2).
+pub(crate) fn boot_pool(stored: &[StoredUpstreamKey]) -> KeyPool {
+    let mut pool = KeyPool::new(stored.iter().map(|key| key.id().clone()).collect());
+    for key in stored.iter().filter(|key| !key.enabled()) {
+        // Every id comes from the same list the pool was built with, so the
+        // key is always known here.
+        if let Err(error) = pool.set_enabled(key.id(), false) {
+            tracing::warn!(code = error.code(), "boot pool seeding skipped a key");
+        }
+    }
+    pool
 }
 
 fn build_upstream(config: &AppConfig) -> Result<SharedUpstream, AppError> {
@@ -253,4 +273,75 @@ fn copy_clerk_config(source: &ClerkConfig) -> Result<ClerkConfig, AppError> {
         source.bootstrap_admin_emails().to_vec(),
     )
     .map_err(|_| AppError::Config("invalid clerk configuration"))
+}
+
+#[cfg(test)]
+mod tests {
+    use ocp_kernel_keypool::{KeyId, KeyLifecycle, SessionId};
+
+    use super::*;
+
+    fn stored(id: &str, enabled: bool) -> StoredUpstreamKey {
+        StoredUpstreamKey::new(
+            KeyId::new(id),
+            UpstreamKeySecret::new(format!("oc_sk_test_{id}")),
+            enabled,
+            1_000,
+        )
+    }
+
+    /// Boot reconciliation: every stored key seeds the runtime pool, not only
+    /// config-seeded ones, so console-added keys survive a restart whenever
+    /// the storage backend does.
+    #[test]
+    fn boot_pool_seeds_every_stored_key() {
+        let pool = boot_pool(&[stored("boot-key-1", true), stored("ocuk_console", true)]);
+        assert_eq!(pool.len(), 2, "case=both keys seed");
+        let mut pool = pool;
+        let picked: Vec<String> = (0..4)
+            .map(|i| {
+                pool.select(&SessionId::new(format!("s{i}")), 1_000)
+                    .expect("selection")
+                    .key_id()
+                    .as_str()
+                    .to_owned()
+            })
+            .collect();
+        assert!(
+            picked.iter().any(|id| id == "ocuk_console"),
+            "case=console-added key eligible: {picked:?}"
+        );
+    }
+
+    /// Disabled-stored keys seed disabled: operator enablement persists
+    /// across restarts instead of resetting every key to active.
+    #[test]
+    fn boot_pool_seeds_disabled_stored_keys_disabled() {
+        let mut pool = boot_pool(&[stored("boot-key-1", false)]);
+        let statuses = pool.statuses(1_000);
+        assert_eq!(
+            statuses[0].lifecycle(),
+            KeyLifecycle::Disabled,
+            "case=disabled seed"
+        );
+        assert_eq!(
+            statuses[0].disabled_reason(),
+            Some(ocp_kernel_keypool::DisableReason::Manual),
+            "case=manual reason"
+        );
+        let result = pool.select(&SessionId::new("s"), 1_000);
+        assert!(result.is_err(), "case=disabled key never selected");
+    }
+
+    /// Enabled keys seed active even when others are disabled.
+    #[test]
+    fn boot_pool_enabled_keys_stay_active() {
+        let pool = boot_pool(&[stored("a", true), stored("b", false)]);
+        let statuses = pool.statuses(1_000);
+        let active = statuses
+            .iter()
+            .filter(|s| s.lifecycle() == KeyLifecycle::Active)
+            .count();
+        assert_eq!(active, 1, "case=one active one disabled");
+    }
 }

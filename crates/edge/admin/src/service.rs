@@ -182,10 +182,18 @@ where
             true,
             self.now(),
         );
+        // Duplicate key material is rejected atomically inside the storage
+        // write (single storage owner), identically to the console path:
+        // one credential must never double its round-robin weight.
         self.storage.upsert_upstream_key(&record).await?;
         // Runtime propagation per `docs/specs/console/06-key-pool.md`: the
-        // key enters the live pool active without a restart.
-        self.pool.add_key(record.id());
+        // key enters the live pool active without a restart. `DuplicateKey`
+        // in the pool means the runtime already carries the id — idempotent
+        // success; anything else surfaces.
+        match self.pool.add_key(record.id()) {
+            Ok(()) | Err(ocp_kernel_keypool::KeyPoolError::DuplicateKey) => {}
+            Err(_) => return Err(AdminError::RuntimePropagation),
+        }
         Ok(views::UpstreamKeyView::new(
             id,
             true,
@@ -222,8 +230,12 @@ where
                 StorageError::NotFound => AdminError::NotFound("upstream key"),
                 other => AdminError::from(other),
             })?;
-        self.pool.set_enabled(id, enabled);
-        Ok(())
+        // Propagation failures surface: `UnknownKey` after a storage/runtime
+        // divergence must be visible — the invariant that disabled keys stop
+        // receiving selections depends on the live pool applying this.
+        self.pool
+            .set_enabled(id, enabled)
+            .map_err(|_| AdminError::RuntimePropagation)
     }
 
     /// Runs a bounded usage aggregation query.

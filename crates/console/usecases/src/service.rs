@@ -304,7 +304,9 @@ where
     /// `docs/specs/console/06-key-pool.md` actions rule 1: shape-validated,
     /// stored, and immediately active in the live pool — never rendered
     /// again. Duplicate key material conflicts: one credential must not
-    /// double its round-robin weight through two entries.
+    /// double its round-robin weight through two entries. The list-then-write
+    /// pre-check shapes the common-case error; the authoritative rejection
+    /// is the storage write itself, atomic under the single storage owner.
     pub async fn add_pool_key(
         &self,
         identity: &ConsoleIdentity,
@@ -334,9 +336,17 @@ where
         self.storage()
             .upsert_upstream_key(&record)
             .await
-            .map_err(|_| ConsoleError::Backend)?;
-        self.pool.add_key(&id);
-        Ok(())
+            .map_err(|error| match error {
+                ocp_storage_contract::StorageError::Conflict => ConsoleError::Conflict,
+                _ => ConsoleError::Backend,
+            })?;
+        // `DuplicateKey` in the live pool means the runtime already carries
+        // the id (restart divergence or retry): the net state is correct, so
+        // the addition is idempotently successful. Anything else surfaces.
+        match self.pool.add_key(&id) {
+            Ok(()) | Err(ocp_kernel_keypool::KeyPoolError::DuplicateKey) => Ok(()),
+            Err(_) => Err(ConsoleError::Backend),
+        }
     }
 
     /// Applies operator enablement to one upstream key; admin only.
@@ -358,8 +368,12 @@ where
                 ocp_storage_contract::StorageError::NotFound => ConsoleError::NotFound,
                 _ => ConsoleError::Backend,
             })?;
-        self.pool.set_enabled(key, enabled);
-        Ok(())
+        // Propagation failures surface: `UnknownKey` here means storage and
+        // the live pool diverged, and claiming success would violate the
+        // invariant that a disabled key stops receiving selections.
+        self.pool
+            .set_enabled(key, enabled)
+            .map_err(|_| ConsoleError::Backend)
     }
 
     /// Reads the live provider catalog for model choices in policy editors.

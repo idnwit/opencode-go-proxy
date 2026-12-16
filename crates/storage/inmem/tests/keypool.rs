@@ -75,6 +75,32 @@ fn set_upstream_key_enabled_toggles_state() {
 }
 
 #[test]
+fn duplicate_secret_under_a_different_id_conflicts_atomically() {
+    let storage = InMemoryStorage::new();
+    block_on(storage.upsert_upstream_key(&key("alpha", true))).expect("upsert");
+    let duplicate = StoredUpstreamKey::new(
+        KeyId::new("beta"),
+        UpstreamKeySecret::new("secret-alpha".to_owned()),
+        true,
+        2_000,
+    );
+    let error = block_on(storage.upsert_upstream_key(&duplicate))
+        .expect_err("same secret under a new id must conflict");
+    assert_eq!(error, StorageError::Conflict, "case=conflict");
+    let keys = block_on(storage.list_upstream_keys()).expect("list");
+    assert_eq!(keys.len(), 1, "case=rejected write stores nothing");
+
+    // Re-upserting the same id with the same secret stays idempotent.
+    let same = StoredUpstreamKey::new(
+        KeyId::new("alpha"),
+        UpstreamKeySecret::new("secret-alpha".to_owned()),
+        false,
+        3_000,
+    );
+    block_on(storage.upsert_upstream_key(&same)).expect("same id re-upsert");
+}
+
+#[test]
 fn set_enabled_on_unknown_key_is_not_found() {
     let storage = InMemoryStorage::new();
     let error = block_on(storage.set_upstream_key_enabled(&KeyId::new("ghost"), true))

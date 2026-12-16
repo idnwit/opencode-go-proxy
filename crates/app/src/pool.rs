@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use ocp_console_usecases::PoolRuntime;
 use ocp_edge_admin::PoolInspector;
-use ocp_kernel_keypool::{KeyId, KeyStatus, UnixSeconds};
+use ocp_kernel_keypool::{KeyId, KeyPoolError, KeyStatus, UnixSeconds, UpstreamMeters};
 
 use crate::ProductionForwarder;
 
@@ -30,12 +30,12 @@ impl PoolInspector for ForwardPoolInspector {
         self.forwarder.pool_statuses(now)
     }
 
-    fn set_enabled(&self, key: &KeyId, enabled: bool) {
-        self.forwarder.set_pool_enabled(key, enabled);
+    fn set_enabled(&self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError> {
+        self.forwarder.set_pool_enabled(key, enabled)
     }
 
-    fn add_key(&self, key: &KeyId) {
-        self.forwarder.add_pool_key(key.clone());
+    fn add_key(&self, key: &KeyId) -> Result<(), KeyPoolError> {
+        self.forwarder.add_pool_key(key.clone())
     }
 }
 
@@ -44,11 +44,15 @@ impl PoolRuntime for ForwardPoolInspector {
         self.forwarder.pool_statuses(now)
     }
 
-    fn set_enabled(&self, key: &KeyId, enabled: bool) {
-        self.forwarder.set_pool_enabled(key, enabled);
+    fn set_enabled(&self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError> {
+        self.forwarder.set_pool_enabled(key, enabled)
     }
 
-    fn add_key(&self, key: &KeyId) {
-        self.forwarder.add_pool_key(key.clone());
+    fn add_key(&self, key: &KeyId) -> Result<(), KeyPoolError> {
+        self.forwarder.add_pool_key(key.clone())
+    }
+
+    fn update_meters(&self, key: &KeyId, meters: UpstreamMeters) {
+        self.forwarder.update_pool_meters(key, meters);
     }
 }

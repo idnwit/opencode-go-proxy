@@ -151,6 +151,37 @@ async fn add_key_flow_validates_and_propagates() {
         .to_owned();
     assert_eq!(trigger, "poolkeyschanged", "case=client refresh event");
     assert_eq!(added.lock().expect("spy").len(), 1, "case=runtime addition");
+
+    // Server-side truth refresh (M4): the response IS the re-rendered live
+    // fragment retargeted onto `#pool-live`, plus the out-of-band swap that
+    // closes the modal — no dependence on the event reaching a listener.
+    let retarget = created
+        .headers()
+        .get("hx-retarget")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(retarget, "#pool-live", "case=retarget header");
+    let reswap = created
+        .headers()
+        .get("hx-reswap")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(reswap, "outerHTML", "case=reswap header");
+    let body = body_string(created).await;
+    assert!(
+        body.contains(r#"id="pool-live""#),
+        "case=refreshed live fragment in response"
+    );
+    assert!(
+        body.contains(r#"id="key-dialog" hx-swap-oob="true""#),
+        "case=out-of-band dialog close"
+    );
+    assert!(
+        body.contains("oc_sk_new"),
+        "case=new key row present in refreshed fragment"
+    );
 }
 
 #[tokio::test]
@@ -209,6 +240,7 @@ async fn pool_routes_require_admin() {
         );
     }
     let posted = router
+        .clone()
         .oneshot(authed_post(
             "/admin/pool/keys",
             "key=oc_sk_newkey0000000001",
@@ -219,5 +251,48 @@ async fn pool_routes_require_admin() {
         posted.status(),
         StatusCode::FORBIDDEN,
         "case=mutation forbidden for member"
+    );
+
+    // Members never toggle keys either: enable/disable posts are guarded
+    // like every `/admin` mutation (`docs/specs/console/06-key-pool.md`
+    // actions rule 3).
+    for path in ["/admin/pool/keys/k1/disable", "/admin/pool/keys/k1/enable"] {
+        let response = router
+            .clone()
+            .oneshot(authed_post(path, ""))
+            .await
+            .expect("response");
+        assert_eq!(
+            response.status(),
+            StatusCode::FORBIDDEN,
+            "case={path} forbidden for member"
+        );
+    }
+}
+
+/// Absent meters render as `—`, never as a fabricated zero percent — a key
+/// whose upstream poll failed or never ran must look unknown, not empty
+/// (`docs/specs/console/06-key-pool.md` rule 4).
+#[test]
+fn absent_meter_renders_dash_never_zero_percent() {
+    let row = ocp_console_usecases::PoolKeyRow {
+        key_id: KeyId::new("k1"),
+        masked: "oc_sk_abcd…wxyz".to_owned(),
+        added_at_unix: crate::testsupport::NOW - 86_400,
+        lifecycle: KeyLifecycle::Active,
+        cooldown_remaining_secs: None,
+        disabled_reason: None,
+        sticky_sessions: 0,
+        rolling: None,
+        weekly: None,
+        monthly: None,
+        rate_limited_skip: false,
+    };
+    let html = crate::pages::admin_pool::row_html(&row, crate::testsupport::NOW);
+    let dash_count = html.matches("month-percent\">—").count();
+    assert_eq!(dash_count, 3, "case=three tier dashes: {html}");
+    assert!(
+        !html.contains("month-percent\">0%"),
+        "case=never a fabricated zero percent: {html}"
     );
 }

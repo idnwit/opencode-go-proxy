@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use ocp_kernel_accounts::{Role, UserId};
 use ocp_kernel_keypool::{
-    DisableReason, KeyId, KeyLifecycle, KeyStatus, MeterStatus, UnixSeconds, UpstreamMeters,
+    DisableReason, KeyId, KeyLifecycle, KeyPoolError, KeyStatus, MeterStatus, UnixSeconds,
+    UpstreamMeters,
 };
 use ocp_storage_contract::{KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
 use ocp_storage_inmem::InMemoryStorage;
@@ -18,9 +19,9 @@ use crate::{
 };
 
 /// Fixed test time: 2024-02-15T12:00:00Z.
-const NOW: u64 = 1_708_099_200;
+pub(crate) const NOW: u64 = 1_708_099_200;
 
-struct NoopExchange;
+pub(crate) struct NoopExchange;
 impl UpstreamExchange for NoopExchange {
     async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, UpstreamError> {
         Ok(None)
@@ -32,13 +33,13 @@ impl UpstreamExchange for NoopExchange {
 
 /// Spy meter fetcher: counts `usage()` calls and serves programmed meters
 /// (or a failure) per credential body.
-struct SpyUpstream {
+pub(crate) struct SpyUpstream {
     calls: Arc<Mutex<Vec<String>>>,
     fail: bool,
 }
 
 impl SpyUpstream {
-    fn metered(fail: bool) -> (Self, Arc<Mutex<Vec<String>>>) {
+    pub(crate) fn metered(fail: bool) -> (Self, Arc<Mutex<Vec<String>>>) {
         let calls = Arc::new(Mutex::new(Vec::new()));
         (
             Self {
@@ -108,18 +109,21 @@ impl PoolRuntime for FakePool {
     fn statuses(&self, _now: UnixSeconds) -> Vec<KeyStatus> {
         self.statuses.clone()
     }
-    fn set_enabled(&self, key: &KeyId, enabled: bool) {
+    fn set_enabled(&self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError> {
         self.enabled
             .lock()
             .expect("spy lock")
             .push((key.clone(), enabled));
+        Ok(())
     }
-    fn add_key(&self, key: &KeyId) {
+    fn add_key(&self, key: &KeyId) -> Result<(), KeyPoolError> {
         self.added.lock().expect("spy lock").push(key.clone());
+        Ok(())
     }
+    fn update_meters(&self, _key: &KeyId, _meters: UpstreamMeters) {}
 }
 
-fn admin() -> ConsoleIdentity {
+pub(crate) fn admin() -> ConsoleIdentity {
     ConsoleIdentity::new(UserId::new("admin-1"), Role::Admin, "sess".to_owned())
 }
 
@@ -127,7 +131,7 @@ fn member() -> ConsoleIdentity {
     ConsoleIdentity::new(UserId::new("user-1"), Role::Member, "sess".to_owned())
 }
 
-fn randomness() -> RandomnessSource {
+pub(crate) fn randomness() -> RandomnessSource {
     let bytes = Arc::new(Mutex::new(0u8));
     Box::new(move || {
         let mut guard = bytes.lock().expect("test lock");
@@ -142,7 +146,7 @@ fn randomness() -> RandomnessSource {
     })
 }
 
-fn harness<U>(
+pub(crate) fn harness<U>(
     storage: InMemoryStorage,
     upstream: U,
     pool: Box<dyn PoolRuntime>,
@@ -154,10 +158,10 @@ where
     ConsoleUseCases::new(storage, upstream, randomness(), clock, pool)
 }
 
-const KEY_A: &str = "oc_sk_aaaaaaaaaaaa0001";
-const KEY_B: &str = "oc_sk_bbbbbbbbbbbb0002";
+pub(crate) const KEY_A: &str = "oc_sk_aaaaaaaaaaaa0001";
+pub(crate) const KEY_B: &str = "oc_sk_bbbbbbbbbbbb0002";
 
-async fn seed_key(storage: &InMemoryStorage, id: &str, secret: &str) {
+pub(crate) async fn seed_key(storage: &InMemoryStorage, id: &str, secret: &str) {
     storage
         .upsert_upstream_key(&StoredUpstreamKey::new(
             KeyId::new(id),
@@ -169,7 +173,7 @@ async fn seed_key(storage: &InMemoryStorage, id: &str, secret: &str) {
         .expect("seed key");
 }
 
-fn status(id: &str, lifecycle: KeyLifecycle, sticky: usize) -> KeyStatus {
+pub(crate) fn status(id: &str, lifecycle: KeyLifecycle, sticky: usize) -> KeyStatus {
     KeyStatus::new(
         KeyId::new(id),
         lifecycle,

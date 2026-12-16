@@ -108,6 +108,13 @@ Cancellation and stickiness:
   survives in the `incomplete` record
 - same session id reuses the same key; new sessions round-robin
 
+Meter-fed quota awareness:
+
+- a rate-limited meter snapshot pushed into the pool skips the key for new
+  sessions even when the round-robin cursor points at it
+- pushed meters are operator-visible through runtime pool statuses
+- meter pushes for unknown keys drop without panicking
+
 Timeouts, exhaustion, and response shape:
 
 - a stalled upstream hits the first-byte deadline, fails over, and ends in
