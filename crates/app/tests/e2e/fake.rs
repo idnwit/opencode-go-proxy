@@ -223,7 +223,7 @@ async fn openai_responses(
     } else {
         let ext = opencode_extension();
         json(format!(
-            r#"{{"id":"resp_fake02","object":"response","model":"{model}","status":"completed","output_text":"hello","usage":{{"input_tokens":{INPUT_TOKENS},"output_tokens":{OUTPUT_TOKENS},"total_tokens":{INPUT_TOKENS},{ext}}}}}"#
+            r#"{{"id":"resp_fake02","object":"response","model":"{model}","status":"completed","output_text":"hello","usage":{{"input_tokens":{INPUT_TOKENS},"output_tokens":{OUTPUT_TOKENS},"total_tokens":17,{ext}}}}}"#
         ))
     }
 }
@@ -266,7 +266,7 @@ async fn chat_completions(
     } else {
         let ext = opencode_extension();
         json(format!(
-            r#"{{"id":"chatcmpl-fake03","object":"chat.completion","created":1766000000,"model":"{model}","choices":[{{"index":0,"message":{{"role":"assistant","content":"hello"}},"finish_reason":"stop"}}],"usage":{{"prompt_tokens":{INPUT_TOKENS},"completion_tokens":{OUTPUT_TOKENS},"total_tokens":{INPUT_TOKENS},{ext}}}}}"#
+            r#"{{"id":"chatcmpl-fake03","object":"chat.completion","created":1766000000,"model":"{model}","choices":[{{"index":0,"message":{{"role":"assistant","content":"hello"}},"finish_reason":"stop"}}],"usage":{{"prompt_tokens":{INPUT_TOKENS},"completion_tokens":{OUTPUT_TOKENS},"total_tokens":17,{ext}}}}}"#
         ))
     }
 }
