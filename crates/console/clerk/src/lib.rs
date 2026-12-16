@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod devauth;
 mod directory;
 mod handshake;
 mod jwks;
@@ -9,6 +10,7 @@ mod verify;
 
 use std::fmt;
 
+pub use devauth::{DevAuth, DevAuthConfig, DevAuthConfigError};
 pub use handshake::{HandshakeDecision, decide_handshake, handshake_url};
 pub use jwks::JwksCache;
 pub use verify::{Claims, VerifyOutcome};

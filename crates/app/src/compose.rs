@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use axum::Router;
-use ocp_console_clerk::{ClerkClient, ClerkConfig, ClerkSecret};
+use ocp_console_clerk::{ClerkClient, ClerkConfig, ClerkSecret, DevAuth, DevAuthConfig};
 use ocp_console_web::{ConsoleWeb, WebConfig, console_router as build_console_router};
 use ocp_edge_admin::AdminService;
 use ocp_edge_forward::{ClockFn, Forwarder, IdGenFn};
@@ -19,8 +19,8 @@ use crate::shared_storage::SharedStorage;
 use crate::shared_upstream::SharedUpstream;
 use crate::system::{hex, now_unix_millis, now_unix_seconds, secure_random_bytes};
 use crate::{
-    AppConfig, AppError, ProductionAdmin, ProductionConsole, ProductionEdge, ProductionForwarder,
-    ProductionStorage, ProductionUpstream,
+    AppConfig, AppError, ProductionAdmin, ProductionEdge, ProductionForwarder, ProductionStorage,
+    ProductionUpstream,
 };
 
 /// Fully wired application services before serving starts.
@@ -107,9 +107,7 @@ pub async fn build(config: &AppConfig) -> Result<AppServices, AppError> {
     );
     let admin = Arc::new(admin);
 
-    let console_web = build_console(config, storage, upstream)?;
-    let web = Arc::new(console_web);
-    let console_ops = ocp_console_web::erase_console!(web);
+    let console_ops = build_console(config, storage, upstream)?;
     let console_config = copy_web_config(config.console_web())?;
     let console_router = build_console_router(console_ops, console_config);
 
@@ -164,22 +162,50 @@ fn build_upstream(config: &AppConfig) -> Result<SharedUpstream, AppError> {
     Ok(SharedUpstream::new(client))
 }
 
+/// Builds the type-erased console operations, branching on the identity mode.
+///
+/// Both branches erase at the construction site because the verifier type
+/// differs between modes; downstream routing only ever sees `ConsoleOps`.
 fn build_console(
     config: &AppConfig,
     storage: SharedStorage,
     upstream: SharedUpstream,
-) -> Result<ProductionConsole, AppError> {
-    let clerk_config = copy_clerk_config(config.clerk())?;
-    let clerk = ClerkClient::new(clerk_config);
+) -> Result<ocp_console_web::ConsoleOps, AppError> {
     let web_config = copy_web_config(config.console_web())?;
-    Ok(ConsoleWeb::new(
-        storage,
-        upstream,
-        clerk,
-        web_config,
-        Box::new(secure_random_bytes),
-        Box::new(now_unix_seconds),
-    ))
+    match config.auth() {
+        crate::config::ConsoleAuth::Clerk(source) => {
+            let clerk_config = copy_clerk_config(source)?;
+            let clerk = ClerkClient::new(clerk_config);
+            let web = Arc::new(ConsoleWeb::new(
+                storage,
+                upstream,
+                clerk,
+                web_config,
+                Box::new(secure_random_bytes),
+                Box::new(now_unix_seconds),
+            ));
+            Ok(ocp_console_web::erase_console!(web))
+        }
+        crate::config::ConsoleAuth::Dev(dev) => {
+            // `docs/specs/console/01-identity.md` dev-mode rule 2: the mode
+            // never activates silently — boot announces it loudly.
+            tracing::warn!(
+                email = dev.email(),
+                "DEV AUTH ACTIVE: console skips Clerk verification; every request is the dev member; never use in production"
+            );
+            let dev_config = copy_dev_config(dev)?;
+            let dev_auth = DevAuth::new(dev_config);
+            let web = Arc::new(ConsoleWeb::new(
+                storage,
+                upstream,
+                dev_auth,
+                web_config,
+                Box::new(secure_random_bytes),
+                Box::new(now_unix_seconds),
+            ));
+            Ok(ocp_console_web::erase_console!(web))
+        }
+    }
 }
 
 fn copy_edge_config(source: &HttpConfig) -> Result<HttpConfig, AppError> {
@@ -193,7 +219,22 @@ fn copy_web_config(source: &WebConfig) -> Result<WebConfig, AppError> {
         source.public_base_url().to_owned(),
     )
     .map_err(|_| AppError::Config("invalid console configuration"))
-    .map(|config| config.with_clerk(source.clerk_frontend_api(), source.sign_in_url()))
+    .map(|config| {
+        let config = config.with_clerk(source.clerk_frontend_api(), source.sign_in_url());
+        if source.dev_auth() {
+            config.with_dev_auth()
+        } else {
+            config
+        }
+    })
+}
+
+fn copy_dev_config(source: &DevAuthConfig) -> Result<DevAuthConfig, AppError> {
+    DevAuthConfig::new(
+        source.email().to_owned(),
+        source.bootstrap_admin_emails().to_vec(),
+    )
+    .map_err(|_| AppError::Config("invalid dev auth configuration"))
 }
 
 fn copy_upstream_config(source: &OpenCodeGoConfig) -> Result<OpenCodeGoConfig, AppError> {

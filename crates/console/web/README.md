@@ -22,6 +22,7 @@ Auth wiring:
 - no console page renders for an unverified session across every route
 - `/admin` routes return 403 for members and render for admins
 - htmx requests receive bare fragments; plain navigation receives the full shell
+- dev-auth mode passes requests without a session cookie to the identity adapter, which verifies them as the dev member
 
 Page structure:
 

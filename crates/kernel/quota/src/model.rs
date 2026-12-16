@@ -52,6 +52,19 @@ impl Dimension {
             Self::TokensModel(id) | Self::CostModel(id) => id == model,
         }
     }
+
+    /// Returns the stable wire key of this dimension (`tokens.total`,
+    /// `tokens.models.<id>`, `cost.total`, `cost.models.<id>`), matching the
+    /// quota-policy serialization of `docs/specs/console/02-quota.md` so
+    /// error messages name the exact dimension operators set.
+    pub fn wire_key(&self) -> String {
+        match self {
+            Self::TokensTotal => "tokens.total".to_owned(),
+            Self::CostTotal => "cost.total".to_owned(),
+            Self::TokensModel(id) => format!("tokens.models.{}", id.as_str()),
+            Self::CostModel(id) => format!("cost.models.{}", id.as_str()),
+        }
+    }
 }
 
 /// The bound one policy source contributes for a dimension.

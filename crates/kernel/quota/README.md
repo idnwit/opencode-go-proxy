@@ -17,6 +17,7 @@ Composition:
 Enforcement:
 - Usage below finite limits allows; usage at or above a limit exhausts that dimension.
 - Exhaustion reports dimension, limit, used amount, and monthly reset timestamp.
+- Dimension wire keys match the quota-policy serialization (`tokens.total`, `cost.models.<id>`).
 - Model-scoped limits block matching exhausted models; token limits ignore other models.
 - Unlimited or empty sourced policies allow unmetered use.
 - Zero quota sources return the no-quota-sources decision.

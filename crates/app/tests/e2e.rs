@@ -1,0 +1,402 @@
+//! End-to-end scenarios over the real full app composition.
+//!
+//! Every test boots both listeners on ephemeral loopback ports backed by the
+//! in-process fake opencode-go upstream, with `OCP_DEV_AUTH_EMAIL` dev auth.
+//! No real network is contacted: the only upstream is the loopback fake.
+
+mod e2e {
+    pub mod fake;
+    pub mod harness;
+}
+
+use e2e::fake::{Behavior, COST_MICRO_USD, INPUT_TOKENS, OUTPUT_TOKENS};
+use e2e::harness::{ADMIN_KEY, DEV_EMAIL, Rig, eventually};
+
+const VALID_KEY: &str = "oc_sk_validkey00000001";
+const RATELIMIT_KEY: &str = "oc_sk_ratelimited000001";
+
+fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("reqwest client")
+}
+
+fn inference_body(stream: bool) -> String {
+    format!(
+        r#"{{"model":"muse-large","max_tokens":64,"stream":{stream},"messages":[{{"role":"user","content":"say hello"}}]}}"#
+    )
+}
+
+async fn anthropic_stream(client: &reqwest::Client, edge: &str, token: &str) -> reqwest::Response {
+    client
+        .post(format!("{edge}/anthropic/v1/messages"))
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(inference_body(true))
+        .send()
+        .await
+        .expect("inference response")
+}
+
+/// Reads the admin usage rows grouped by model.
+async fn usage_rows(client: &reqwest::Client, edge: &str) -> Vec<serde_json::Value> {
+    let body: serde_json::Value = client
+        .get(format!("{edge}/admin/usage?group=model"))
+        .header("authorization", format!("Bearer {ADMIN_KEY}"))
+        .send()
+        .await
+        .expect("admin usage response")
+        .json()
+        .await
+        .expect("admin usage json");
+    body["rows"].as_array().cloned().unwrap_or_default()
+}
+
+#[tokio::test]
+async fn console_member_flow_provisions_and_manages_tokens() {
+    let rig = Rig::boot(&[VALID_KEY], vec![]).await;
+    let client = client();
+
+    // No cookies, no Clerk: dev mode renders the dashboard directly.
+    let dashboard = client
+        .get(format!("{}/", rig.console))
+        .send()
+        .await
+        .expect("dashboard response");
+    assert_eq!(
+        dashboard.status(),
+        200,
+        "case=dashboard renders for dev user"
+    );
+    let body = dashboard.text().await.expect("dashboard body");
+    assert!(body.contains(DEV_EMAIL), "case=sidebar shows dev identity");
+
+    let token = e2e::harness::create_token(&client, &rig.console).await;
+    assert!(token.starts_with("ocp_"), "case=plaintext shape");
+    assert_eq!(token.len(), 36, "case=plaintext length");
+
+    let listing = client
+        .get(format!("{}/tokens", rig.console))
+        .send()
+        .await
+        .expect("tokens listing response");
+    assert_eq!(listing.status(), 200, "case=tokens page renders");
+    let body = listing.text().await.expect("tokens body");
+    assert!(body.contains("e2e-token"), "case=listing shows token name");
+    // The masked display derives from the token hash suffix, never plaintext.
+    assert!(body.contains("ocp_…"), "case=listing shows masked form");
+    assert!(!body.contains(&token), "case=plaintext never listed");
+}
+
+#[tokio::test]
+async fn proxy_flow_roundtrip_streams_and_meters() {
+    let rig = Rig::boot(&[VALID_KEY], vec![]).await;
+    let client = client();
+    let token = rig.provision_inference(&client).await;
+
+    let response = anthropic_stream(&client, &rig.edge, &token).await;
+    assert_eq!(response.status(), 200, "case=stream opens");
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        content_type.starts_with("text/event-stream"),
+        "case=sse content type"
+    );
+    let body = response.text().await.expect("stream body");
+
+    // Byte-shape correctness: the full Anthropic event sequence in order.
+    let sequence = [
+        "event: message_start",
+        "event: content_block_start",
+        "event: content_block_delta",
+        "event: content_block_stop",
+        "event: message_delta",
+        "event: message_stop",
+    ];
+    let mut cursor = 0;
+    for event in sequence {
+        let position = body[cursor..].find(event).map(|p| p + cursor);
+        assert!(position.is_some(), "case=event present: {event}");
+        cursor = position.expect("checked above");
+    }
+    assert!(
+        body.contains(r#""type":"text_delta","text":"hello""#),
+        "case=hello delta byte shape"
+    );
+
+    // Metering: the usage record lands with request model, tokens, and the
+    // normalized opencode cost extension.
+    let edge = rig.edge.clone();
+    let client2 = client.clone();
+    let settled = eventually(|| {
+        let edge = edge.clone();
+        let client = client2.clone();
+        async move {
+            let rows = usage_rows(&client, &edge).await;
+            rows.iter().any(|row| {
+                row["input_tokens"].as_u64() == Some(INPUT_TOKENS)
+                    && row["output_tokens"].as_u64() == Some(OUTPUT_TOKENS)
+                    && row["cost"].as_u64() == Some(COST_MICRO_USD)
+            })
+        }
+    })
+    .await;
+    assert!(settled, "case=usage record with model tokens cost");
+    let rows = usage_rows(&client, &rig.edge).await;
+    assert!(
+        rows.iter()
+            .any(|row| row["group"].as_str() == Some("muse-large")),
+        "case=row grouped by request model"
+    );
+}
+
+#[tokio::test]
+async fn quota_enforcement_rejects_with_dimension_naming_envelope() {
+    let rig = Rig::boot(&[VALID_KEY], vec![]).await;
+    let client = client();
+    let token = rig.provision_inference(&client).await;
+
+    // One successful request establishes month-to-date usage.
+    let first = anthropic_stream(&client, &rig.edge, &token).await;
+    assert_eq!(first.status(), 200, "case=first request allowed");
+    let _ = first.text().await;
+    let edge = rig.edge.clone();
+    let client2 = client.clone();
+    let settled = eventually(|| {
+        let edge = edge.clone();
+        let client = client2.clone();
+        async move { !usage_rows(&client, &edge).await.is_empty() }
+    })
+    .await;
+    assert!(settled, "case=usage settled before tightening quota");
+
+    // The 17 recorded tokens now exceed a 1-token budget.
+    rig.set_quota(&client, r#"{"tokens.total": 1}"#).await;
+    let rejected = anthropic_stream(&client, &rig.edge, &token).await;
+    assert_eq!(rejected.status(), 429, "case=quota exceeded rejects");
+    let body: serde_json::Value = rejected.json().await.expect("error envelope");
+    assert_eq!(body["type"], "error", "case=envelope shape");
+    assert_eq!(
+        body["error"]["type"], "QuotaExceededError",
+        "case=stable error type"
+    );
+    let message = body["error"]["message"].as_str().unwrap_or("");
+    assert!(
+        message.contains("tokens.total"),
+        "case=envelope names the exhausted dimension: {message}"
+    );
+}
+
+#[tokio::test]
+async fn failover_retries_next_key_transparently() {
+    let rig = Rig::boot(
+        &[RATELIMIT_KEY, VALID_KEY],
+        vec![(RATELIMIT_KEY.to_owned(), Behavior::Always429)],
+    )
+    .await;
+    let client = client();
+    let token = rig.provision_inference(&client).await;
+
+    let response = anthropic_stream(&client, &rig.edge, &token).await;
+    assert_eq!(
+        response.status(),
+        200,
+        "case=failover succeeds transparently"
+    );
+    let body = response.text().await.expect("stream body");
+    assert!(body.contains("message_stop"), "case=full stream served");
+
+    let captures = rig.fake.captures();
+    let inference: Vec<_> = captures
+        .iter()
+        .filter(|c| c.path == "/anthropic/v1/messages")
+        .collect();
+    assert_eq!(inference.len(), 2, "case=both keys attempted");
+    assert!(
+        inference.iter().all(|c| c.method == "POST"),
+        "case=inference method captured"
+    );
+    assert_eq!(
+        inference[0].authorization.as_deref(),
+        Some(format!("Bearer {RATELIMIT_KEY}").as_str()),
+        "case=first attempt on the ratelimited key"
+    );
+    assert_eq!(
+        inference[1].authorization.as_deref(),
+        Some(format!("Bearer {VALID_KEY}").as_str()),
+        "case=retry on the valid key"
+    );
+}
+
+#[tokio::test]
+async fn chat_completions_stream_injects_usage_and_meters_cost() {
+    let rig = Rig::boot(&[VALID_KEY], vec![]).await;
+    let client = client();
+    let token = rig.provision_inference(&client).await;
+
+    let response = client
+        .post(format!("{}/openai/v1/chat/completions", rig.edge))
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(
+            r#"{"model":"deepseek-v4","stream":true,"messages":[{"role":"user","content":"hi"}]}"#,
+        )
+        .send()
+        .await
+        .expect("chat completions response");
+    assert_eq!(response.status(), 200, "case=chat stream opens");
+    let body = response.text().await.expect("chat stream body");
+    assert!(
+        body.contains(r#""content":"hello""#),
+        "case=hello delta present"
+    );
+    assert!(
+        body.contains(r#""prompt_tokens":12"#),
+        "case=downstream receives usage chunk"
+    );
+    assert!(body.contains("data: [DONE]"), "case=done terminator");
+
+    // The ingress rewrite sanctioned edit injected include_usage upstream.
+    let captures = rig.fake.captures();
+    let upstream = captures
+        .iter()
+        .find(|c| c.path == "/openai/v1/chat/completions")
+        .expect("upstream capture");
+    let sent: serde_json::Value =
+        serde_json::from_slice(&upstream.body).expect("upstream body json");
+    assert_eq!(
+        sent["stream_options"]["include_usage"].as_bool(),
+        Some(true),
+        "case=include_usage injected upstream"
+    );
+
+    let edge = rig.edge.clone();
+    let client2 = client.clone();
+    let settled = eventually(|| {
+        let edge = edge.clone();
+        let client = client2.clone();
+        async move {
+            usage_rows(&client, &edge)
+                .await
+                .iter()
+                .any(|row| row["cost"].as_u64() == Some(COST_MICRO_USD))
+        }
+    })
+    .await;
+    assert!(settled, "case=chat completion record carries cost");
+}
+
+/// Harness self-test: the per-key behavior table drives upstream statuses,
+/// which the proxy then surfaces as failover-triggering server errors.
+#[tokio::test]
+async fn error_injection_table_drives_upstream_statuses() {
+    use e2e::fake::FakeUpstream;
+    let broken_key = "oc_sk_brokenkey00000001";
+    let fake = FakeUpstream::spawn(vec![
+        (RATELIMIT_KEY.to_owned(), Behavior::Always429),
+        (broken_key.to_owned(), Behavior::Always500),
+    ])
+    .await;
+    let client = client();
+    for (key, want, case) in [
+        (RATELIMIT_KEY, 429, "ratelimited key always 429"),
+        (broken_key, 500, "broken key always 500"),
+        (VALID_KEY, 200, "unknown key defaults valid"),
+    ] {
+        let response = client
+            .post(format!("{}/anthropic/v1/messages", fake.url()))
+            .header("authorization", format!("Bearer {key}"))
+            .body(inference_body(false))
+            .send()
+            .await
+            .expect("fake response");
+        assert_eq!(response.status(), want, "case={case}");
+    }
+    // Non-streaming JSON variant carries usage for body metering.
+    let response = client
+        .post(format!("{}/anthropic/v1/messages", fake.url()))
+        .header("authorization", format!("Bearer {VALID_KEY}"))
+        .body(inference_body(false))
+        .send()
+        .await
+        .expect("nonstream response");
+    let body: serde_json::Value = response.json().await.expect("nonstream json");
+    assert_eq!(body["type"], "message", "case=nonstream type marker");
+    assert_eq!(
+        body["usage"]["input_tokens"].as_u64(),
+        Some(INPUT_TOKENS),
+        "case=nonstream usage"
+    );
+    // Quota meter endpoints answer plausible payloads.
+    let usage = client
+        .get(format!("{}/v1/usage", fake.url()))
+        .header("authorization", format!("Bearer {VALID_KEY}"))
+        .send()
+        .await
+        .expect("usage meter response");
+    assert_eq!(usage.status(), 200, "case=usage meter endpoint");
+    let body: serde_json::Value = usage.json().await.expect("usage json");
+    assert_eq!(
+        body["usage"]["rolling"]["status"].as_str(),
+        Some("ok"),
+        "case=rolling meter shape"
+    );
+    let models = client
+        .get(format!("{}/v1/models", fake.url()))
+        .header("authorization", format!("Bearer {VALID_KEY}"))
+        .send()
+        .await
+        .expect("models response");
+    assert_eq!(models.status(), 200, "case=models endpoint");
+}
+
+#[tokio::test]
+async fn admin_views_reflect_seeded_pool_and_traffic() {
+    let rig = Rig::boot(&[VALID_KEY, "oc_sk_validkey00000002"], vec![]).await;
+    let client = client();
+    let token = rig.provision_inference(&client).await;
+
+    let response = anthropic_stream(&client, &rig.edge, &token).await;
+    assert_eq!(response.status(), 200, "case=traffic generated");
+    let _ = response.text().await;
+
+    let pool: serde_json::Value = client
+        .get(format!("{}/admin/pool", rig.edge))
+        .header("authorization", format!("Bearer {ADMIN_KEY}"))
+        .send()
+        .await
+        .expect("pool response")
+        .json()
+        .await
+        .expect("pool json");
+    let keys = pool["keys"].as_array().expect("keys array");
+    assert_eq!(keys.len(), 2, "case=both seeded keys visible");
+    let ids: Vec<_> = keys.iter().filter_map(|k| k["id"].as_str()).collect();
+    assert!(ids.contains(&"boot-key-1"), "case=first boot key");
+    assert!(ids.contains(&"boot-key-2"), "case=second boot key");
+    assert!(
+        keys.iter().all(|k| k["state"].as_str() == Some("active")),
+        "case=keys active"
+    );
+
+    let edge = rig.edge.clone();
+    let client2 = client.clone();
+    let settled = eventually(|| {
+        let edge = edge.clone();
+        let client = client2.clone();
+        async move {
+            let rows = usage_rows(&client, &edge).await;
+            rows.iter()
+                .map(|row| row["requests"].as_u64().unwrap_or(0))
+                .sum::<u64>()
+                == 1
+        }
+    })
+    .await;
+    assert!(settled, "case=usage aggregates reflect the traffic");
+}

@@ -27,13 +27,14 @@ Configuration is environment-driven. Unknown environment variables are ignored.
 | `OCP_UPSTREAM_BASE_URL` | no | `https://opencode.ai/inference/go` | opencode-go service base URL |
 | `OCP_UPSTREAM_KEYS` | yes | — | comma-separated upstream key material |
 | `OCP_ADMIN_KEYS` | yes | — | comma-separated machine-admin bearer keys |
-| `OCP_CLERK_FRONTEND_API` | yes | — | Clerk frontend API; JWKS is derived below it |
+| `OCP_CLERK_FRONTEND_API` | yes unless dev auth | — | Clerk frontend API; JWKS is derived below it |
 | `OCP_CLERK_BACKEND_API` | yes | — | Clerk backend API base URL |
 | `OCP_CLERK_SECRET_KEY` | yes | — | Clerk backend secret |
 | `OCP_BOOTSTRAP_ADMIN_EMAILS` | yes | — | comma-separated bootstrap admin emails |
 | `OCP_CLERK_SIGN_IN_URL` | yes | — | Clerk-hosted sign-in URL |
 | `OCP_USER_AGENT` | no | `opencode-go-proxy/0.1` | upstream user-agent prefix |
 | `OCP_INJECT_INCLUDE_USAGE` | no | `true` | Chat Completions usage-option injection |
+| `OCP_DEV_AUTH_EMAIL` | no | — | dev-mode console sign-in email; replaces all Clerk config, never combines with it |
 
 Comma-separated values are trimmed. Empty items are invalid.
 Upstream keys must have the `oc_sk_` prefix followed by at least 16 alphanumeric, `-`, or `_` characters.
@@ -58,3 +59,10 @@ Use [`build`] to inspect the wired routers without serving them.
 - The machine-admin bearer scheme matches case-insensitively; short admin keys fail boot validation.
 - The machine-admin pool endpoint reports the seeded runtime key as active.
 - Machine-admin key disablement propagates into the live forwarding pool.
+- Dev-auth-only configuration loads; dev auth combined with any Clerk variable fails closed; neither mode configured fails closed.
+- E2E: the dev member renders the console without cookies, creates a token, and sees it masked in the listing.
+- E2E: a console-created token streams Anthropic SSE byte-shape correct and meters model, tokens, and cost into admin usage rows.
+- E2E: a tightened token quota rejects the next inference request with a 429 envelope naming the exhausted dimension.
+- E2E: a 429-injected first key fails over transparently to the second key, proven by upstream captures.
+- E2E: streaming Chat Completions injects `include_usage` upstream, delivers the usage chunk downstream, and records cost.
+- E2E: admin pool and usage JSON reflect seeded keys and generated traffic.

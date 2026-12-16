@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use ocp_console_clerk::{ClerkConfig, ClerkSecret};
+use ocp_console_clerk::{ClerkConfig, ClerkSecret, DevAuthConfig};
 use ocp_console_web::WebConfig;
 use ocp_edge_http::HttpConfig;
 use ocp_upstream_opencode_go::OpenCodeGoConfig;
@@ -44,6 +44,11 @@ pub const ENV_CLERK_SIGN_IN_URL: &str = "OCP_CLERK_SIGN_IN_URL";
 pub const ENV_USER_AGENT: &str = "OCP_USER_AGENT";
 /// Whether to inject `stream_options.include_usage` when absent.
 pub const ENV_INJECT_INCLUDE_USAGE: &str = "OCP_INJECT_INCLUDE_USAGE";
+/// Dev-mode console sign-in email; skips Clerk verification entirely.
+///
+/// `docs/specs/console/01-identity.md` dev-mode rules: non-production only,
+/// never combined with real Clerk config.
+pub const ENV_DEV_AUTH_EMAIL: &str = "OCP_DEV_AUTH_EMAIL";
 
 /// Minimum static admin key length in bytes.
 ///
@@ -77,12 +82,23 @@ impl fmt::Debug for SecretValues {
     }
 }
 
+/// Console identity configuration: real Clerk verification or dev-mode.
+///
+/// `docs/specs/console/01-identity.md` dev-mode rule 3: the two modes never
+/// combine; the configuration loader fails closed when both are present.
+pub enum ConsoleAuth {
+    /// Production sign-in through Clerk-hosted pages and JWKS verification.
+    Clerk(ClerkConfig),
+    /// Non-production dev-mode sign-in for local development and e2e tests.
+    Dev(DevAuthConfig),
+}
+
 /// Static application configuration owned by the composition root.
 pub struct AppConfig {
     edge_http: HttpConfig,
     console_web: WebConfig,
     upstream: OpenCodeGoConfig,
-    clerk: ClerkConfig,
+    auth: ConsoleAuth,
     upstream_keys: SecretValues,
     admin_keys: SecretValues,
     inject_include_usage: bool,
@@ -98,7 +114,7 @@ impl AppConfig {
         edge_http: HttpConfig,
         console_web: WebConfig,
         upstream: OpenCodeGoConfig,
-        clerk: ClerkConfig,
+        auth: ConsoleAuth,
         upstream_keys: Vec<String>,
         admin_keys: Vec<String>,
         inject_include_usage: bool,
@@ -121,7 +137,7 @@ impl AppConfig {
             edge_http,
             console_web,
             upstream,
-            clerk,
+            auth,
             upstream_keys: SecretValues::new(upstream_keys),
             admin_keys: SecretValues::new(admin_keys),
             inject_include_usage,
@@ -169,49 +185,88 @@ impl AppConfig {
 
         let upstream_keys = required_list(&vars, ENV_UPSTREAM_KEYS, "missing upstream keys")?;
         let admin_keys = required_list(&vars, ENV_ADMIN_KEYS, "missing admin keys")?;
-        let frontend_api = required(&vars, ENV_CLERK_FRONTEND_API, "missing clerk frontend api")?;
-        let backend_api = required(&vars, ENV_CLERK_BACKEND_API, "missing clerk backend api")?;
-        let clerk_secret = required(&vars, ENV_CLERK_SECRET_KEY, "missing clerk secret")?;
         let admin_emails = required_list(
             &vars,
             ENV_BOOTSTRAP_ADMIN_EMAILS,
             "missing bootstrap admin emails",
         )?;
-        let sign_in_url = required(&vars, ENV_CLERK_SIGN_IN_URL, "missing clerk sign-in url")?;
-
-        if !valid_service_url(&frontend_api) || !valid_service_url(&backend_api) {
-            return Err(AppError::Config("invalid clerk api url"));
-        }
-        if !valid_sign_in_url(&sign_in_url) {
-            return Err(AppError::Config("invalid clerk sign-in url"));
-        }
 
         let edge_http = HttpConfig::new(edge_bind)
             .map_err(|_| AppError::Config("invalid edge bind address"))?;
-        let console_web = WebConfig::new(console_bind, public_base)
-            .map_err(|_| AppError::Config("invalid console configuration"))?
-            .with_clerk(&frontend_api, &sign_in_url);
+        let base_web = WebConfig::new(console_bind, public_base)
+            .map_err(|_| AppError::Config("invalid console configuration"))?;
         let upstream = OpenCodeGoConfig::new(upstream_base, user_agent)
             .map_err(|_| AppError::Config("invalid upstream configuration"))?;
-        let clerk = ClerkConfig::new(
-            frontend_api,
-            backend_api,
-            ClerkSecret::new(clerk_secret),
-            admin_emails,
-        )
-        .map_err(|error| match error {
-            ocp_console_clerk::ClerkConfigError::InvalidUrl => {
-                AppError::Config("invalid clerk api url")
+
+        // `docs/specs/console/01-identity.md` dev-mode rules 2 and 3: dev
+        // auth never activates silently (the email must be non-empty and
+        // well-formed) and never combines with real Clerk config — both
+        // present is a config error and the process fails closed.
+        let dev_email = vars
+            .get(ENV_DEV_AUTH_EMAIL)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let clerk_present = [
+            ENV_CLERK_FRONTEND_API,
+            ENV_CLERK_BACKEND_API,
+            ENV_CLERK_SECRET_KEY,
+            ENV_CLERK_SIGN_IN_URL,
+        ]
+        .iter()
+        .any(|key| vars.get(*key).is_some_and(|value| !value.trim().is_empty()));
+
+        let (console_web, auth) = match (dev_email, clerk_present) {
+            (Some(_), true) => {
+                return Err(AppError::Config("dev auth conflicts with clerk config"));
             }
-            ocp_console_clerk::ClerkConfigError::MissingBootstrapAdmin => {
-                AppError::Config("missing bootstrap admin emails")
+            (Some(email), false) => {
+                let dev = DevAuthConfig::new(email, admin_emails).map_err(|error| match error {
+                    ocp_console_clerk::DevAuthConfigError::InvalidEmail => {
+                        AppError::Config("invalid dev auth email")
+                    }
+                    ocp_console_clerk::DevAuthConfigError::MissingBootstrapAdmin => {
+                        AppError::Config("missing bootstrap admin emails")
+                    }
+                })?;
+                (base_web.with_dev_auth(), ConsoleAuth::Dev(dev))
             }
-        })?;
+            (None, _) => {
+                let frontend_api =
+                    required(&vars, ENV_CLERK_FRONTEND_API, "missing clerk frontend api")?;
+                let backend_api =
+                    required(&vars, ENV_CLERK_BACKEND_API, "missing clerk backend api")?;
+                let clerk_secret = required(&vars, ENV_CLERK_SECRET_KEY, "missing clerk secret")?;
+                let sign_in_url =
+                    required(&vars, ENV_CLERK_SIGN_IN_URL, "missing clerk sign-in url")?;
+                if !valid_service_url(&frontend_api) || !valid_service_url(&backend_api) {
+                    return Err(AppError::Config("invalid clerk api url"));
+                }
+                if !valid_sign_in_url(&sign_in_url) {
+                    return Err(AppError::Config("invalid clerk sign-in url"));
+                }
+                let console_web = base_web.with_clerk(&frontend_api, &sign_in_url);
+                let clerk = ClerkConfig::new(
+                    frontend_api,
+                    backend_api,
+                    ClerkSecret::new(clerk_secret),
+                    admin_emails,
+                )
+                .map_err(|error| match error {
+                    ocp_console_clerk::ClerkConfigError::InvalidUrl => {
+                        AppError::Config("invalid clerk api url")
+                    }
+                    ocp_console_clerk::ClerkConfigError::MissingBootstrapAdmin => {
+                        AppError::Config("missing bootstrap admin emails")
+                    }
+                })?;
+                (console_web, ConsoleAuth::Clerk(clerk))
+            }
+        };
         Self::new(
             edge_http,
             console_web,
             upstream,
-            clerk,
+            auth,
             upstream_keys,
             admin_keys,
             inject,
@@ -230,9 +285,9 @@ impl AppConfig {
     pub fn upstream(&self) -> &OpenCodeGoConfig {
         &self.upstream
     }
-    /// Returns Clerk adapter configuration.
-    pub fn clerk(&self) -> &ClerkConfig {
-        &self.clerk
+    /// Returns console identity configuration.
+    pub fn auth(&self) -> &ConsoleAuth {
+        &self.auth
     }
     /// Returns whether Chat Completions usage injection is enabled.
     pub fn inject_include_usage(&self) -> bool {
@@ -250,18 +305,29 @@ impl AppConfig {
 
 impl fmt::Debug for AppConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("AppConfig")
+        let mut debug = f.debug_struct("AppConfig");
+        debug
             .field("edge_bind", &self.edge_http.bind())
             .field("console_bind", &self.console_web.bind())
             .field("public_base_url", &self.console_web.public_base_url())
             .field("upstream_base_url", &self.upstream.base_url())
-            .field("user_agent", &self.upstream.user_agent())
-            .field("clerk_frontend_api", &self.clerk.frontend_api())
-            .field("clerk_backend_api", &self.clerk.backend_api())
-            .field(
-                "bootstrap_admin_emails",
-                &self.clerk.bootstrap_admin_emails(),
-            )
+            .field("user_agent", &self.upstream.user_agent());
+        match &self.auth {
+            ConsoleAuth::Clerk(clerk) => {
+                debug
+                    .field("auth_mode", &"clerk")
+                    .field("clerk_frontend_api", &clerk.frontend_api())
+                    .field("clerk_backend_api", &clerk.backend_api())
+                    .field("bootstrap_admin_emails", &clerk.bootstrap_admin_emails());
+            }
+            ConsoleAuth::Dev(dev) => {
+                debug
+                    .field("auth_mode", &"dev")
+                    .field("dev_auth_email", &dev.email())
+                    .field("bootstrap_admin_emails", &dev.bootstrap_admin_emails());
+            }
+        }
+        debug
             .field("upstream_keys", &self.upstream_keys)
             .field("admin_keys", &self.admin_keys)
             .field("inject_include_usage", &self.inject_include_usage)

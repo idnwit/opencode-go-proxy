@@ -71,7 +71,16 @@ pub(crate) async fn authenticate(
             .map(axum::http::uri::PathAndQuery::as_str)
             .unwrap_or_else(|| uri.path())
     );
-    let outcome = match session_cookie(headers) {
+    // Dev mode (`docs/specs/console/01-identity.md` dev-mode rule 1) skips
+    // Clerk verification entirely: the token is empty when no cookie exists,
+    // and the dev identity adapter still verifies every request as the dev
+    // member. In Clerk mode an absent cookie never reaches verification.
+    let token = match session_cookie(headers) {
+        Some(cookie) => Some(cookie),
+        None if state.config.dev_auth() => Some(String::new()),
+        None => None,
+    };
+    let outcome = match token {
         None => None,
         Some(cookie) => {
             let verdict = (state.ops.verify)(SessionToken::new(cookie))

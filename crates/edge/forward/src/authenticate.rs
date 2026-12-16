@@ -97,7 +97,8 @@ where
         QuotaDecision::Allow => Ok(()),
         QuotaDecision::NoQuotaSources => Err(quota_error("member has no quota allocation")),
         QuotaDecision::Exhausted(exhaustion) => Err(quota_error(&format!(
-            "quota exhausted: used {} of {} for this dimension, resets at {}",
+            "quota exhausted for {}: used {} of {}, resets at {}",
+            exhaustion.dimension().wire_key(),
             exhaustion.used(),
             exhaustion.limit(),
             exhaustion.resets_at_unix(),
