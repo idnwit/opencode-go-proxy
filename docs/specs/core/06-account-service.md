@@ -32,7 +32,7 @@ Served by the account service under `/internal/`; never exposed to members or do
 1. The proxy calls validate synchronously at request start, before any upstream call; this is the v1 hot-path design — simple and correct. Validation carries a bounded deadline; a timeout counts as unreachable. `TBD: deadline value`
 2. Request: the SHA-256 hash of the downstream key, never the plaintext; `TBD: exact request shape`.
 3. Response: user id, key id, enabled flag, and the quota verdict `allow` or `deny` with the exhausted dimension and reset date.
-4. The account service computes the verdict from virtual quota (`../console/02-quota.md`) against recorded month usage; in-flight consumption is invisible to it, so concurrent requests may cross a limit slightly.
+4. The account service computes the verdict from virtual quota (`../console/02-quota.md`) against recorded month usage; in-flight consumption is invisible to it, so concurrent and in-flight usage may cross a limit slightly; this structural lag is accepted for v1 (operator decision).
 5. When the account service is unreachable or validation fails, the proxy rejects the request `503` with envelope type `AccountServiceUnreachableError` — validation fails closed.
 6. Verdict-to-response mapping: `deny` for exhausted quota rejects `429` `QuotaExceededError` naming the dimension and reset date; unknown, revoked, or disabled keys reject `401` per `01-downstream-api.md`.
 6. `TBD: replicated cache or push sync of principals and quota state` — evaluated when hot-path latency data exists.
@@ -71,10 +71,9 @@ sequenceDiagram
 
 ## Member and machine admin APIs
 
-1. Both are served by the account service: they are control-plane surfaces over the same data, and splitting them adds a process without an isolation gain.
-2. The machine admin API surface is `05-admin-api.md`, unchanged in shape.
-3. The member API surface `/member/` covers self-service: own usage views, own token create/list/revoke, own quota view, own team memberships. `TBD: endpoint table once console usecases stabilize`.
-4. The console authenticates to both with a service credential plus the verified member identity in a trusted-header form. `TBD: exact mechanism — static service token plus x-ocp-member header over loopback or mTLS is the leaning`.
+1. The console is server-rendered; it needs no public API of its own and there is no separate member API. Console data flows go through internal service endpoints `/internal/console/` scoped by use case, authenticated with the service credential plus the verified member identity in a trusted-header form. `TBD: exact mechanism — static service token plus x-ocp-member header over loopback or mTLS is the leaning`.
+2. The machine admin API surface is `05-admin-api.md`, unchanged in shape and unchanged in auth: machine keys only, for automation. Console admin screens do not use it; they use the internal console endpoints with role checks on the verified identity.
+3. Internal console endpoints are an internal contract, not a public API: they may change shape whenever the console and account service deploy together.
 
 ## Versioning
 
@@ -89,7 +88,6 @@ sequenceDiagram
 
 ## Open questions
 
-- TBD: console admin screens call the admin API with a service credential plus member identity, but `05-admin-api.md` requires the machine admin key — unify into one role-authorized API surface, or keep machine-key-only admin plus duplicated member-API admin operations?
 - TBD: cache or replication of auth/quota state into the proxy to remove the synchronous hot-path hop.
 - TBD: durable usage report spool to close the crash window.
 - TBD: push channel for pool sync instead of polling.
