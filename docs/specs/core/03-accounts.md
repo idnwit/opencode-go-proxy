@@ -48,3 +48,8 @@ flowchart LR
 ## Open questions
 
 - TBD: Are per-user rate limits or budgets in scope for the first milestone?
+
+## Amendments after implementation review
+
+- The quota store is the single source of truth for private policies: `upsert_member` syncs a carried policy but stores the member stripped; reads merge it back. Provisioning without a policy never clears an operator-set one.
+- Token authentication uses a hash-index prefilter plus constant-time digest verification.
