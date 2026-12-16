@@ -69,4 +69,4 @@ sequenceDiagram
 1. When `OCP_DEV_AUTH_EMAIL` is set in the process environment, the console skips Clerk verification entirely: every request is treated as a verified session of the member with that email, auto-provisioned on first access.
 2. Dev mode logs a loud startup warning and never activates silently: the variable must be non-empty and well-formed.
 3. Dev mode exists for local development and end-to-end tests. Production deployments must not set it; combining it with real Clerk config is a config error (fail closed).
-4. `TBD:` whether dev mode also bypasses admin resolution or maps the dev user to admin when their email matches a bootstrap admin (current leaning: yes, same resolution rules apply).
+4. Dev mode resolves roles by the same rules as Clerk mode: the dev user is admin when their email matches a bootstrap admin email.
