@@ -299,6 +299,11 @@ pub trait KeyPoolStore {
     /// Lists configured upstream keys in deterministic order.
     async fn list_upstream_keys(&self) -> Result<Vec<StoredUpstreamKey>, StorageError>;
     /// Creates or replaces one upstream key record.
+    ///
+    /// Key material is unique across the pool: storing a secret already held
+    /// under a different id fails with [`StorageError::Conflict`], atomically
+    /// with the write. Re-upserting the same id replaces the record, keeping
+    /// seeding and retries idempotent.
     async fn upsert_upstream_key(&self, key: &StoredUpstreamKey) -> Result<(), StorageError>;
     /// Sets operator-controlled key enablement.
     async fn set_upstream_key_enabled(&self, id: &KeyId, enabled: bool)

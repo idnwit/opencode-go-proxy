@@ -154,13 +154,14 @@ impl KeyPool {
     }
 
     /// Records upstream meter observations for one key.
+    ///
+    /// Snapshots carry their own observation instant, so staleness is a
+    /// function of the selection-time clock, never of a poll-time write.
     pub fn update_meters(
         &mut self,
         key: &KeyId,
         meters: UpstreamMeters,
-        now: UnixSeconds,
     ) -> Result<(), KeyPoolError> {
-        let _ = now; // snapshots carry their own observation instant
         let index = self.index_of(key).ok_or(KeyPoolError::UnknownKey)?;
         self.keys[index].meters = meters;
         Ok(())

@@ -31,7 +31,7 @@ Abstract: The admin API provisions users and upstream keys and exposes usage sta
 | `PUT` | `/admin/users/<id>/quota` | set or clear the member's private quota policy |
 
 1. List and stats endpoints are read-only and idempotent.
-2. Validation failures return `400` with the error envelope from `01-downstream-api.md`.
+2. Validation failures return `400` with the error envelope from `01-downstream-api.md`. Duplicate upstream key material returns `409`: secret uniqueness is enforced atomically inside the storage write, identically to the console add-key path. Mutations that persist but fail to propagate into the runtime key pool return `500` with the stable `admin_runtime_propagation_failed` code — never a silent success.
 
 ## Usage stats query
 

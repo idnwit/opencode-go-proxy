@@ -9,7 +9,8 @@
 use std::collections::HashMap;
 
 use ocp_kernel_keypool::{
-    DisableReason, KeyId, KeyLifecycle, KeyStatus, MeterSnapshot, MeterStatus, UnixSeconds,
+    DisableReason, KeyId, KeyLifecycle, KeyPoolError, KeyStatus, MeterSnapshot, MeterStatus,
+    UnixSeconds, UpstreamMeters,
 };
 use ocp_storage_contract::KeyPoolStore;
 use ocp_upstream_contract::UpstreamClient;
@@ -35,9 +36,16 @@ pub trait PoolRuntime: Send + Sync {
     /// Returns operator-visible status for every key at `now`.
     fn statuses(&self, now: UnixSeconds) -> Vec<KeyStatus>;
     /// Applies operator enablement to the live pool.
-    fn set_enabled(&self, key: &KeyId, enabled: bool);
+    ///
+    /// Failures propagate: a mutation the live pool rejects must surface to
+    /// the operator rather than pretend the invariant holds.
+    fn set_enabled(&self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError>;
     /// Adds one key to the live pool in the active state.
-    fn add_key(&self, key: &KeyId);
+    fn add_key(&self, key: &KeyId) -> Result<(), KeyPoolError>;
+    /// Pushes one polled meter snapshot into the live pool so selection
+    /// skips rate-limited keys (`docs/specs/core/02-key-pool.md` quota
+    /// awareness rule 2).
+    fn update_meters(&self, key: &KeyId, meters: UpstreamMeters);
 }
 
 /// A pool runtime for tests and bootstrap wiring without a live forwarder.
@@ -47,8 +55,13 @@ impl PoolRuntime for NullPoolRuntime {
     fn statuses(&self, _now: UnixSeconds) -> Vec<KeyStatus> {
         Vec::new()
     }
-    fn set_enabled(&self, _key: &KeyId, _enabled: bool) {}
-    fn add_key(&self, _key: &KeyId) {}
+    fn set_enabled(&self, _key: &KeyId, _enabled: bool) -> Result<(), KeyPoolError> {
+        Ok(())
+    }
+    fn add_key(&self, _key: &KeyId) -> Result<(), KeyPoolError> {
+        Ok(())
+    }
+    fn update_meters(&self, _key: &KeyId, _meters: UpstreamMeters) {}
 }
 
 /// One rendered pool row: metadata, runtime state, and latest meters.
@@ -168,7 +181,13 @@ where
         .map(|record| (record.id().clone(), record.secret().expose().to_owned()))
         .collect();
     for (id, meters) in poll_meters(upstream, &to_fetch, now).await {
-        cache.insert(id, meters, now);
+        cache.insert(id.clone(), meters.clone(), now);
+        // Quota awareness (`docs/specs/core/02-key-pool.md` rule 2): the
+        // same successful poll feeds the selecting pool, so a rate-limited
+        // meter skips the key for new sessions within this page load.
+        // Failed polls yield no entry — existing pool meters stay in place
+        // and age out through the 600-second staleness rule.
+        pool.update_meters(&id, meters);
     }
 
     let mut rows = Vec::new();

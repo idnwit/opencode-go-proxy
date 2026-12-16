@@ -18,6 +18,7 @@ Accounts and tokens:
 Upstream keys:
 - Key listings use deterministic ID order.
 - Enable toggles persist.
+- Key material uniqueness is enforced atomically inside the write: one secret under a second id conflicts and stores nothing, while same-id re-upserts stay idempotent.
 
 Quota:
 - Private policy writes round-trip, replace, and clear.

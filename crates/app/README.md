@@ -59,6 +59,7 @@ Use [`build`] to inspect the wired routers without serving them.
 - The machine-admin bearer scheme matches case-insensitively; short admin keys fail boot validation.
 - The machine-admin pool endpoint reports the seeded runtime key as active.
 - Machine-admin key disablement propagates into the live forwarding pool.
+- Boot reconciliation seeds the runtime pool from every stored upstream key, not only config keys, and stored-disabled keys seed disabled.
 - Dev-auth-only configuration loads; dev auth combined with any Clerk variable fails closed; neither mode configured fails closed.
 - E2E: the dev member renders the console without cookies, creates a token, and sees it masked in the listing.
 - E2E: a console-created token streams Anthropic SSE byte-shape correct and meters model, tokens, and cost into admin usage rows.

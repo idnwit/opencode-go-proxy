@@ -39,6 +39,8 @@ where
 }
 
 #[cfg(test)]
+mod pool_admin_tests;
+#[cfg(test)]
 mod quota_tests;
 #[cfg(test)]
 mod tests;

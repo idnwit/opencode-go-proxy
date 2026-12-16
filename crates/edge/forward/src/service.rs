@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use ocp_edge_api::{DownstreamHeader, ErrorCode, InferenceHandler, InferenceRequest, ProxyError};
 use ocp_kernel_keypool::{
-    FailureKind, KeyId, KeyPool, KeyPoolError, KeySelection, KeyStatus, SessionId,
+    FailureKind, KeyId, KeyPool, KeyPoolError, KeySelection, KeyStatus, SessionId, UpstreamMeters,
 };
 use ocp_kernel_quota::ModelId;
 use ocp_pipeline_core::ProtocolFamily;
@@ -148,20 +148,37 @@ where
     }
 
     /// Propagates operator-controlled key enablement to the live pool.
-    pub fn set_pool_enabled(&self, key: &KeyId, enabled: bool) {
-        if let Err(error) = self.pool().set_enabled(key, enabled) {
-            tracing::info!(code = error.code(), "runtime key enablement ignored");
-        }
+    ///
+    /// The result propagates back to the operator surfaces: `UnknownKey`
+    /// after a storage/runtime divergence must be visible rather than
+    /// silently dropped (`docs/specs/console/06-key-pool.md` invariant —
+    /// a disabled key stops receiving selections, so pretending success
+    /// while the pool never applied it would violate the invariant).
+    pub fn set_pool_enabled(&self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError> {
+        self.pool().set_enabled(key, enabled)
     }
 
     /// Adds one key to the live pool in the active state.
     ///
     /// `docs/specs/console/06-key-pool.md` actions rule 1: runtime addition
-    /// enters the pool immediately; a duplicate id is a no-op because the
-    /// persistence write already succeeded and retry must stay idempotent.
-    pub fn add_pool_key(&self, key: KeyId) {
-        if let Err(error) = self.pool().add_key(key) {
-            tracing::info!(code = error.code(), "runtime key addition ignored");
+    /// enters the pool immediately. `DuplicateKey` means the pool already
+    /// carries the id — callers treat it as idempotent success.
+    pub fn add_pool_key(&self, key: KeyId) -> Result<(), KeyPoolError> {
+        self.pool().add_key(key)
+    }
+
+    /// Pushes one polled meter snapshot into the live pool.
+    ///
+    /// `docs/specs/core/02-key-pool.md` quota-awareness rule 2: selection
+    /// skips keys whose fresh rolling or monthly meter is rate-limited, so
+    /// console-polled meters must reach the pool that selects. An unknown
+    /// key is dropped with a log: the meter simply never applies.
+    pub fn update_pool_meters(&self, key: &KeyId, meters: UpstreamMeters) {
+        if let Err(error) = self.pool().update_meters(key, meters) {
+            tracing::info!(
+                code = error.code(),
+                "meter update for unknown pool key dropped"
+            );
         }
     }
 

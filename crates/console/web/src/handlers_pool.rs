@@ -71,9 +71,16 @@ pub(crate) struct AddKeyForm {
 
 /// Adds one upstream key at runtime.
 ///
-/// On success the response carries `HX-Trigger: poolkeyschanged` with an
-/// empty body: the modal target is cleared (closing it) and the live region
-/// re-polls immediately, so the new row appears without a full navigation.
+/// On success the response is the freshly rendered `#pool-live` fragment
+/// itself, retargeted with `HX-Retarget`/`HX-Reswap` — server-side truth,
+/// no client event dependency. The empty `#key-dialog` out-of-band swap
+/// closes the modal in the same response. This replaces the earlier
+/// `HX-Trigger: poolkeyschanged`-only design: htmx fires header-triggered
+/// events on the swapping element, but that element (the form inside the
+/// modal) is detached by the very swap that closes the dialog, so the
+/// event can die before bubbling to the `from:body` listener. The header
+/// still fires as a secondary signal for any future listener, but the
+/// refresh no longer depends on it.
 pub(crate) async fn add_key(
     State(state): State<Shared>,
     headers: HeaderMap,
@@ -83,12 +90,23 @@ pub(crate) async fn add_key(
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
     match (state.ops.add_pool_key)((identity_clone(&identity), form.key)).await {
-        Ok(()) => Ok((
-            StatusCode::OK,
-            [("hx-trigger", "poolkeyschanged")],
-            Html(String::new()),
-        )
-            .into_response()),
+        Ok(()) => {
+            let view = (state.ops.pool_view)(identity_clone(&identity))
+                .await
+                .map_err(|_| internal_error())?;
+            let live = pages::admin_pool::live_html(&view, (state.ops.now_unix)());
+            let body = format!(r#"{live}<div id="key-dialog" hx-swap-oob="true"></div>"#);
+            Ok((
+                StatusCode::OK,
+                [
+                    ("hx-retarget", "#pool-live"),
+                    ("hx-reswap", "outerHTML"),
+                    ("hx-trigger", "poolkeyschanged"),
+                ],
+                Html(body),
+            )
+                .into_response())
+        }
         Err(ConsoleError::InvalidInput) => Ok((
             StatusCode::UNPROCESSABLE_ENTITY,
             Html(pages::admin_pool::add_key_dialog(Some(

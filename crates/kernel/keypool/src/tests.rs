@@ -354,7 +354,7 @@ fn metered(status: MeterStatus, observed_at: u64) -> UpstreamMeters {
 #[test]
 fn round_robin_skips_rate_limited_meter() {
     let mut pool = KeyPool::new(keys(&["a", "b"]));
-    pool.update_meters(&KeyId::new("a"), metered(MeterStatus::RateLimited, 0), 0)
+    pool.update_meters(&KeyId::new("a"), metered(MeterStatus::RateLimited, 0))
         .expect("meters");
     for i in 0..4 {
         assert_eq!(
@@ -368,7 +368,7 @@ fn round_robin_skips_rate_limited_meter() {
 #[test]
 fn meter_older_than_600_seconds_is_stale_and_ignored() {
     let mut pool = KeyPool::new(keys(&["a", "b"]));
-    pool.update_meters(&KeyId::new("a"), metered(MeterStatus::RateLimited, 0), 0)
+    pool.update_meters(&KeyId::new("a"), metered(MeterStatus::RateLimited, 0))
         .expect("meters");
     let now = 601;
     let seen: Vec<String> = (0..4)
@@ -383,7 +383,7 @@ fn meter_older_than_600_seconds_is_stale_and_ignored() {
 #[test]
 fn healthy_meter_does_not_skip_key() {
     let mut pool = KeyPool::new(keys(&["a", "b"]));
-    pool.update_meters(&KeyId::new("a"), metered(MeterStatus::Ok, 0), 0)
+    pool.update_meters(&KeyId::new("a"), metered(MeterStatus::Ok, 0))
         .expect("meters");
     assert_eq!(select_key(&mut pool, "s1", 1), "a");
 }
@@ -400,7 +400,7 @@ fn unknown_key_operations_error() {
         KeyPoolError::UnknownKey
     );
     assert_eq!(
-        pool.update_meters(&unknown, metered(MeterStatus::Ok, 0), 0)
+        pool.update_meters(&unknown, metered(MeterStatus::Ok, 0))
             .expect_err("meters"),
         KeyPoolError::UnknownKey
     );

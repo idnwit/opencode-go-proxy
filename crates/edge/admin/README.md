@@ -51,8 +51,11 @@ Upstream keys:
 
 - malformed `oc_sk_` shapes reject with 400 at the boundary
 - add, list, disable, enable roundtrip through real storage
+- duplicate key material conflicts with 409 `admin_conflict`, identical semantics to the console path
 - toggling an unknown key fails with 404
 - enablement propagates to the live pool inspector in order
+- mutations the runtime pool rejects after persistence surface `admin_runtime_propagation_failed` with 500 — never silent success
+- pool status JSON carries meters once they land in the runtime pool, null before any poll
 - key material never appears in add or list responses
 
 Members and teams:

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake, Waker};
 
-use ocp_kernel_keypool::{KeyId, KeyStatus, UnixSeconds};
+use ocp_kernel_keypool::{KeyId, KeyPoolError, KeyStatus, UnixSeconds};
 use ocp_storage_inmem::InMemoryStorage;
 
 use crate::inspect::PoolInspector;
@@ -91,13 +91,16 @@ impl PoolInspector for SpyPoolInspector {
         self.statuses.clone()
     }
 
-    fn set_enabled(&self, key: &KeyId, enabled: bool) {
+    fn set_enabled(&self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError> {
         if let Ok(mut calls) = self.enabled_calls.lock() {
             calls.push((key.clone(), enabled));
         }
+        Ok(())
     }
 
-    fn add_key(&self, _key: &KeyId) {}
+    fn add_key(&self, _key: &KeyId) -> Result<(), KeyPoolError> {
+        Ok(())
+    }
 }
 
 /// Builds the service under test over real in-memory storage.

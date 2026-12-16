@@ -17,7 +17,18 @@ impl KeyPoolStore for InMemoryStorage {
 
     async fn upsert_upstream_key(&self, key: &StoredUpstreamKey) -> Result<(), StorageError> {
         let copy = rebuild::upstream_key(key);
-        self.write()?.upstream_keys.insert(copy.id().clone(), copy);
+        let mut state = self.write()?;
+        // Secret uniqueness is enforced inside the same critical section as
+        // the insert (single storage owner), so concurrent additions of one
+        // credential under different ids cannot both succeed — the console
+        // and machine-admin pre-checks are race-prone by construction.
+        let duplicate_secret = state.upstream_keys.values().any(|existing| {
+            existing.id() != copy.id() && existing.secret().expose() == copy.secret().expose()
+        });
+        if duplicate_secret {
+            return Err(StorageError::Conflict);
+        }
+        state.upstream_keys.insert(copy.id().clone(), copy);
         Ok(())
     }
 

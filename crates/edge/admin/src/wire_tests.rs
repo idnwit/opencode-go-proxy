@@ -13,11 +13,11 @@ fn request(method: AdminMethod, path: &str, body: &[u8]) -> AdminRequest {
     AdminRequest::new(method, path.to_owned(), vec![], body.to_vec())
 }
 
-fn get(path: &str) -> AdminRequest {
+pub(crate) fn get(path: &str) -> AdminRequest {
     request(AdminMethod::Get, path, b"")
 }
 
-fn post(path: &str, body: &[u8]) -> AdminRequest {
+pub(crate) fn post(path: &str, body: &[u8]) -> AdminRequest {
     request(AdminMethod::Post, path, body)
 }
 
@@ -42,7 +42,7 @@ fn member_fixture(id: &str) -> ocp_kernel_accounts::Member {
     .expect("fixture member is valid")
 }
 
-fn json_body(response: &ocp_edge_api::AdminResponse) -> Value {
+pub(crate) fn json_body(response: &ocp_edge_api::AdminResponse) -> Value {
     serde_json::from_slice(response.body()).expect("response body is valid json")
 }
 

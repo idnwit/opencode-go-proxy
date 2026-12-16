@@ -10,7 +10,7 @@
 //! snapshots or messages the pool owner. Wiring that handle is the
 //! composition root's job.
 
-use ocp_kernel_keypool::{KeyId, KeyStatus, UnixSeconds};
+use ocp_kernel_keypool::{KeyId, KeyPoolError, KeyStatus, UnixSeconds};
 
 /// Runtime key-pool inspection and operator control port.
 pub trait PoolInspector: Send + Sync {
@@ -21,15 +21,17 @@ pub trait PoolInspector: Send + Sync {
     ///
     /// Persistence remains the source of truth across restarts; this call
     /// applies the change to the live pool so traffic stops or resumes
-    /// without waiting for a reload.
-    fn set_enabled(&self, key: &KeyId, enabled: bool);
+    /// without waiting for a reload. Failures propagate back to the caller:
+    /// a rejected mutation must surface rather than pretend the invariant
+    /// holds.
+    fn set_enabled(&self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError>;
 
     /// Propagates a runtime key addition to the live pool.
     ///
     /// `docs/specs/console/06-key-pool.md` actions rule 1: an added key
     /// enters the pool active immediately — the mutation is runtime, not
     /// only storage.
-    fn add_key(&self, key: &KeyId);
+    fn add_key(&self, key: &KeyId) -> Result<(), KeyPoolError>;
 }
 
 /// A pool inspector for deployments where runtime wiring is absent.
@@ -43,7 +45,11 @@ impl PoolInspector for NullPoolInspector {
         Vec::new()
     }
 
-    fn set_enabled(&self, _key: &KeyId, _enabled: bool) {}
+    fn set_enabled(&self, _key: &KeyId, _enabled: bool) -> Result<(), KeyPoolError> {
+        Ok(())
+    }
 
-    fn add_key(&self, _key: &KeyId) {}
+    fn add_key(&self, _key: &KeyId) -> Result<(), KeyPoolError> {
+        Ok(())
+    }
 }
