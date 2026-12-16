@@ -23,15 +23,29 @@ pub const MAX_ACTIVE_TOKENS_PER_MEMBER: usize = 20;
 /// Lowercase alphanumeric alphabet for downstream token bodies.
 const TOKEN_ALPHABET: &[u8; 36] = b"abcdefghijklmnopqrstuvwxyz0123456789";
 
-/// Builds a downstream token plaintext candidate from injected random bytes.
+/// Largest multiple of the alphabet size (36) fitting in a `u8`; random
+/// bytes at or above this value are rejected so every alphabet position is
+/// equally likely — plain `byte % 36` would favor the first four letters.
+const REJECTION_LIMIT: u8 = 252;
+
+/// Builds a downstream token plaintext candidate from injected randomness.
 ///
 /// Same shape rule as `edge/admin` generation: `ocp_` plus 32 lowercase
-/// alphanumeric characters from `docs/specs/core/03-accounts.md`.
-pub(crate) fn token_plaintext(bytes: &[u8; 32]) -> String {
-    let body: String = bytes
-        .iter()
-        .map(|byte| TOKEN_ALPHABET[usize::from(*byte) % 36] as char)
-        .collect();
+/// alphanumeric characters from `docs/specs/core/03-accounts.md`. Rejection
+/// sampling draws further 32-byte blocks from the injected source until 32
+/// unbiased characters are collected.
+pub(crate) fn token_plaintext(randomness: &(dyn Fn() -> [u8; 32] + Send + Sync)) -> String {
+    let mut body = String::with_capacity(32);
+    while body.len() < 32 {
+        for byte in randomness() {
+            if body.len() == 32 {
+                break;
+            }
+            if byte < REJECTION_LIMIT {
+                body.push(TOKEN_ALPHABET[usize::from(byte) % 36] as char);
+            }
+        }
+    }
     format!("ocp_{body}")
 }
 
@@ -141,7 +155,7 @@ where
         return Err(ConsoleError::Conflict);
     }
     let plaintext =
-        PlaintextToken::new(token_plaintext(&randomness())).map_err(|_| ConsoleError::Backend)?;
+        PlaintextToken::new(token_plaintext(randomness)).map_err(|_| ConsoleError::Backend)?;
     let hash = hash_token(&plaintext);
     let id = DownstreamKeyId::new(opaque_id("ocpkey_", &randomness()));
     let metadata = DownstreamToken::new(
@@ -166,9 +180,9 @@ where
 /// Revokes one token owned by `owner`.
 ///
 /// `docs/specs/console/03-member-tokens.md` self-service rule 1: members
-/// manage only their own tokens. Admin revocation of other members' tokens is
-/// impossible through the current contract: NOTE(storage-gap) there is no
-/// token-by-id lookup port, only hash lookup used at authentication time.
+/// manage only their own tokens. The same path serves admin revocation of
+/// another member's token (rule 2): the caller supplies the target owner and
+/// ownership is verified against that member's token list before the write.
 pub(crate) async fn revoke<S>(
     storage: &S,
     owner: &UserId,

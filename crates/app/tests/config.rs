@@ -61,7 +61,7 @@ fn valid_config_loads() {
 
 #[test]
 fn invalid_config_table_fails_closed() {
-    let cases: [(&str, &str, Option<&str>, &str); 11] = [
+    let cases: [(&str, &str, Option<&str>, &str); 13] = [
         (
             "missing upstream keys",
             ENV_UPSTREAM_KEYS,
@@ -79,6 +79,18 @@ fn invalid_config_table_fails_closed() {
             ENV_ADMIN_KEYS,
             None,
             "missing admin keys",
+        ),
+        (
+            "short admin key",
+            ENV_ADMIN_KEYS,
+            Some("short"),
+            "admin key too short",
+        ),
+        (
+            "insecure nonloopback public url",
+            ENV_PUBLIC_BASE_URL,
+            Some("http://console.example.test"),
+            "invalid public base url",
         ),
         (
             "bad upstream url",

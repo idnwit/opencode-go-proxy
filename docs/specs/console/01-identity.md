@@ -30,7 +30,7 @@ sequenceDiagram
 
 1. Verify RS256 signature against JWKS from `<fapi>/.well-known/jwks.json`; cache keys and refetch on unknown `kid`.
 2. Accept clock leeway of 30 seconds on `nbf` and `exp`.
-3. Required claims: `sub` (user id) and `sid` (session id).
+3. Required claims: `sub` (user id), `sid` (session id), and `exp` — a token without expiry is invalid. The `iss` claim must be present and match the configured Clerk frontend API origin exactly after trailing-slash normalization; Clerk issues `iss` as the frontend API origin. The algorithm stays pinned to RS256 with a `kid` present.
 4. Every authenticated console request carries identity derived only from the verified JWT, never from request parameters.
 
 ## Users and roles
@@ -63,3 +63,10 @@ sequenceDiagram
 
 - TBD: exact session refresh policy for long-lived tabs (full-page navigation refreshes naturally; is that enough)?
 - TBD: does quota data need org-level (not just user-level) attribution later?
+
+## Dev-mode sign-in (non-production)
+
+1. When `OCP_DEV_AUTH_EMAIL` is set in the process environment, the console skips Clerk verification entirely: every request is treated as a verified session of the member with that email, auto-provisioned on first access.
+2. Dev mode logs a loud startup warning and never activates silently: the variable must be non-empty and well-formed.
+3. Dev mode exists for local development and end-to-end tests. Production deployments must not set it; combining it with real Clerk config is a config error (fail closed).
+4. `TBD:` whether dev mode also bypasses admin resolution or maps the dev user to admin when their email matches a bootstrap admin (current leaning: yes, same resolution rules apply).

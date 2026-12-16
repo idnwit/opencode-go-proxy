@@ -34,24 +34,112 @@ pub(crate) fn row_html(row: &RequestRow) -> String {
     )
 }
 
-fn filter_bar(page: &HistoryPage, filters: &RequestFilters) -> String {
-    let mut token_options = String::from("<option>Token: all</option>");
-    for (_id, name) in &page.tokens {
-        token_options.push_str(&format!("<option>{}</option>", esc(name)));
-    }
-    let mut model_options = String::from("<option>Model: all</option>");
-    for model in &page.models {
-        model_options.push_str(&format!("<option>{}</option>", esc(model)));
-    }
-    let _ = filters;
+fn option(value: &str, label: &str, selected: bool) -> String {
+    let picked = if selected { " selected" } else { "" };
     format!(
-        r#"    <div class="filter-bar">
-      <select class="select-filter" hx-get="/requests" hx-trigger="change" hx-target="main" aria-label="Filter by token">{token_options}</select>
-      <select class="select-filter" hx-get="/requests" hx-trigger="change" hx-target="main" aria-label="Filter by model">{model_options}</select>
-      <select class="select-filter" hx-get="/requests" hx-trigger="change" hx-target="main" aria-label="Filter by status"><option>Status: all</option><option>200</option><option>incomplete</option><option>500</option></select>
-      <span class="filter-spacer"></span><span class="filter-note">filters persist in URL</span>
-    </div>"#
+        r#"<option value="{}"{}>{}</option>"#,
+        esc(value),
+        picked,
+        esc(label)
     )
+}
+
+fn filter_bar(page: &HistoryPage, filters: &RequestFilters) -> String {
+    let mut token_options = option("", "Token: all", filters.token.is_none());
+    for (id, name) in &page.tokens {
+        token_options.push_str(&option(
+            id,
+            name,
+            filters.token.as_deref() == Some(id.as_str()),
+        ));
+    }
+    let mut model_options = option("", "Model: all", filters.model.is_none());
+    for model in &page.models {
+        model_options.push_str(&option(
+            model,
+            model,
+            filters.model.as_deref() == Some(model.as_str()),
+        ));
+    }
+    // An active model filter outside the scanned rows still renders as a
+    // selected option; otherwise the select would silently drop the filter
+    // the URL carries.
+    if let Some(active) = &filters.model
+        && !page.models.contains(active)
+    {
+        model_options.push_str(&option(active, active, true));
+    }
+    let status_value = match filters.status {
+        Some(UsageStatus::Completed) => "200",
+        Some(UsageStatus::Incomplete) => "incomplete",
+        Some(UsageStatus::Failed) => "500",
+        None => "",
+    };
+    let status_options = [
+        option("", "Status: all", status_value.is_empty()),
+        option("200", "200", status_value == "200"),
+        option("incomplete", "incomplete", status_value == "incomplete"),
+        option("500", "500", status_value == "500"),
+    ]
+    .concat();
+    // The `to` bound is stored exclusive one day past the picked date, so
+    // the input renders the day before the stored midnight.
+    let from_value = filters
+        .from_ms
+        .map(fmt::date_input_value)
+        .unwrap_or_default();
+    let to_value = filters
+        .to_ms
+        .map(|ms| fmt::date_input_value(ms.saturating_sub(86_400_000)))
+        .unwrap_or_default();
+    // One real form carries every filter control: a change anywhere submits
+    // the full state, so filters combine instead of resetting each other.
+    // htmx swaps `main` and pushes the URL; without JavaScript the same form
+    // performs plain GET navigation to the identical URL.
+    format!(
+        r#"    <form class="filter-bar" action="/requests" method="get" hx-get="/requests" hx-trigger="change" hx-target="main" hx-push-url="true">
+      <select class="select-filter" name="token" aria-label="Filter by token">{token_options}</select>
+      <select class="select-filter" name="model" aria-label="Filter by model">{model_options}</select>
+      <select class="select-filter" name="status" aria-label="Filter by status">{status_options}</select>
+      <input class="select-filter" type="date" name="from" value="{}" aria-label="Filter from date">
+      <input class="select-filter" type="date" name="to" value="{}" aria-label="Filter to date">
+      <span class="filter-spacer"></span><span class="filter-note">filters persist in URL</span>
+    </form>"#,
+        esc(&from_value),
+        esc(&to_value),
+    )
+}
+
+/// Serializes the active filters as query parameters for the load-more link,
+/// so pagination never silently drops filter state. Date bounds round-trip
+/// as exact unix-ms values, which the handler accepts alongside date input.
+fn filter_query(filters: &RequestFilters) -> String {
+    let mut parts = Vec::new();
+    if let Some(model) = &filters.model {
+        parts.push(format!("model={}", crate::url_encode(model)));
+    }
+    if let Some(status) = filters.status {
+        let value = match status {
+            UsageStatus::Completed => "200",
+            UsageStatus::Incomplete => "incomplete",
+            UsageStatus::Failed => "500",
+        };
+        parts.push(format!("status={value}"));
+    }
+    if let Some(token) = &filters.token {
+        parts.push(format!("token={}", crate::url_encode(token)));
+    }
+    if let Some(from) = filters.from_ms {
+        parts.push(format!("from={from}"));
+    }
+    if let Some(to) = filters.to_ms {
+        parts.push(format!("to={to}"));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("&{}", parts.join("&"))
+    }
 }
 
 /// Renders the full `<main>` fragment for the requests page.
@@ -67,8 +155,9 @@ pub(crate) fn render(
     };
     let footer = match &page.next_cursor {
         Some(cursor) => format!(
-            r#"<div class="table-footer"><button class="btn btn-ghost" type="button" hx-get="/requests?cursor={}" hx-target="tbody" hx-swap="beforeend">Load more</button></div>"#,
-            esc(cursor)
+            r#"<div class="table-footer"><button class="btn btn-ghost" type="button" hx-get="/requests?cursor={}{}" hx-target="tbody" hx-swap="beforeend">Load more</button></div>"#,
+            esc(cursor),
+            filter_query(filters),
         ),
         None => String::new(),
     };

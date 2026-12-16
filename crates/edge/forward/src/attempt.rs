@@ -7,11 +7,23 @@
 //! any body byte, and for success heads the first chunk is read eagerly so a
 //! stream that dies before its first byte still fails over.
 
+use std::time::Duration;
+
 use ocp_kernel_keypool::FailureKind;
 use ocp_upstream_contract::{
     UpstreamClient, UpstreamCredential, UpstreamError, UpstreamExchange, UpstreamRequest,
     UpstreamResponseHead,
 };
+
+/// Deadline for opening an upstream exchange and reading its first byte.
+///
+/// docs/specs/core/02-key-pool.md failover rule 1 assumes failures surface
+/// before the first downstream byte; a stalled upstream that neither errors
+/// nor produces a byte would otherwise hang the request forever and failover
+/// would never trigger. Timed-out attempts classify as network failures, the
+/// same as an unreachable upstream. `TBD:` surface in operator configuration
+/// once the config spec addresses timeouts.
+pub(crate) const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The outcome of one upstream attempt.
 pub(crate) enum Probe<E> {
@@ -48,12 +60,47 @@ pub(crate) fn failover_status(status: u16) -> Option<FailureKind> {
     }
 }
 
-/// Opens one upstream exchange and probes it far enough to decide failover.
+/// Opens one upstream exchange and probes it far enough to decide failover,
+/// bounded by [`FIRST_BYTE_TIMEOUT`].
 ///
 /// `allow_failover` is false on the final permitted attempt: the last error
 /// then passes through unchanged whenever the client surfaces it as a live
-/// exchange (docs/specs/core/02-key-pool.md failover rule 4).
+/// exchange (docs/specs/core/02-key-pool.md failover rule 4). A timed-out
+/// attempt is network-class: it fails over while attempts remain and becomes
+/// the terminal network failure on the last one.
 pub(crate) async fn probe<U>(
+    client: &U,
+    request: UpstreamRequest,
+    credential: &UpstreamCredential,
+    allow_failover: bool,
+) -> Probe<U::Exchange>
+where
+    U: UpstreamClient,
+{
+    let probed = tokio::time::timeout(
+        FIRST_BYTE_TIMEOUT,
+        probe_inner(client, request, credential, allow_failover),
+    )
+    .await;
+    match probed {
+        Ok(probe) => probe,
+        Err(_elapsed) => {
+            tracing::info!(
+                timeout_ms = FIRST_BYTE_TIMEOUT.as_millis() as u64,
+                "upstream attempt exceeded the first-byte deadline"
+            );
+            if allow_failover {
+                Probe::Retryable(FailureKind::Network)
+            } else {
+                Probe::FinalFailure(FailureKind::Network)
+            }
+        }
+    }
+}
+
+/// The unbounded probe sequence; the caller applies the first-byte deadline
+/// so a stalled connect or a stalled stream both count against it.
+async fn probe_inner<U>(
     client: &U,
     request: UpstreamRequest,
     credential: &UpstreamCredential,

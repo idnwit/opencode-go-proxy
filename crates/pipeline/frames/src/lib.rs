@@ -74,8 +74,9 @@ impl FrameDecoder {
 
     /// Finishes the stream and returns frames completed by end-of-input.
     ///
-    /// In `ServerSentEvents` mode a trailing partial event is dropped: it is
-    /// incomplete input, and emitting it could forward or meter corrupt data.
+    /// In `ServerSentEvents` mode trailing bytes never terminated by a blank
+    /// line are emitted as one best-effort partial frame, so every upstream
+    /// byte is preserved byte-identical.
     pub fn finish(&mut self) -> Vec<Frame> {
         match self.mode {
             FrameDecoderMode::BodyChunks => Vec::new(),

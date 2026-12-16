@@ -62,8 +62,7 @@ impl ClerkConfig {
         secret: ClerkSecret,
         bootstrap_admin_emails: Vec<String>,
     ) -> Result<Self, ClerkConfigError> {
-        let valid_url = |url: &str| url.starts_with("https://") || url.starts_with("http://");
-        if !valid_url(&frontend_api) || !valid_url(&backend_api) {
+        if !valid_clerk_url(&frontend_api) || !valid_clerk_url(&backend_api) {
             return Err(ClerkConfigError::InvalidUrl);
         }
         if bootstrap_admin_emails.is_empty()
@@ -97,6 +96,45 @@ impl ClerkConfig {
     pub fn bootstrap_admin_emails(&self) -> &[String] {
         &self.bootstrap_admin_emails
     }
+}
+
+/// Clerk API base URLs require HTTPS outside loopback, matching the
+/// composition root's service-URL rule: plaintext Clerk traffic is only
+/// acceptable against in-process test fixtures on loopback.
+fn valid_clerk_url(url: &str) -> bool {
+    let rest = if let Some(rest) = url.strip_prefix("https://") {
+        rest
+    } else if let Some(rest) = url.strip_prefix("http://") {
+        let Some(host) = host_part(rest) else {
+            return false;
+        };
+        return loopback_host(host);
+    } else {
+        return false;
+    };
+    host_part(rest).is_some()
+}
+
+/// Extracts the host portion of a URL authority, rejecting userinfo and
+/// empty hosts. Returns `None` for malformed authorities.
+fn host_part(authority_and_path: &str) -> Option<&str> {
+    let authority = authority_and_path.split('/').next()?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    if let Some(bracketed) = authority.strip_prefix('[') {
+        let end = bracketed.find(']')?;
+        return Some(&bracketed[..end]);
+    }
+    let host = authority.split(':').next()?;
+    if host.is_empty() { None } else { Some(host) }
+}
+
+fn loopback_host(host: &str) -> bool {
+    host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
 }
 
 /// Clerk configuration failures.
@@ -198,9 +236,12 @@ pub(crate) fn identity_from_claims(
 ) -> Option<ConsoleIdentity> {
     let email = claims.email.as_deref().unwrap_or("");
     let role = resolve_role(email, claims.org_role.as_deref(), bootstrap_admin_emails);
-    Some(ConsoleIdentity::new(
-        ocp_kernel_accounts::UserId::new(claims.sub.clone()),
-        role,
-        claims.sid.clone(),
-    ))
+    Some(
+        ConsoleIdentity::new(
+            ocp_kernel_accounts::UserId::new(claims.sub.clone()),
+            role,
+            claims.sid.clone(),
+        )
+        .with_email(claims.email.clone()),
+    )
 }

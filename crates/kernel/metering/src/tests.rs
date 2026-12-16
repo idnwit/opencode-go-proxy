@@ -254,20 +254,36 @@ fn record_rejects_missing_model() {
 }
 
 #[test]
-fn record_propagates_invalid_cost() {
+fn malformed_cost_degrades_to_absent_and_tokens_survive() {
     let obs = observation(
         ProtocolFamily::AnthropicMessages,
         Some("-0.5"),
         full_tokens(),
     );
-    let result = record_from_observation(
+    let record = record_from_observation(
         UsageRecordId::new("rec-1"),
         &obs,
         attribution(),
         timing(),
         UsageStatus::Completed,
-    );
-    assert_eq!(result.err(), Some(MeteringError::InvalidCost));
+    )
+    .expect("malformed cost must not discard the record");
+    assert_eq!(record.cost(), None, "cost degrades to absent");
+    assert_eq!(record.input_tokens(), Some(10), "tokens survive");
+    assert_eq!(record.output_tokens(), Some(20));
+    assert_eq!(record.reasoning_tokens(), Some(5));
+    assert_eq!(record.model(), Some("claude-test"));
+}
+
+#[test]
+fn metering_error_display_and_source() {
+    use std::error::Error;
+    for error in [MeteringError::InvalidCost, MeteringError::MissingField] {
+        let display = format!("{error}");
+        assert!(!display.is_empty());
+        assert_ne!(display, error.code(), "display is human-facing prose");
+        assert!(error.source().is_none());
+    }
 }
 
 #[test]

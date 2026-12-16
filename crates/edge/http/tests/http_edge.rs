@@ -62,6 +62,7 @@ struct FakeUpstream {
     chunks: Vec<Vec<u8>>,
     gate: Option<Arc<tokio::sync::Notify>>,
     dropped: Arc<Mutex<bool>>,
+    seen_headers: Arc<Mutex<Vec<Vec<String>>>>,
 }
 
 impl UpstreamClient for FakeUpstream {
@@ -69,9 +70,16 @@ impl UpstreamClient for FakeUpstream {
 
     async fn open_exchange(
         &self,
-        _request: UpstreamRequest,
+        request: UpstreamRequest,
         _credential: &UpstreamCredential,
     ) -> Result<(UpstreamResponseHead, Self::Exchange), UpstreamError> {
+        self.seen_headers.lock().expect("lock").push(
+            request
+                .headers()
+                .iter()
+                .map(|h| h.name().to_ascii_lowercase())
+                .collect(),
+        );
         let head = UpstreamResponseHead::new(
             200,
             vec![ocp_upstream_contract::UpstreamHeader::new(
@@ -185,6 +193,7 @@ async fn unknown_token_yields_401_envelope() {
         chunks: vec![],
         gate: None,
         dropped: Arc::new(Mutex::new(false)),
+        seen_headers: Arc::new(Mutex::new(Vec::new())),
     };
     let fwd = Arc::new(service(upstream, Arc::clone(&storage)));
     let open = ocp_edge_http::erase_inference!(fwd);
@@ -213,6 +222,7 @@ async fn missing_token_yields_401_without_service() {
         chunks: vec![],
         gate: None,
         dropped: Arc::new(Mutex::new(false)),
+        seen_headers: Arc::new(Mutex::new(Vec::new())),
     };
     let fwd = Arc::new(service(upstream, Arc::clone(&storage)));
     let open = ocp_edge_http::erase_inference!(fwd);
@@ -237,6 +247,7 @@ async fn quota_exhaustion_yields_429_envelope() {
         chunks: vec![],
         gate: None,
         dropped: Arc::new(Mutex::new(false)),
+        seen_headers: Arc::new(Mutex::new(Vec::new())),
     };
     let fwd = Arc::new(service(upstream, Arc::clone(&storage)));
     let open = ocp_edge_http::erase_inference!(fwd);
@@ -263,6 +274,7 @@ async fn streaming_events_arrive_incrementally() {
         chunks: vec![b"data: one\n\n".to_vec(), b"data: two\n\n".to_vec()],
         gate: Some(Arc::clone(&gate)),
         dropped: Arc::new(Mutex::new(false)),
+        seen_headers: Arc::new(Mutex::new(Vec::new())),
     };
     let fwd = Arc::new(service(upstream, Arc::clone(&storage)));
     let open = ocp_edge_http::erase_inference!(fwd);
@@ -300,6 +312,7 @@ async fn downstream_disconnect_aborts_upstream_exchange() {
         chunks: vec![b"data: one\n\n".to_vec(), b"data: two\n\n".to_vec()],
         gate: Some(Arc::clone(&gate)),
         dropped: Arc::clone(&dropped),
+        seen_headers: Arc::new(Mutex::new(Vec::new())),
     };
     let fwd = Arc::new(service(upstream, Arc::clone(&storage)));
     let open = ocp_edge_http::erase_inference!(fwd);
@@ -337,6 +350,7 @@ async fn anthropic_messages_route_exists() {
         chunks: vec![b"data: x\n\n".to_vec()],
         gate: Some(gate),
         dropped: Arc::new(Mutex::new(false)),
+        seen_headers: Arc::new(Mutex::new(Vec::new())),
     };
     let fwd = Arc::new(service(upstream, Arc::clone(&storage)));
     let open = ocp_edge_http::erase_inference!(fwd);
@@ -358,4 +372,46 @@ async fn anthropic_messages_route_exists() {
 async fn server_config_validates_bind() {
     assert!(HttpConfig::new("127.0.0.1:8080").is_ok());
     assert!(HttpConfig::new("not-an-address").is_err());
+}
+
+#[tokio::test]
+async fn connection_nominated_request_headers_never_reach_upstream() {
+    // RFC 7230 §6.1: `Connection: x-custom-hop` nominates x-custom-hop as
+    // hop-by-hop; neither may cross into the upstream request.
+    let storage = seeded_storage(Some(1_000)).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let upstream = FakeUpstream {
+        chunks: vec![b"data: one\n\n".to_vec()],
+        gate: None,
+        dropped: Arc::new(Mutex::new(false)),
+        seen_headers: Arc::clone(&seen),
+    };
+    let fwd = Arc::new(service(upstream, Arc::clone(&storage)));
+    let open = ocp_edge_http::erase_inference!(fwd);
+    let url = spawn_server(inference_router(open)).await;
+
+    let mut response = client()
+        .post(format!("{url}/openai/v1/chat/completions"))
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .header("connection", "x-custom-hop")
+        .header("x-custom-hop", "must-not-forward")
+        .header("x-end-to-end", "visible")
+        .body(chat_body())
+        .send()
+        .await
+        .expect("response");
+    assert_eq!(response.status(), 200);
+    while response.chunk().await.expect("chunk").is_some() {}
+
+    let names = &seen.lock().expect("lock")[0];
+    for stripped in ["connection", "x-custom-hop", "keep-alive"] {
+        assert!(
+            !names.contains(&stripped.to_owned()),
+            "case={stripped} must be stripped upstream, got {names:?}"
+        );
+    }
+    assert!(
+        names.contains(&"x-end-to-end".to_owned()),
+        "end-to-end headers pass through, got {names:?}"
+    );
 }

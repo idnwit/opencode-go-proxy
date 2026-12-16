@@ -76,8 +76,11 @@ async fn mock_jwks_server(kid: &'static str) -> String {
 struct TestClaims {
     sub: String,
     sid: String,
-    exp: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exp: Option<u64>,
     nbf: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    iss: Option<String>,
     email: Option<String>,
     org_role: Option<String>,
 }
@@ -100,12 +103,13 @@ fn now() -> u64 {
         .as_secs()
 }
 
-fn claims(exp_offset: i64) -> TestClaims {
+fn claims(fapi: &str, exp_offset: i64) -> TestClaims {
     TestClaims {
         sub: "user_2abc".to_owned(),
         sid: "sess_1".to_owned(),
-        exp: (now() as i64 + exp_offset) as u64,
+        exp: Some((now() as i64 + exp_offset) as u64),
         nbf: None,
+        iss: Some(fapi.to_owned()),
         email: Some("an@example.com".to_owned()),
         org_role: None,
     }
@@ -114,7 +118,7 @@ fn claims(exp_offset: i64) -> TestClaims {
 fn client(fapi: &str) -> ClerkClient {
     let config = ClerkConfig::new(
         fapi.to_owned(),
-        "http://backend.invalid".to_owned(),
+        "https://backend.invalid".to_owned(),
         ClerkSecret::new("sk_test_fake".to_owned()),
         vec!["admin@example.com".to_owned()],
     )
@@ -126,7 +130,7 @@ fn client(fapi: &str) -> ClerkClient {
 async fn valid_token_verifies_against_mock_jwks() {
     let fapi = mock_jwks_server("kid-1").await;
     let client = client(&fapi);
-    let token = sign(&claims(3600), "kid-1");
+    let token = sign(&claims(&fapi, 3600), "kid-1");
     let outcome = client
         .verify_detailed(&SessionToken::new(token))
         .await
@@ -152,7 +156,7 @@ async fn expired_token_classifies_as_expired() {
     let fapi = mock_jwks_server("kid-1").await;
     let client = client(&fapi);
     // 120 seconds past expiry, beyond the 30-second leeway.
-    let token = sign(&claims(-120), "kid-1");
+    let token = sign(&claims(&fapi, -120), "kid-1");
     let outcome = client
         .verify_detailed(&SessionToken::new(token))
         .await
@@ -168,7 +172,7 @@ async fn recently_expired_token_passes_within_leeway() {
     let fapi = mock_jwks_server("kid-1").await;
     let client = client(&fapi);
     // 10 seconds past expiry, inside the 30-second leeway of spec rule 2.
-    let token = sign(&claims(-10), "kid-1");
+    let token = sign(&claims(&fapi, -10), "kid-1");
     let outcome = client
         .verify_detailed(&SessionToken::new(token))
         .await
@@ -183,7 +187,7 @@ async fn recently_expired_token_passes_within_leeway() {
 async fn unknown_kid_fails_closed() {
     let fapi = mock_jwks_server("kid-1").await;
     let client = client(&fapi);
-    let token = sign(&claims(3600), "kid-other");
+    let token = sign(&claims(&fapi, 3600), "kid-other");
     let outcome = client
         .verify_detailed(&SessionToken::new(token))
         .await
@@ -198,7 +202,7 @@ async fn unknown_kid_fails_closed() {
 async fn tampered_token_is_invalid() {
     let fapi = mock_jwks_server("kid-1").await;
     let client = client(&fapi);
-    let mut token = sign(&claims(3600), "kid-1");
+    let mut token = sign(&claims(&fapi, 3600), "kid-1");
     token.push('x');
     let outcome = client
         .verify_detailed(&SessionToken::new(token.clone()))
@@ -223,7 +227,7 @@ async fn trait_verdict_maps_detailed_outcomes() {
     let fapi = mock_jwks_server("kid-1").await;
     let client = client(&fapi);
     let valid = client
-        .verify(&SessionToken::new(sign(&claims(3600), "kid-1")))
+        .verify(&SessionToken::new(sign(&claims(&fapi, 3600), "kid-1")))
         .await
         .expect("verify");
     assert!(
@@ -231,7 +235,7 @@ async fn trait_verdict_maps_detailed_outcomes() {
         "case=valid verdict"
     );
     let expired = client
-        .verify(&SessionToken::new(sign(&claims(-120), "kid-1")))
+        .verify(&SessionToken::new(sign(&claims(&fapi, -120), "kid-1")))
         .await
         .expect("verify");
     assert!(
@@ -274,6 +278,64 @@ async fn bootstrap_admin_email_resolves_admin_regardless_of_org_role() {
     }
 }
 
+#[tokio::test]
+async fn missing_or_wrong_issuer_is_invalid() {
+    let fapi = mock_jwks_server("kid-1").await;
+    let client = client(&fapi);
+    let mut missing = claims(&fapi, 3600);
+    missing.iss = None;
+    let outcome = client
+        .verify_detailed(&SessionToken::new(sign(&missing, "kid-1")))
+        .await
+        .expect("no backend failure");
+    assert!(
+        matches!(outcome, VerifyOutcome::Invalid),
+        "case=missing iss rejected"
+    );
+    let mut wrong = claims(&fapi, 3600);
+    wrong.iss = Some("https://evil.example.com".to_owned());
+    let outcome = client
+        .verify_detailed(&SessionToken::new(sign(&wrong, "kid-1")))
+        .await
+        .expect("no backend failure");
+    assert!(
+        matches!(outcome, VerifyOutcome::Invalid),
+        "case=wrong iss rejected"
+    );
+}
+
+#[tokio::test]
+async fn trailing_slash_issuer_normalizes_to_frontend_api() {
+    let fapi = mock_jwks_server("kid-1").await;
+    let client = client(&fapi);
+    let mut slashed = claims(&fapi, 3600);
+    slashed.iss = Some(format!("{fapi}/"));
+    let outcome = client
+        .verify_detailed(&SessionToken::new(sign(&slashed, "kid-1")))
+        .await
+        .expect("no backend failure");
+    assert!(
+        matches!(outcome, VerifyOutcome::Valid(_)),
+        "case=trailing slash normalized"
+    );
+}
+
+#[tokio::test]
+async fn missing_exp_is_invalid() {
+    let fapi = mock_jwks_server("kid-1").await;
+    let client = client(&fapi);
+    let mut timeless = claims(&fapi, 3600);
+    timeless.exp = None;
+    let outcome = client
+        .verify_detailed(&SessionToken::new(sign(&timeless, "kid-1")))
+        .await
+        .expect("no backend failure");
+    assert!(
+        matches!(outcome, VerifyOutcome::Invalid),
+        "case=missing exp rejected"
+    );
+}
+
 #[test]
 fn config_refuses_invalid_input() {
     let missing = ClerkConfig::new(
@@ -290,4 +352,18 @@ fn config_refuses_invalid_input() {
         vec!["a@b.c".to_owned()],
     );
     assert!(bad_url.is_err(), "case=invalid url refused");
+    let plaintext = ClerkConfig::new(
+        "http://clerk.example.com".to_owned(),
+        "https://api.clerk.example.com".to_owned(),
+        ClerkSecret::new("sk".to_owned()),
+        vec!["a@b.c".to_owned()],
+    );
+    assert!(plaintext.is_err(), "case=non-loopback http refused");
+    let loopback = ClerkConfig::new(
+        "http://127.0.0.1:8080".to_owned(),
+        "http://localhost:9090".to_owned(),
+        ClerkSecret::new("sk".to_owned()),
+        vec!["a@b.c".to_owned()],
+    );
+    assert!(loopback.is_ok(), "case=loopback http allowed for fixtures");
 }

@@ -74,13 +74,17 @@ impl SseSplitter {
         events
     }
 
-    /// Ends the stream. A trailing partial event is incomplete input, not an
-    /// event: emitting it could corrupt metering or forwarding, so it is
-    /// dropped here. The bytes were never framed, and the connection is
-    /// closing regardless.
+    /// Ends the stream. Trailing bytes never terminated by a blank line are
+    /// emitted as one best-effort partial frame rather than dropped: the
+    /// passthrough invariant holds for every byte the upstream sent, and the
+    /// tolerant parser never fails, so metering extraction of a partial event
+    /// still yields nothing when it carries no parseable terminal usage.
     pub(crate) fn finish(&mut self) -> Vec<SseEvent> {
-        self.buffer.clear();
-        Vec::new()
+        if self.buffer.is_empty() {
+            return Vec::new();
+        }
+        let raw: Vec<u8> = self.buffer.drain(..).collect();
+        vec![parse_event(raw)]
     }
 }
 
@@ -130,10 +134,16 @@ fn parse_event(raw: Vec<u8>) -> SseEvent {
         if line.is_empty() || line.starts_with(b":") {
             continue;
         }
-        if let Some(value) = line.strip_prefix(b"data:") {
-            data_lines.push(strip_one_space(value));
-        } else if let Some(value) = line.strip_prefix(b"event:") {
-            event = Some(String::from_utf8_lossy(strip_one_space(value)).into_owned());
+        // Per the SSE spec a line without a colon is a field whose name is
+        // the whole line and whose value is empty.
+        let (name, value) = match line.iter().position(|b| *b == b':') {
+            Some(colon) => (&line[..colon], strip_one_space(&line[colon + 1..])),
+            None => (line, &line[..0]),
+        };
+        if name == b"data" {
+            data_lines.push(value);
+        } else if name == b"event" {
+            event = Some(String::from_utf8_lossy(value).into_owned());
         }
     }
     let mut data = Vec::new();

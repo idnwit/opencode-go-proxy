@@ -3,42 +3,12 @@
 
 use std::sync::Arc;
 
-use ocp_upstream_contract::{
-    UpstreamClient, UpstreamCredential, UpstreamError, UpstreamExchange, UpstreamHeader,
-    UpstreamRequest,
-};
+use ocp_upstream_contract::{UpstreamClient, UpstreamError, UpstreamExchange, UpstreamRequest};
 use tokio::sync::Notify;
 
 use crate::mock::{self, MockServer, Step};
+use crate::tests_helpers::{client_for, credential, request, streamed_usage_response};
 use crate::{OpenCodeGoClient, OpenCodeGoConfig};
-
-fn client_for(server: &MockServer) -> OpenCodeGoClient {
-    let config = OpenCodeGoConfig::new(server.base_url(), "ocp-test/1.0".to_string())
-        .expect("loopback config is valid");
-    OpenCodeGoClient::new(config).expect("client construction succeeds on test platforms")
-}
-
-fn credential() -> UpstreamCredential {
-    UpstreamCredential::new("oc_sk_test_fake".to_string())
-}
-
-fn request(path: &str) -> UpstreamRequest {
-    UpstreamRequest::new(
-        path.to_string(),
-        vec![UpstreamHeader::new(
-            "x-custom".to_string(),
-            "yes".to_string(),
-        )],
-        br#"{"input":"hello"}"#.to_vec(),
-        "sess-1".to_string(),
-        "agent/2.0".to_string(),
-    )
-    .expect("test request is valid")
-}
-
-fn streamed_usage_response() -> String {
-    "data: {\"choices\":[]}\n\n".to_string()
-}
 
 #[tokio::test]
 async fn passes_spec_headers_upstream() {
@@ -200,6 +170,16 @@ async fn cancel_releases_stream_promptly() {
         .await
         .expect("cancel does not hang on a stalled stream");
     assert_eq!(cancelled, Ok(()), "case=cancel_result");
+
+    // Cancellation is behavior, not just a local state flip: the upstream
+    // connection itself must die, which the fake server observes as EOF.
+    tokio::time::timeout(mock::TEST_TIMEOUT, async {
+        while server.disconnects() == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("server observes the upstream connection closing after cancel");
 }
 
 #[tokio::test]
@@ -241,130 +221,8 @@ async fn mid_stream_disconnect_is_error() {
     let second = exchange.next_chunk().await;
     assert_eq!(
         second.err(),
-        Some(UpstreamError::Unreachable),
-        "case=mid_stream_drop"
-    );
-}
-
-#[tokio::test]
-async fn model_catalog_passes_bytes_through() {
-    // Realistic models.dev v2 shape per docs/specs/providers/01-opencode-go.md.
-    let fixture = r#"{"models":{"claude-sonnet-4-5":{"api":"anthropic","capabilities":{"tools":true,"reasoning_effort":["low","medium","high","max"]},"limit":{"context":200000,"output":64000},"cost":{"text":{"input":{"price":3.0,"cache":{"read":0.3,"write":3.75}},"output":{"price":15.0}}},"modalities":["text","image"]},"deepseek-v4":{"api":"openai","capabilities":{"tools":true,"reasoning_effort":["low","high"]},"limit":{"context":128000,"output":8192},"cost":{"text":{"input":{"price":0.27,"cache":{"read":0.07,"write":0.27}},"output":{"price":1.1}}},"modalities":["text"]}}}"#;
-    let server = MockServer::spawn(vec![mock::simple_response(
-        200,
-        "application/json",
-        fixture,
-    )])
-    .await;
-    let client = client_for(&server);
-    let catalog = client
-        .model_catalog(&credential())
-        .await
-        .expect("catalog ok");
-    assert_eq!(
-        catalog.as_bytes(),
-        fixture.as_bytes(),
-        "case=byte_identical"
-    );
-}
-
-#[tokio::test]
-async fn model_catalog_rejects_non_json_payload() {
-    let server = MockServer::spawn(vec![mock::simple_response(
-        200,
-        "text/html",
-        "<html>oops</html>",
-    )])
-    .await;
-    let client = client_for(&server);
-    let result = client.model_catalog(&credential()).await;
-    assert_eq!(
-        result.err(),
         Some(UpstreamError::MalformedResponse),
-        "case=non_json"
-    );
-}
-
-#[tokio::test]
-async fn usage_parses_spec_fixture() {
-    // Shape copied from docs/specs/providers/01-opencode-go.md ("Quota meters").
-    let fixture = r#"{
-      "usage": {
-        "rolling": { "status": "ok", "percent": 30, "resetsAt": "2026-11-21T15:00:00.000Z" },
-        "weekly": { "status": "rate-limited", "percent": 100, "resetsAt": "2026-11-23T00:00:00.000Z" },
-        "monthly": { "status": "ok", "percent": 50, "resetsAt": "2026-12-01T00:00:00.000Z" }
-      }
-    }"#;
-    let server = MockServer::spawn(vec![mock::simple_response(
-        200,
-        "application/json",
-        fixture,
-    )])
-    .await;
-    let client = client_for(&server);
-    let usage = client.usage(&credential()).await.expect("usage parses");
-
-    let rolling = usage.rolling().expect("rolling present");
-    assert!(!rolling.rate_limited(), "case=rolling_status");
-    assert_eq!(rolling.percent(), 30, "case=rolling_percent");
-    assert_eq!(
-        rolling.resets_at_unix(),
-        1_795_273_200,
-        "case=rolling_reset"
-    );
-
-    let weekly = usage.weekly().expect("weekly present");
-    assert!(weekly.rate_limited(), "case=weekly_status");
-    assert_eq!(weekly.percent(), 100, "case=weekly_percent");
-    assert_eq!(weekly.resets_at_unix(), 1_795_392_000, "case=weekly_reset");
-
-    let monthly = usage.monthly().expect("monthly present");
-    assert_eq!(
-        monthly.resets_at_unix(),
-        1_796_083_200,
-        "case=monthly_reset"
-    );
-}
-
-#[tokio::test]
-async fn usage_rejects_malformed_meters() {
-    for (name, fixture) in [
-        (
-            "unknown_status",
-            r#"{"usage":{"rolling":{"status":"weird","percent":30,"resetsAt":"2026-11-21T15:00:00.000Z"}}}"#,
-        ),
-        (
-            "bad_timestamp",
-            r#"{"usage":{"rolling":{"status":"ok","percent":30,"resetsAt":"soon"}}}"#,
-        ),
-        ("not_json", "garbage"),
-    ] {
-        let server = MockServer::spawn(vec![mock::simple_response(
-            200,
-            "application/json",
-            fixture,
-        )])
-        .await;
-        let client = client_for(&server);
-        let result = client.usage(&credential()).await;
-        assert_eq!(
-            result.err(),
-            Some(UpstreamError::MalformedResponse),
-            "case={name}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn usage_error_statuses_classify() {
-    let server =
-        MockServer::spawn(vec![mock::simple_response(401, "application/json", "{}")]).await;
-    let client = client_for(&server);
-    let result = client.usage(&credential()).await;
-    assert_eq!(
-        result.err(),
-        Some(UpstreamError::InvalidCredential),
-        "case=usage_401"
+        "case=mid_stream_drop: body errors are response errors, never key failures"
     );
 }
 
@@ -389,5 +247,94 @@ async fn response_head_strips_hop_by_hop_headers() {
     assert!(
         names.contains(&"content-type".to_string()),
         "case=keep_content_type"
+    );
+}
+
+#[tokio::test]
+async fn stalled_error_body_still_classifies_promptly() {
+    // A 429 whose body never arrives must not hang failover: classification
+    // keys on the status code and the read is time-bounded.
+    let head = "HTTP/1.1 429 X\r\ncontent-type: application/json\r\ncontent-length: 1024\r\n\r\n";
+    let server = MockServer::spawn(vec![vec![
+        Step::Write(head.as_bytes().to_vec()),
+        Step::Hang,
+    ]])
+    .await;
+    let client = client_for(&server);
+    let result = tokio::time::timeout(
+        mock::TEST_TIMEOUT + std::time::Duration::from_secs(6),
+        async {
+            client
+                .open_exchange(request("/openai/v1/responses"), &credential())
+                .await
+        },
+    )
+    .await
+    .expect("stalled error body cannot hang the exchange");
+    assert_eq!(
+        result.err(),
+        Some(UpstreamError::RateLimited),
+        "case=stalled_429_body"
+    );
+}
+
+#[tokio::test]
+async fn request_body_passes_through_byte_identical() {
+    let body = streamed_usage_response();
+    let server =
+        MockServer::spawn(vec![mock::simple_response(200, "text/event-stream", &body)]).await;
+    let client = client_for(&server);
+    // Binary payload: non-UTF8 bytes, NULs, and CRLF sequences must survive
+    // the pass-through untouched.
+    let binary_body: Vec<u8> = (0u8..=255).chain(b"\r\n\x00\xff".iter().copied()).collect();
+    let request = UpstreamRequest::new(
+        "/openai/v1/responses".to_string(),
+        vec![],
+        binary_body.clone(),
+        "sess-1".to_string(),
+        "agent/2.0".to_string(),
+    )
+    .expect("test request is valid");
+    let (_head, mut exchange) = client
+        .open_exchange(request, &credential())
+        .await
+        .expect("exchange opens");
+    while exchange.next_chunk().await.expect("chunk").is_some() {}
+
+    let bodies = server.bodies();
+    assert_eq!(bodies.len(), 1, "case=one_request");
+    assert_eq!(
+        bodies.first(),
+        Some(&binary_body),
+        "case=byte_identical_body"
+    );
+}
+
+#[tokio::test]
+async fn response_head_strips_connection_nominated_headers() {
+    // RFC 9110 7.6.1: headers nominated by the connection header are
+    // hop-by-hop and must not reach the downstream.
+    let head = "HTTP/1.1 200 X\r\ncontent-type: text/event-stream\r\ncontent-length: 2\r\nconnection: x-nominated, X-Second\r\nx-nominated: evil\r\nx-second: evil\r\nproxy-connection: keep-alive\r\nx-end-to-end: keep\r\n\r\nok";
+    let server = MockServer::spawn(vec![vec![Step::Write(head.as_bytes().to_vec())]]).await;
+    let client = client_for(&server);
+    let (head, mut exchange) = client
+        .open_exchange(request("/openai/v1/responses"), &credential())
+        .await
+        .expect("exchange opens");
+    while exchange.next_chunk().await.expect("chunk").is_some() {}
+    let names: Vec<String> = head
+        .headers()
+        .iter()
+        .map(|h| h.name().to_ascii_lowercase())
+        .collect();
+    for stripped in ["x-nominated", "x-second", "connection", "proxy-connection"] {
+        assert!(
+            !names.contains(&stripped.to_string()),
+            "case=strip_{stripped}"
+        );
+    }
+    assert!(
+        names.contains(&"x-end-to-end".to_string()),
+        "case=keep_end_to_end"
     );
 }

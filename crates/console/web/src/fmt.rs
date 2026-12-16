@@ -74,6 +74,37 @@ pub fn date_ms(unix_ms: u64) -> String {
     date(unix_ms / 1_000)
 }
 
+/// Parses a `YYYY-MM-DD` date input value into unix ms at UTC midnight.
+///
+/// Returns `None` for malformed input; the requests filter treats
+/// unparseable dates as absent rather than erroring, because filter state
+/// is user-editable URL text.
+pub(crate) fn parse_date_ms(value: &str) -> Option<u64> {
+    let mut parts = value.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // Howard Hinnant's days-from-civil, the inverse of [`civil`].
+    let shifted = if month <= 2 { year - 1 } else { year };
+    let era = shifted.div_euclid(400);
+    let yoe = shifted - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(days).ok()?.checked_mul(86_400_000)
+}
+
+/// Formats a unix-ms UTC timestamp as the `YYYY-MM-DD` value a date input
+/// round-trips.
+pub(crate) fn date_input_value(unix_ms: u64) -> String {
+    let (year, month, day) = civil(unix_ms / 1_000);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
 /// Formats compact in/out token pairs: `8.1k/1.2k`.
 pub fn in_out(input: Option<u64>, output: Option<u64>) -> String {
     format!(
@@ -106,6 +137,24 @@ mod tests {
         assert_eq!(cost(12_100), "$0.0121", "case=under one dollar");
         assert_eq!(cost(4_100_000), "$4.10", "case=over one dollar");
         assert_eq!(cost(0), "$0.0000", "case=zero");
+    }
+
+    #[test]
+    fn date_input_roundtrip() {
+        let ms = parse_date_ms("2024-02-22").expect("valid date");
+        assert_eq!(date_input_value(ms), "2024-02-22", "case=roundtrip");
+        assert_eq!(ms, 1_708_560_000_000, "case=utc midnight");
+        let cases = [
+            "",
+            "2024-13-01",
+            "2024-02-32",
+            "not-a-date",
+            "2024-02",
+            "2024-02-22-extra",
+        ];
+        for case in cases {
+            assert_eq!(parse_date_ms(case), None, "case={case}");
+        }
     }
 
     #[test]

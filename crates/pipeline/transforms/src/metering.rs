@@ -9,14 +9,32 @@
 //! - malformed or unknown frames emit nothing;
 //! - once terminal usage is observed, later frames emit nothing, so one
 //!   stream yields at most one observation.
+//!
+//! Non-streaming bodies are reassembled across chunks up to a named bound so
+//! multi-chunk responses still meter; the transform contract has no
+//! end-of-stream signal, so extraction is retried on every appended chunk —
+//! partial JSON never parses, and a complete document yields its observation
+//! as soon as its final byte arrives.
 
 use ocp_pipeline_core::{Action, Direction, Frame, Transform, TransformContext, UsageObservation};
 
 use crate::usage::{extract_from_body, extract_from_event};
 
+/// Maximum bytes reassembled for non-streaming body metering.
+///
+/// Bodies larger than this bound forward byte-identical but yield no usage
+/// observation; metering extraction is skipped rather than buffering without
+/// limit. Matches the edge shadow cap in `docs/specs/core/04-metering.md`
+/// spirit: parse failure never breaks the stream. Named bound per
+/// `.rules/engineering.md`.
+pub const MAX_REASSEMBLED_BODY_BYTES: usize = 1024 * 1024;
+
 /// Downstream-direction partial parser that meters while preserving bytes.
 pub struct EgressMetering {
     seen_terminal_usage: bool,
+    request_model: Option<String>,
+    body_buffer: Vec<u8>,
+    body_buffer_full: bool,
 }
 
 impl EgressMetering {
@@ -24,7 +42,26 @@ impl EgressMetering {
     pub fn new() -> Self {
         Self {
             seen_terminal_usage: false,
+            request_model: None,
+            body_buffer: Vec::new(),
+            body_buffer_full: false,
         }
+    }
+
+    /// Supplies the model id parsed from the request body.
+    ///
+    /// Per `docs/specs/core/04-metering.md` the usage record model source is
+    /// the request body; several response payloads (Anthropic `message_delta`
+    /// among them) never carry a model field. Callers that know the request
+    /// model must set it before the first frame, or streaming Anthropic
+    /// exchanges can never produce a usage record.
+    pub fn set_request_model(&mut self, model: impl Into<String>) {
+        self.request_model = Some(model.into());
+    }
+
+    /// Returns the request model when one was supplied.
+    pub fn request_model(&self) -> Option<&str> {
+        self.request_model.as_deref()
     }
 
     /// Returns whether terminal usage has already been observed in this stream.
@@ -54,14 +91,34 @@ impl Transform for EgressMetering {
 }
 
 impl EgressMetering {
-    fn observe(&self, frame: &Frame, context: &TransformContext) -> Option<UsageObservation> {
+    fn observe(&mut self, frame: &Frame, context: &TransformContext) -> Option<UsageObservation> {
         if self.seen_terminal_usage || context.direction() != Direction::UpstreamToDownstream {
             return None;
         }
+        let protocol = context.protocol();
         match frame {
-            Frame::ServerSentEvent(event) => extract_from_event(context.protocol(), event),
-            Frame::BodyChunk(chunk) => extract_from_body(context.protocol(), chunk.as_bytes()),
+            Frame::ServerSentEvent(event) => {
+                extract_from_event(protocol, event, self.request_model.as_deref())
+            }
+            Frame::BodyChunk(chunk) => {
+                self.accumulate(chunk.as_bytes());
+                extract_from_body(protocol, &self.body_buffer, self.request_model.as_deref())
+            }
             Frame::Headers(_) => None,
         }
+    }
+
+    /// Appends body bytes to the bounded reassembly buffer. Past the cap the
+    /// buffer stops growing: the body still forwards byte-identical, only
+    /// metering extraction is impossible for it.
+    fn accumulate(&mut self, bytes: &[u8]) {
+        if self.body_buffer_full {
+            return;
+        }
+        if self.body_buffer.len() + bytes.len() > MAX_REASSEMBLED_BODY_BYTES {
+            self.body_buffer_full = true;
+            return;
+        }
+        self.body_buffer.extend_from_slice(bytes);
     }
 }

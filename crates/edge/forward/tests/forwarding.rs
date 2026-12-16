@@ -303,8 +303,11 @@ async fn no_failover_after_bytes_sent() {
         Some(b"partial".to_vec()),
         "partial bytes arrive exactly once"
     );
-    let end = exchange.next_chunk().await.expect("read");
-    assert_eq!(end, None, "stream ends at mid-stream failure");
+    let end = exchange.next_chunk().await;
+    assert!(
+        end.is_err(),
+        "mid-stream failure surfaces as a stream error, never silent truncation"
+    );
     assert_eq!(
         service.upstream().attempt_count(),
         1,

@@ -60,12 +60,20 @@ Quota composition and enforcement-adjacent logic:
 - cache-read tokens count toward token dimensions at face value in usage totals
 - quota meter thresholds: green under 80%, amber from 80%, red at 100%
 
+Teams, memberships, and history filters:
+
+- duplicate team names conflict on create
+- memberships referencing unknown members or teams are rejected
+- request-history filters for model, token, and date range exclude non-matching rows end-to-end
+
 Token lifecycle:
 
 - token creation returns shaped plaintext once and listings never contain it
 - the 20-active-token bound rejects the 21st creation
 - duplicate active names conflict per member
 - revocation is ownership-checked: foreign members get not-found
+- admins may revoke any member's token through the same ownership-checked path; members cannot use the admin path
+- lazy provisioning fetches the identity-backend profile only on the first request for a member
 - revoked tokens stay visible inside the 30-day window, dimmed
 
 History and pagination:

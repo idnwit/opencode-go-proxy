@@ -1,9 +1,10 @@
 //! Machine-admin HTTP transport glue owned by the composition root.
 //!
-//! `edge/admin` intentionally implements a methodless authenticated service
-//! contract. This module is the transport edge named by the admin spec: it
-//! validates static bearer keys in middleware, translates HTTP into
-//! `AdminRequest`, and writes the non-streaming `AdminResponse` back.
+//! `edge/admin` implements the authenticated service contract behind a
+//! method-aware transport. This module is the transport edge named by the
+//! admin spec: it validates static bearer keys in middleware, translates
+//! HTTP into `AdminRequest`, and writes the non-streaming `AdminResponse`
+//! back.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -58,18 +59,53 @@ async fn require_admin_key(
     }
 }
 
+/// Constant-time byte equality for credential comparison.
+///
+/// Lengths leak deliberately — the key shape is not secret — but the
+/// comparison never short-circuits on content, so timing does not reveal
+/// the matching prefix length.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 fn valid_bearer(headers: &HeaderMap, keys: &HashSet<String>) -> bool {
     let Some(value) = headers.get("authorization").and_then(|v| v.to_str().ok()) else {
         return false;
     };
+    // The Bearer scheme is case-insensitive per RFC 9110 section 11.
     let token = value
-        .strip_prefix("Bearer ")
-        .or_else(|| value.strip_prefix("bearer "));
-    token.is_some_and(|token| keys.contains(token))
+        .get(..7)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("bearer "))
+        .map(|_| &value[7..]);
+    token.is_some_and(|token| {
+        keys.iter()
+            .any(|key| constant_time_eq(key.as_bytes(), token.as_bytes()))
+    })
+}
+
+/// Maps the HTTP method onto the admin method vocabulary; anything outside
+/// it is `Other` and rejected downstream with 405.
+fn admin_method(method: &axum::http::Method) -> ocp_edge_api::AdminMethod {
+    use ocp_edge_api::AdminMethod;
+    match *method {
+        axum::http::Method::GET => AdminMethod::Get,
+        axum::http::Method::POST => AdminMethod::Post,
+        axum::http::Method::PUT => AdminMethod::Put,
+        axum::http::Method::DELETE => AdminMethod::Delete,
+        _ => AdminMethod::Other,
+    }
 }
 
 async fn handle_admin(
     State(state): State<AdminState>,
+    method: axum::http::Method,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -79,7 +115,12 @@ async fn handle_admin(
         path.push('?');
         path.push_str(query);
     }
-    let request = AdminRequest::new(path, pass_headers(&headers), body.to_vec());
+    let request = AdminRequest::new(
+        admin_method(&method),
+        path,
+        pass_headers(&headers),
+        body.to_vec(),
+    );
     match AdminHandler::handle(&*state.service, request).await {
         Ok(response) => admin_http_response(&response),
         Err(error) => proxy_error_response(error),

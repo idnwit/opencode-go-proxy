@@ -104,4 +104,17 @@ Cancellation and stickiness:
 - downstream drop aborts the upstream exchange (observed drop) and emits an
   `incomplete` record through the sink
 - explicit cancel cancels the upstream exchange
+- cancel and drop flush the metering shadow: usage observed before termination
+  survives in the `incomplete` record
 - same session id reuses the same key; new sessions round-robin
+
+Timeouts, exhaustion, and response shape:
+
+- a stalled upstream hits the first-byte deadline, fails over, and ends in
+  `UpstreamUnreachableError` instead of hanging forever
+- network exhaustion after upstream contact emits exactly one `failed` record;
+  pool exhaustion before any contact emits none
+- Anthropic SSE streams record the request model though no event carries one
+- `Connection`-nominated and static hop-by-hop headers never reach the
+  downstream response head
+- synthesized failover failures carry a JSON `content-type` head

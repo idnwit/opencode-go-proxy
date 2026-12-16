@@ -174,6 +174,25 @@ where
 }
 
 /// Removes one membership; allocation stops counting immediately.
+/// `POST /admin/teams/<id>/members/<user>`: bare membership add per
+/// `docs/specs/core/05-admin-api.md`; no body, the path names the user.
+pub async fn add_team_member_bare<S>(
+    service: &AdminService<S>,
+    id: &str,
+    user: &str,
+) -> Result<AdminResponse, AdminError>
+where
+    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
+{
+    service
+        .add_team_member(&TeamId::new(id), &UserId::new(user))
+        .await?;
+    respond(
+        200,
+        serde_json::json!({ "team": id, "user": user, "added": true }),
+    )
+}
+
 pub async fn remove_team_member<S>(
     service: &AdminService<S>,
     id: &str,

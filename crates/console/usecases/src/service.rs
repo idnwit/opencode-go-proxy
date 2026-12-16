@@ -101,6 +101,21 @@ where
         tokens::revoke(self.storage(), identity.user_id(), token).await
     }
 
+    /// Revokes one token of any member; admin only.
+    ///
+    /// `docs/specs/console/03-member-tokens.md` self-service rule 2: admins
+    /// may revoke any member's token. Ownership is still verified against the
+    /// target member's token list, so a token id never crosses members.
+    pub async fn admin_revoke_token(
+        &self,
+        identity: &ConsoleIdentity,
+        user: &UserId,
+        token: &DownstreamKeyId,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        tokens::revoke(self.storage(), user, token).await
+    }
+
     /// Reads one page of the member's request history.
     ///
     /// NOTE(storage-gap): the usage contract exposes no cursor-aware scan, so
@@ -189,7 +204,7 @@ where
         policy: QuotaPolicy,
     ) -> Result<ocp_kernel_accounts::TeamId, ConsoleError> {
         require_admin(identity)?;
-        admin::create_team(
+        crate::admin_teams::create_team(
             self.storage(),
             name,
             policy,
@@ -207,7 +222,7 @@ where
         user: &UserId,
     ) -> Result<(), ConsoleError> {
         require_admin(identity)?;
-        admin::add_team_member(self.storage(), team, user, self.now_unix()).await
+        crate::admin_teams::add_team_member(self.storage(), team, user, self.now_unix()).await
     }
 
     /// Removes one member from a team; admin only.
@@ -218,7 +233,7 @@ where
         user: &UserId,
     ) -> Result<(), ConsoleError> {
         require_admin(identity)?;
-        admin::remove_team_member(self.storage(), team, user).await
+        crate::admin_teams::remove_team_member(self.storage(), team, user).await
     }
 
     /// Lists members with quota composition for the admin members page.
@@ -234,9 +249,9 @@ where
     pub async fn admin_teams_list(
         &self,
         identity: &ConsoleIdentity,
-    ) -> Result<Vec<admin::AdminTeamRow>, ConsoleError> {
+    ) -> Result<Vec<crate::admin_teams::AdminTeamRow>, ConsoleError> {
         require_admin(identity)?;
-        admin::teams_list(self.storage(), self.now_unix()).await
+        crate::admin_teams::teams_list(self.storage(), self.now_unix()).await
     }
 
     /// Builds the admin team detail view.
@@ -244,9 +259,9 @@ where
         &self,
         identity: &ConsoleIdentity,
         team: &ocp_kernel_accounts::TeamId,
-    ) -> Result<Option<admin::AdminTeamView>, ConsoleError> {
+    ) -> Result<Option<crate::admin_teams::AdminTeamView>, ConsoleError> {
         require_admin(identity)?;
-        admin::team_detail(self.storage(), team, self.now_unix()).await
+        crate::admin_teams::team_detail(self.storage(), team, self.now_unix()).await
     }
 
     /// Reads the live provider catalog for model choices in policy editors.

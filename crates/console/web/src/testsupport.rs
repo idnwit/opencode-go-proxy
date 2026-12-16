@@ -70,16 +70,14 @@ impl ProgrammableVerifier {
 impl SessionVerifier for ProgrammableVerifier {
     async fn verify(&self, _token: &SessionToken) -> Result<SessionVerdict, ConsoleError> {
         Ok(match self.kind {
-            VerdictKind::Member => SessionVerdict::Valid(ConsoleIdentity::new(
-                UserId::new("user-1"),
-                Role::Member,
-                "sess-1".to_owned(),
-            )),
-            VerdictKind::Admin => SessionVerdict::Valid(ConsoleIdentity::new(
-                UserId::new("admin-1"),
-                Role::Admin,
-                "sess-2".to_owned(),
-            )),
+            VerdictKind::Member => SessionVerdict::Valid(
+                ConsoleIdentity::new(UserId::new("user-1"), Role::Member, "sess-1".to_owned())
+                    .with_email(Some("an@example.com".to_owned())),
+            ),
+            VerdictKind::Admin => SessionVerdict::Valid(
+                ConsoleIdentity::new(UserId::new("admin-1"), Role::Admin, "sess-2".to_owned())
+                    .with_email(Some("admin@example.com".to_owned())),
+            ),
             VerdictKind::Expired => SessionVerdict::Expired,
             VerdictKind::Invalid => SessionVerdict::Invalid,
         })

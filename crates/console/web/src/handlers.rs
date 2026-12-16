@@ -5,9 +5,8 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Response};
 
 use ocp_console_usecases::{ConsoleIdentity, Period, RequestFilters};
-use ocp_kernel_accounts::{DownstreamKeyId, Role, TokenName, UserId};
+use ocp_kernel_accounts::{DownstreamKeyId, TokenName};
 use ocp_kernel_metering::UsageStatus;
-use ocp_kernel_quota::{Dimension, QuotaBound, QuotaPolicy};
 
 use crate::pages;
 use crate::routes::{Shared, authenticate, internal_error, require_admin, respond};
@@ -24,6 +23,21 @@ pub(crate) struct HistoryQuery {
     model: Option<String>,
     status: Option<String>,
     token: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+}
+
+/// Parses one date-range endpoint: `YYYY-MM-DD` from the date input, or raw
+/// unix ms for the load-more links that round-trip exact window bounds.
+fn parse_bound(value: Option<&String>) -> Option<u64> {
+    let value = value?.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if value.contains('-') {
+        return crate::fmt::parse_date_ms(value);
+    }
+    value.parse::<u64>().ok()
 }
 
 fn parse_filters(query: &HistoryQuery) -> RequestFilters {
@@ -33,12 +47,22 @@ fn parse_filters(query: &HistoryQuery) -> RequestFilters {
         Some("500") => Some(UsageStatus::Failed),
         _ => None,
     };
+    // `to` is inclusive of the picked day: the filter comparison is
+    // exclusive, so a parsed `YYYY-MM-DD` midnight advances by one day. Raw
+    // unix-ms values round-trip exact window bounds unchanged.
+    let to_ms = match query.to.as_deref().map(str::trim) {
+        Some(value) if value.contains('-') => {
+            crate::fmt::parse_date_ms(value).map(|ms| ms.saturating_add(86_400_000))
+        }
+        Some(value) if !value.is_empty() => value.parse::<u64>().ok(),
+        _ => None,
+    };
     RequestFilters {
         model: query.model.clone().filter(|m| !m.is_empty()),
         status,
         token: query.token.clone().filter(|t| !t.is_empty()),
-        from_ms: None,
-        to_ms: None,
+        from_ms: parse_bound(query.from.as_ref()),
+        to_ms,
     }
 }
 
@@ -49,6 +73,7 @@ pub(crate) fn identity_clone(identity: &ConsoleIdentity) -> ConsoleIdentity {
         identity.role(),
         identity.session_id().to_owned(),
     )
+    .with_email(identity.email().map(str::to_owned))
 }
 
 pub(crate) async fn sign_in_page(State(state): State<Shared>) -> Html<String> {
@@ -228,129 +253,12 @@ pub(crate) async fn admin_usage(
     ))
 }
 
-pub(crate) async fn admin_members(
-    State(state): State<Shared>,
-    headers: HeaderMap,
-    uri: Uri,
-) -> Result<Html<String>, Response> {
-    let identity = authenticate(&state, &headers, &uri).await?;
-    require_admin(&identity)?;
-    let rows = (state.ops.members_list)(identity_clone(&identity))
-        .await
-        .map_err(|_| internal_error())?;
-    Ok(respond(
-        &headers,
-        &identity,
-        "Members",
-        shell::Nav::AdminMembers,
-        pages::admin_members::render_list(&rows),
-    ))
-}
-
-pub(crate) async fn admin_member_detail(
-    State(state): State<Shared>,
-    headers: HeaderMap,
-    uri: Uri,
-    Path(id): Path<String>,
-) -> Result<Html<String>, Response> {
-    let identity = authenticate(&state, &headers, &uri).await?;
-    require_admin(&identity)?;
-    let user = UserId::new(id);
-    let view = (state.ops.member_detail)((identity_clone(&identity), user.clone()))
-        .await
-        .map_err(|_| internal_error())?;
-    let as_member = ConsoleIdentity::new(user, Role::Member, identity.session_id().to_owned());
-    let recent = (state.ops.history)((as_member, RequestFilters::default(), None, 10))
-        .await
-        .map(|page| page.rows)
-        .unwrap_or_default();
-    let main = pages::admin_members::render_detail(&view, &recent, (state.ops.now_unix)());
-    Ok(respond(
-        &headers,
-        &identity,
-        "Member",
-        shell::Nav::AdminMembers,
-        main,
-    ))
-}
-
-#[derive(serde::Deserialize)]
-pub(crate) struct QuotaForm {
-    tokens_total: Option<String>,
-    cost_total_dollars: Option<String>,
-}
-
-pub(crate) async fn edit_quota(
-    State(state): State<Shared>,
-    headers: HeaderMap,
-    uri: Uri,
-    Path(id): Path<String>,
-    Form(form): Form<QuotaForm>,
-) -> Result<Response, Response> {
-    let identity = authenticate(&state, &headers, &uri).await?;
-    require_admin(&identity)?;
-    let user = UserId::new(id);
-    let mut dimensions = std::collections::BTreeMap::new();
-    if let Some(tokens) = form
-        .tokens_total
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-    {
-        let amount: u64 = tokens.parse().map_err(|_| {
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "tokens must be a whole number",
-            )
-                .into_response()
-        })?;
-        dimensions.insert(Dimension::TokensTotal, QuotaBound::Finite(amount));
-    }
-    if let Some(dollars) = form
-        .cost_total_dollars
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-    {
-        let parsed: f64 = dollars.parse().map_err(|_| {
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "cost must be a dollar amount",
-            )
-                .into_response()
-        })?;
-        if !(parsed.is_finite() && parsed >= 0.0) {
-            return Err((StatusCode::UNPROCESSABLE_ENTITY, "cost must be positive").into_response());
-        }
-        #[allow(
-            clippy::cast_sign_loss,
-            clippy::cast_possible_truncation,
-            reason = "sign and magnitude validated above; micro-USD fits u64 for any sane budget"
-        )]
-        let micro = (parsed * 1_000_000.0).round() as u64;
-        dimensions.insert(Dimension::CostTotal, QuotaBound::Finite(micro));
-    }
-    let policy = if dimensions.is_empty() {
-        None
-    } else {
-        Some(QuotaPolicy::from_dimensions(dimensions))
-    };
-    (state.ops.set_private_policy)((identity_clone(&identity), user.clone(), policy))
-        .await
-        .map_err(|_| internal_error())?;
-    let view = (state.ops.member_detail)((identity_clone(&identity), user))
-        .await
-        .map_err(|_| internal_error())?;
-    let main = pages::admin_members::render_detail(&view, &[], (state.ops.now_unix)());
-    Ok(respond(
-        &headers,
-        &identity,
-        "Member",
-        shell::Nav::AdminMembers,
-        main,
-    )
-    .into_response())
-}
+/// Clerk cookie names the console clears on sign-out.
+///
+/// `docs/specs/console/01-identity.md` sign-out rule 1 names `__session`;
+/// the client-state cookies are cleared alongside it so a later handshake
+/// cannot resurrect stale Clerk state.
+const CLERK_COOKIES: [&str; 3] = ["__session", "__client_uat", "__clerk_db_jwt"];
 
 pub(crate) async fn logout(State(state): State<Shared>, headers: HeaderMap, uri: Uri) -> Response {
     if let Ok(identity) = authenticate(&state, &headers, &uri).await {
@@ -358,15 +266,18 @@ pub(crate) async fn logout(State(state): State<Shared>, headers: HeaderMap, uri:
         // because token lifetime is bounded to ~60 seconds regardless.
         let _ = (state.ops.revoke_session)(identity.session_id().to_owned()).await;
     }
-    (
-        StatusCode::SEE_OTHER,
-        [
-            (axum::http::header::LOCATION, "/sign-in".to_owned()),
-            (
-                axum::http::header::SET_COOKIE,
-                "__session=; Path=/; Max-Age=0; HttpOnly".to_owned(),
-            ),
-        ],
-    )
-        .into_response()
+    let mut response = StatusCode::SEE_OTHER.into_response();
+    response.headers_mut().insert(
+        axum::http::header::LOCATION,
+        axum::http::HeaderValue::from_static("/sign-in"),
+    );
+    for name in CLERK_COOKIES {
+        let value = format!("{name}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
+        if let Ok(value) = axum::http::HeaderValue::from_str(&value) {
+            response
+                .headers_mut()
+                .append(axum::http::header::SET_COOKIE, value);
+        }
+    }
+    response
 }

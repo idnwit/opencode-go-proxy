@@ -20,9 +20,15 @@ use serde_json::Value;
 
 /// Extracts a usage observation from one SSE event, if it carries terminal
 /// usage for the protocol.
+///
+/// The observation model is the request model when one was supplied: per
+/// `docs/specs/core/04-metering.md` the model source is the request body,
+/// and several response payloads (Anthropic `message_delta` among them)
+/// never carry a model field at all.
 pub(crate) fn extract_from_event(
     protocol: ProtocolFamily,
     event: &SseEvent,
+    request_model: Option<&str>,
 ) -> Option<UsageObservation> {
     let data: Value = serde_json::from_slice(event.data()).ok()?;
     let type_field = data.get("type").and_then(Value::as_str);
@@ -30,18 +36,18 @@ pub(crate) fn extract_from_event(
     match protocol {
         ProtocolFamily::AnthropicMessages if is_type("message_delta") => {
             let usage = data.get("usage")?;
-            build(protocol, model_of(&data), usage)
+            build(protocol, model_of(&data), request_model, usage)
         }
         ProtocolFamily::OpenAiResponses if is_type("response.completed") => {
             let response = data.get("response")?;
             let usage = response.get("usage")?;
-            build(protocol, model_of(response), usage)
+            build(protocol, model_of(response), request_model, usage)
         }
         ProtocolFamily::OpenAiChatCompletions => {
             // Intermediate chunks carry `"usage": null` or no usage key at
             // all; `[DONE]` never parses as JSON above.
             let usage = data.get("usage").filter(|u| u.is_object())?;
-            build(protocol, model_of(&data), usage)
+            build(protocol, model_of(&data), request_model, usage)
         }
         _ => None,
     }
@@ -50,10 +56,14 @@ pub(crate) fn extract_from_event(
 /// Extracts a usage observation from a non-streaming response body chunk,
 /// if the chunk is one complete JSON response object carrying usage.
 ///
-/// Multi-chunk non-streaming bodies are not reassembled here — the transform
-/// contract has no end-of-stream signal — so partial JSON yields `None` and
-/// forwards untouched.
-pub(crate) fn extract_from_body(protocol: ProtocolFamily, body: &[u8]) -> Option<UsageObservation> {
+/// Multi-chunk reassembly is the caller's concern (`EgressMetering`
+/// accumulates bounded body bytes); partial JSON yields `None` and forwarding
+/// never depends on the outcome.
+pub(crate) fn extract_from_body(
+    protocol: ProtocolFamily,
+    body: &[u8],
+    request_model: Option<&str>,
+) -> Option<UsageObservation> {
     let data: Value = serde_json::from_slice(body).ok()?;
     let marker_matches = match protocol {
         ProtocolFamily::AnthropicMessages => {
@@ -70,7 +80,7 @@ pub(crate) fn extract_from_body(protocol: ProtocolFamily, body: &[u8]) -> Option
         return None;
     }
     let usage = data.get("usage").filter(|u| u.is_object())?;
-    build(protocol, model_of(&data), usage)
+    build(protocol, model_of(&data), request_model, usage)
 }
 
 fn model_of(payload: &Value) -> Option<String> {
@@ -82,12 +92,16 @@ fn model_of(payload: &Value) -> Option<String> {
 
 fn build(
     protocol: ProtocolFamily,
-    model: Option<String>,
+    response_model: Option<String>,
+    request_model: Option<&str>,
     usage: &Value,
 ) -> Option<UsageObservation> {
     if !usage.is_object() {
         return None;
     }
+    // The request model is authoritative; the response payload model only
+    // fills in when the request model was never captured.
+    let model = request_model.map(str::to_owned).or(response_model);
     let opencode = usage.get("opencode");
     let oc_tokens = opencode.and_then(|oc| oc.get("tokens"));
     let tokens = extract_tokens(protocol, usage, oc_tokens);

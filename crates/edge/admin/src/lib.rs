@@ -10,6 +10,7 @@ mod service;
 mod views;
 mod wire;
 mod wire_directory;
+mod wire_ops;
 
 pub use error::AdminError;
 pub use inspect::{NullPoolInspector, PoolInspector};
@@ -43,5 +44,9 @@ mod quota_tests;
 mod tests;
 #[cfg(test)]
 mod testsupport;
+#[cfg(test)]
+mod wire_method_tests;
+#[cfg(test)]
+mod wire_team_tests;
 #[cfg(test)]
 mod wire_tests;

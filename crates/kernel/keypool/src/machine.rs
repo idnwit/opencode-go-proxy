@@ -9,8 +9,8 @@ use crate::types::{
     UpstreamMeters,
 };
 use crate::{
-    FAILURE_COOLDOWN_SECS, FailureKind, RATE_LIMIT_COOLDOWN_SECS, STICKY_SESSION_TTL_SECS,
-    UnixSeconds,
+    FAILURE_COOLDOWN_SECS, FailureKind, MAX_STICKY_SESSIONS, RATE_LIMIT_COOLDOWN_SECS,
+    STICKY_SESSION_TTL_SECS, UnixSeconds,
 };
 
 /// Meter observations older than this many seconds are stale and ignored.
@@ -179,6 +179,15 @@ impl KeyPool {
     }
 
     fn bind(&mut self, session: &SessionId, key_index: usize, now: UnixSeconds) {
+        // The sticky map is bounded: expired entries are swept on insertion
+        // pressure, and a still-full map evicts the stalest mapping so a
+        // flood of distinct sessions cannot grow memory without limit.
+        if !self.sticky.contains_key(session) && self.sticky.len() >= MAX_STICKY_SESSIONS {
+            self.sticky.retain(|_, entry| entry.live(now));
+            if self.sticky.len() >= MAX_STICKY_SESSIONS {
+                self.evict_stalest();
+            }
+        }
         self.sticky.insert(
             session.clone(),
             StickyEntry {
@@ -188,6 +197,22 @@ impl KeyPool {
         );
         if !self.keys.is_empty() {
             self.cursor = (key_index + 1) % self.keys.len();
+        }
+    }
+
+    /// Removes the mapping with the oldest `last_seen`. Ties break on the
+    /// session id's total order, so eviction is deterministic despite hash
+    /// map iteration order.
+    fn evict_stalest(&mut self) {
+        let victim = self
+            .sticky
+            .iter()
+            .min_by(|(session_a, entry_a), (session_b, entry_b)| {
+                (entry_a.last_seen, session_a).cmp(&(entry_b.last_seen, session_b))
+            })
+            .map(|(session, _)| session.clone());
+        if let Some(victim) = victim {
+            self.sticky.remove(&victim);
         }
     }
 

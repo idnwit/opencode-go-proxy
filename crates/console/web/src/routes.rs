@@ -15,7 +15,7 @@ use ocp_console_usecases::{ConsoleIdentity, SessionToken, SessionVerdict};
 use ocp_kernel_accounts::Role;
 
 use crate::ops::ConsoleOps;
-use crate::{WebConfig, handlers, handlers_teams, shell};
+use crate::{WebConfig, handlers, handlers_admin, handlers_teams, shell};
 
 /// Console HTTP state shared by every handler.
 pub(crate) struct AppState {
@@ -61,33 +61,45 @@ pub(crate) async fn authenticate(
     headers: &HeaderMap,
     uri: &Uri,
 ) -> Result<ConsoleIdentity, Response> {
-    let current_url = format!("{}{}", state.config.public_base_url(), uri.path());
-    let handshake = || {
-        let url = format!(
-            "{}/v1/client/handshake?redirect_url={}",
-            state.config.clerk_frontend_api().trim_end_matches('/'),
-            crate::url_encode(&current_url),
-        );
-        (
+    // The return destination keeps the query string: dashboard and history
+    // state lives in the URL (`04-usage-views.md` rule 6), so dropping it
+    // would silently reset shareable views after a handshake roundtrip.
+    let current_url = format!(
+        "{}{}",
+        state.config.public_base_url(),
+        uri.path_and_query()
+            .map(axum::http::uri::PathAndQuery::as_str)
+            .unwrap_or_else(|| uri.path())
+    );
+    let outcome = match session_cookie(headers) {
+        None => None,
+        Some(cookie) => {
+            let verdict = (state.ops.verify)(SessionToken::new(cookie))
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
+            match verdict {
+                SessionVerdict::Valid(identity) => return Ok(identity),
+                SessionVerdict::Expired => Some(ocp_console_clerk::VerifyOutcome::Expired),
+                SessionVerdict::Invalid => Some(ocp_console_clerk::VerifyOutcome::Invalid),
+            }
+        }
+    };
+    // The Clerk adapter owns handshake decision and URL construction; the
+    // transport only maps them onto HTTP responses.
+    match ocp_console_clerk::decide_handshake(
+        outcome.as_ref(),
+        has_clerk_cookies(headers),
+        state.config.clerk_frontend_api(),
+        &current_url,
+    ) {
+        ocp_console_clerk::HandshakeDecision::Redirect(url) => Err((
             StatusCode::TEMPORARY_REDIRECT,
             [(axum::http::header::LOCATION, url)],
         )
-            .into_response()
-    };
-    let sign_in = || Redirect::to("/sign-in").into_response();
-    let Some(cookie) = session_cookie(headers) else {
-        if has_clerk_cookies(headers) {
-            return Err(handshake());
+            .into_response()),
+        ocp_console_clerk::HandshakeDecision::SignIn => {
+            Err(Redirect::to("/sign-in").into_response())
         }
-        return Err(sign_in());
-    };
-    let verdict = (state.ops.verify)(SessionToken::new(cookie))
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
-    match verdict {
-        SessionVerdict::Valid(identity) => Ok(identity),
-        SessionVerdict::Expired => Err(handshake()),
-        SessionVerdict::Invalid => Err(sign_in()),
     }
 }
 
@@ -119,10 +131,15 @@ pub(crate) fn respond(
     if headers.contains_key("hx-request") {
         return Html(main);
     }
+    // The sidebar shows the verified email claim when the token carries one,
+    // falling back to the opaque user id — both derive only from the JWT.
+    let display = identity
+        .email()
+        .unwrap_or_else(|| identity.user_id().as_str());
     Html(shell::document_shell(
         title,
         nav,
-        identity.user_id().as_str(),
+        display,
         identity.role() == Role::Admin,
         &main,
     ))
@@ -147,9 +164,19 @@ pub(crate) fn build(ops: ConsoleOps, config: WebConfig) -> axum::Router {
         .route("/requests", get(handlers::requests_page))
         .route("/requests/{id}", get(handlers::request_drawer))
         .route("/admin/usage", get(handlers::admin_usage))
-        .route("/admin/members", get(handlers::admin_members))
-        .route("/admin/members/{id}", get(handlers::admin_member_detail))
-        .route("/admin/members/{id}/quota", post(handlers::edit_quota))
+        .route("/admin/members", get(handlers_admin::admin_members))
+        .route(
+            "/admin/members/{id}",
+            get(handlers_admin::admin_member_detail),
+        )
+        .route(
+            "/admin/members/{id}/quota",
+            post(handlers_admin::edit_quota),
+        )
+        .route(
+            "/admin/members/{id}/tokens/{token}",
+            delete(handlers_admin::admin_revoke_token),
+        )
         .route(
             "/admin/teams",
             get(handlers_teams::admin_teams).post(handlers_teams::create_team),

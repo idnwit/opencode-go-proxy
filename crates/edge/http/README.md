@@ -60,3 +60,6 @@ server.serve().await?;
 - downstream client disconnect aborts the upstream exchange through stream drop
 - the Anthropic Messages route streams with session headers forwarded
 - invalid bind addresses are rejected at configuration time
+- `Connection`-nominated request headers never reach upstream; nominated
+  response headers never reach downstream
+- exchange errors surface as terminal stream errors, never silent EOF

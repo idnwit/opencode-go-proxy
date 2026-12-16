@@ -1,5 +1,7 @@
 #![doc = include_str!("../README.md")]
 
+pub mod hop;
+
 use std::fmt;
 
 use ocp_pipeline_core::ProtocolFamily;
@@ -50,6 +52,43 @@ impl DownstreamHeader {
     }
 }
 
+fn is_control(byte: u8) -> bool {
+    byte < 0x20 || byte == 0x7F
+}
+
+/// RFC 7230 token characters are the only valid header-name bytes; anything
+/// else — control bytes, separators, whitespace — never round-trips into a
+/// synthesized request head safely.
+fn valid_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
+}
+
+/// RFC 7230 field-values allow visible ASCII, whitespace, and obs-text;
+/// control bytes other than horizontal tab are rejected.
+fn valid_header_value(value: &str) -> bool {
+    value.bytes().all(|b| b == 0x09 || !is_control(b))
+}
+
 /// A pass-through inference request as observed at the downstream boundary.
 pub struct InferenceRequest {
     protocol: ProtocolFamily,
@@ -75,6 +114,23 @@ impl InferenceRequest {
                 ErrorCode::ValidationError,
                 "inference path must be absolute",
             ));
+        }
+        // Network input is untrusted: header bytes are later concatenated
+        // into an HTTP/1-style request head, so control characters are a
+        // CRLF injection vector. Reject them at construction.
+        if path.bytes().any(is_control) {
+            return Err(ProxyError::new(
+                ErrorCode::ValidationError,
+                "inference path carries control characters",
+            ));
+        }
+        for header in &headers {
+            if !valid_header_name(header.name()) || !valid_header_value(header.value()) {
+                return Err(ProxyError::new(
+                    ErrorCode::ValidationError,
+                    "header bytes carry control characters",
+                ));
+            }
         }
         Ok(Self {
             protocol,
@@ -163,8 +219,26 @@ pub trait InferenceHandler {
     async fn open(&self, request: InferenceRequest) -> Result<Self::Exchange, ProxyError>;
 }
 
+/// HTTP methods meaningful to the machine admin surface
+/// (`docs/specs/core/05-admin-api.md`); any other method maps to `Other` at
+/// the transport and is rejected with 405 by routing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AdminMethod {
+    /// Read-only retrieval.
+    Get,
+    /// Creation and action endpoints.
+    Post,
+    /// Set, replace, or clear endpoints.
+    Put,
+    /// Revocation and removal endpoints.
+    Delete,
+    /// Any method outside the admin surface vocabulary.
+    Other,
+}
+
 /// A non-streaming machine admin request.
 pub struct AdminRequest {
+    method: AdminMethod,
     path: String,
     headers: Vec<DownstreamHeader>,
     body: Vec<u8>,
@@ -172,12 +246,23 @@ pub struct AdminRequest {
 
 impl AdminRequest {
     /// Creates an admin request after extracting the admin bearer credential into headers.
-    pub fn new(path: String, headers: Vec<DownstreamHeader>, body: Vec<u8>) -> Self {
+    pub fn new(
+        method: AdminMethod,
+        path: String,
+        headers: Vec<DownstreamHeader>,
+        body: Vec<u8>,
+    ) -> Self {
         Self {
+            method,
             path,
             headers,
             body,
         }
+    }
+
+    /// Returns the request method.
+    pub fn method(&self) -> AdminMethod {
+        self.method
     }
 
     /// Returns the admin path inside `/admin/`.
@@ -277,6 +362,15 @@ impl ProxyError {
     }
 }
 
+impl fmt::Display for ProxyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The message is client-safe by construction; secrets never enter it.
+        write!(f, "{}: {}", error_kind_name(self.code), self.message)
+    }
+}
+
+impl std::error::Error for ProxyError {}
+
 /// The upstream-shaped error envelope returned for proxy-generated failures.
 #[derive(Serialize)]
 pub struct ErrorEnvelope {
@@ -337,3 +431,6 @@ impl ErrorBody {
         &self.message
     }
 }
+
+#[cfg(test)]
+mod tests;

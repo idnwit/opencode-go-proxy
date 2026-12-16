@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use ocp_kernel_accounts::UserId;
-use ocp_kernel_metering::UsageRecord;
+use ocp_kernel_metering::{UsageRecord, UsageStatus};
+use ocp_pipeline_core::ProtocolFamily;
 use ocp_storage_contract::{StorageError, UsageAggregate, UsageGroup, UsageQuery, UsageStore};
 
 use crate::{InMemoryStorage, rebuild, state::MAX_USAGE_RECORDS};
@@ -62,8 +63,16 @@ struct Accumulator {
 }
 
 impl Accumulator {
+    /// Adds one record to the running sums.
+    ///
+    /// The admin contract (`docs/specs/core/05-admin-api.md`, usage stats)
+    /// counts only completed and incomplete exchanges as requests; failed
+    /// exchanges still contribute the usage they reported — tokens, cost,
+    /// and allowance were consumed upstream — but never the request count.
     fn add(&mut self, record: &UsageRecord) {
-        self.requests = self.requests.saturating_add(1);
+        if record.status() != UsageStatus::Failed {
+            self.requests = self.requests.saturating_add(1);
+        }
         self.input_tokens = self
             .input_tokens
             .saturating_add(record.input_tokens().unwrap_or(0));
@@ -95,10 +104,18 @@ impl Accumulator {
 }
 
 /// Returns the aggregation group key for one record.
+///
+/// Protocol keys use the schema spellings of docs/specs/core/04-metering.md
+/// (`messages` / `responses` / `chat-completions`).
 fn group_key(record: &UsageRecord, group: UsageGroup) -> String {
     match group {
         UsageGroup::User => record.attribution().user_id().as_str().to_owned(),
         UsageGroup::Model => record.model().unwrap_or_default().to_owned(),
+        UsageGroup::Protocol => match record.protocol() {
+            ProtocolFamily::AnthropicMessages => "messages".to_owned(),
+            ProtocolFamily::OpenAiResponses => "responses".to_owned(),
+            ProtocolFamily::OpenAiChatCompletions => "chat-completions".to_owned(),
+        },
         UsageGroup::Day => utc_day_key(record.timestamp_unix_ms()),
     }
 }
@@ -141,11 +158,18 @@ impl UsageStore for InMemoryStorage {
         limit: usize,
     ) -> Result<Vec<UsageRecord>, StorageError> {
         let state = self.read()?;
-        state
+        // Records append at completion but carry the request-start timestamp,
+        // so insertion order is not timestamp order: newest-first must sort
+        // explicitly. The record id is the deterministic tiebreak.
+        let mut matching: Vec<&UsageRecord> = state
             .usage
             .iter()
-            .rev()
             .filter(|record| record.attribution().user_id() == user)
+            .collect();
+        matching
+            .sort_by(|a, b| (b.timestamp_unix_ms(), b.id()).cmp(&(a.timestamp_unix_ms(), a.id())));
+        matching
+            .into_iter()
             .take(limit)
             .map(rebuild::usage_record)
             .collect()

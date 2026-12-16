@@ -80,6 +80,24 @@ fn harness() -> ConsoleUseCases<InMemoryStorage, NoopUpstream> {
     ConsoleUseCases::new(InMemoryStorage::new(), NoopUpstream, randomness, clock)
 }
 
+/// Writes a minimal provisioned member record for membership-dependent tests.
+async fn provision<S>(storage: &S, user: &str)
+where
+    S: AccountStore,
+{
+    let member = Member::new(
+        UserId::new(user),
+        format!("sub-{user}"),
+        format!("{user}@example.com"),
+        user.to_owned(),
+        Role::Member,
+        true,
+        None,
+    )
+    .expect("valid member");
+    storage.upsert_member(&member).await.expect("upsert member");
+}
+
 fn member_identity() -> ConsoleIdentity {
     ConsoleIdentity::new(UserId::new("user-1"), Role::Member, "sess-1".to_owned())
 }
@@ -161,6 +179,7 @@ async fn virtual_quota_matches_kernel_oracle_across_sources() {
         )
         .await
         .expect("create team");
+    provision(service.storage(), "user-1").await;
     service
         .add_team_member(&admin_identity(), &team_id, &user)
         .await

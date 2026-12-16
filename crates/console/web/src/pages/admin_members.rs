@@ -163,6 +163,32 @@ pub(crate) fn render_detail(
         request_rows = r#"<tr><td colspan="7"><div class="empty-state"><p>No requests this month.</p></div></td></tr>"#.to_owned();
     }
     let used = view.total.used;
+    let mut token_rows = String::new();
+    for token in &view.tokens {
+        let status = if token.active {
+            r#"<span class="pill pill-ok">active</span>"#
+        } else {
+            r#"<span class="pill pill-dim">revoked</span>"#
+        };
+        let action = if token.active {
+            format!(
+                r#"<button class="btn btn-ghost" type="button" hx-delete="/admin/members/{}/tokens/{}" hx-target="main" hx-confirm="Revoke token {}?">revoke</button>"#,
+                esc(view.user_id.as_str()),
+                esc(token.id.as_str()),
+                esc(&token.name),
+            )
+        } else {
+            r#"<span class="mono dim">—</span>"#.to_owned()
+        };
+        token_rows.push_str(&format!(
+            r#"<tr><td>{}</td><td class="mono">{}</td><td>{status}</td><td>{action}</td></tr>"#,
+            esc(&token.name),
+            esc(&token.masked),
+        ));
+    }
+    if view.tokens.is_empty() {
+        token_rows = r#"<tr><td colspan="4"><div class="empty-state"><p>No tokens yet — members create their own tokens.</p></div></td></tr>"#.to_owned();
+    }
     let limit = view
         .total
         .limit
@@ -217,6 +243,13 @@ pub(crate) fn render_detail(
       </div>
     </section>
     <section class="panel table-panel" style="margin-top:20px">
+      <div class="panel-header"><h2 class="panel-title">Tokens</h2></div>
+      <div class="table-scroll"><table class="data-table">
+        <thead><tr><th>Name</th><th>Prefix</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>{token_rows}</tbody>
+      </table></div>
+    </section>
+    <section class="panel table-panel" style="margin-top:20px">
       <div class="panel-header"><h2 class="panel-title">Request history</h2></div>
       <div class="table-scroll"><table class="data-table">
         <thead><tr><th>Time</th><th>Status</th><th>Model</th><th class="num">Latency</th><th class="num">In/out</th><th class="num">Cost</th><th>Token</th></tr></thead>
@@ -225,6 +258,5 @@ pub(crate) fn render_detail(
     </section>"#,
         fmt::tokens(used),
     );
-    let content = content.replacen("{user}", &user, 1);
     crate::shell::main_column(&content)
 }

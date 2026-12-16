@@ -6,7 +6,9 @@
 /// (docs/specs/providers/01-opencode-go.md, "Quota meters").
 pub(crate) fn parse_iso8601_z(input: &str) -> Option<u64> {
     let bytes = input.as_bytes();
-    if bytes.len() < 20 {
+    // Fixed-position slicing below requires single-byte characters;
+    // non-ASCII input rejects before any slice can straddle a boundary.
+    if bytes.len() < 20 || !input.is_ascii() {
         return None;
     }
     if bytes.get(4) != Some(&b'-')
@@ -61,7 +63,9 @@ pub(crate) fn parse_iso8601_z(input: &str) -> Option<u64> {
     }
 
     // Howard Hinnant's days-from-civil, shifted to the unix epoch.
-    let y = (if month <= 2 { year - 1 } else { year }) as i64;
+    // Signed arithmetic throughout: year 0000 or underflow-shaped input must
+    // reject as out-of-range below, never panic.
+    let y = year as i64 - i64::from(month <= 2);
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;
     let mp = (month as i64 + 9) % 12;

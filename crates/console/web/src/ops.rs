@@ -39,6 +39,11 @@ op!(
 op!(CreateTokenOp, (ConsoleIdentity, TokenName), Result<TokenCreation, ConsoleError>);
 op!(RevokeTokenOp, (ConsoleIdentity, DownstreamKeyId), Result<(), ConsoleError>);
 op!(
+    AdminRevokeTokenOp,
+    (ConsoleIdentity, UserId, DownstreamKeyId),
+    Result<(), ConsoleError>
+);
+op!(
     HistoryOp,
     (ConsoleIdentity, RequestFilters, Option<String>, usize),
     Result<HistoryPage, ConsoleError>
@@ -85,6 +90,8 @@ pub struct ConsoleOps {
     pub create_token: CreateTokenOp,
     /// Revokes one owned token.
     pub revoke_token: RevokeTokenOp,
+    /// Revokes one token of any member; admin only.
+    pub admin_revoke_token: AdminRevokeTokenOp,
     /// Reads one history page.
     pub history: HistoryOp,
     /// Builds the admin fleet view.
@@ -187,6 +194,17 @@ macro_rules! erase_console {
                 ::std::sync::Arc::new(move |(identity, token)| {
                     let web = ::std::sync::Arc::clone(&web);
                     Box::pin(async move { web.usecases().revoke_token(&identity, &token).await })
+                })
+            },
+            admin_revoke_token: {
+                let web = ::std::sync::Arc::clone(&web);
+                ::std::sync::Arc::new(move |(identity, user, token)| {
+                    let web = ::std::sync::Arc::clone(&web);
+                    Box::pin(async move {
+                        web.usecases()
+                            .admin_revoke_token(&identity, &user, &token)
+                            .await
+                    })
                 })
             },
             history: {
