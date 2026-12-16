@@ -72,3 +72,5 @@ Use [`build`] to inspect the wired routers without serving them.
 - Verified organization-role claims ride the provision wire; role refresh remains server-side.
 - The meter-poll gate stays closed before the first successful pool sync and never opens if the sync loop is gone.
 - Three-process split smoke uses distinct pair tokens across the full console-to-inference-to-usage loop.
+- Split smoke: an admin quota edit through the thin console UI turns inference to 429; console pool add/disable persists on the account service and propagates to the proxy within the sync interval.
+- Thin ops forward every admin mutation and the last-known pool view through the console client and map typed error bodies fail-closed.

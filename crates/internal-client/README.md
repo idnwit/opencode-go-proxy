@@ -23,3 +23,4 @@ Depends on `ocp-internal-api` (wire contract), `ocp-edge-forward` (port traits),
 - Validation, reporting, pool-sync, and console calls carry the bearer service token and trusted member header shape.
 - The configured deadline covers response-body completion, not merely response headers: slow-body validate and console calls fail bounded.
 - Malformed successful payloads fail closed instead of fabricating validation or console state.
+- Console admin mutations serialize quota policies in the shared dimension/bound wire shape and map typed error bodies to console errors; the admin pool view parses rows, meters, and the `last_known` flag fail-closed.

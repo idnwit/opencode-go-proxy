@@ -8,11 +8,12 @@
 //! sanctioned exception of `console/03-member-tokens.md`.
 
 use ocp_console_usecases::{
-    AdminFleetView, AdminMemberRow, AdminMemberView, AdminTeamRow, AdminTeamView, DashboardView,
-    DimensionProgress, HistoryPage, RequestRow, TokenRow,
+    AdminFleetView, AdminMemberRow, AdminMemberView, AdminPoolView, AdminTeamRow, AdminTeamView,
+    ConsoleError, DashboardView, DimensionProgress, HistoryPage, PoolKeyRow, RequestRow, TokenRow,
 };
+use ocp_kernel_keypool::{DisableReason, KeyLifecycle, MeterSnapshot, MeterStatus};
 use ocp_kernel_metering::UsageStatus;
-use ocp_kernel_quota::{QuotaBound, QuotaPolicy, UsageTotals, VirtualQuota};
+use ocp_kernel_quota::{Dimension, ModelId, QuotaBound, QuotaPolicy, UsageTotals, VirtualQuota};
 use ocp_pipeline_core::ProtocolFamily;
 use serde_json::{Value, json};
 
@@ -266,4 +267,113 @@ pub fn admin_team_view_json(view: &AdminTeamView) -> Value {
             "month_tokens": row.month_tokens,
         })).collect::<Vec<_>>(),
     })
+}
+
+fn lifecycle_key(lifecycle: KeyLifecycle) -> &'static str {
+    match lifecycle {
+        KeyLifecycle::Active => "active",
+        KeyLifecycle::Cooldown => "cooldown",
+        KeyLifecycle::Disabled => "disabled",
+    }
+}
+
+fn disable_reason_key(reason: DisableReason) -> &'static str {
+    match reason {
+        DisableReason::Manual => "manual",
+        DisableReason::InvalidCredential => "invalid_credential",
+    }
+}
+
+fn meter_json(snapshot: &MeterSnapshot) -> Value {
+    json!({
+        "status": match snapshot.status() {
+            MeterStatus::Ok => "ok",
+            MeterStatus::RateLimited => "rate_limited",
+        },
+        "percent": snapshot.percent(),
+        "resets_at_unix": snapshot.resets_at_unix(),
+        "observed_at_unix": snapshot.observed_at_unix(),
+    })
+}
+
+fn pool_row_json(row: &PoolKeyRow) -> Value {
+    json!({
+        "key_id": row.key_id.as_str(),
+        "masked": row.masked,
+        "added_at_unix": row.added_at_unix,
+        "lifecycle": lifecycle_key(row.lifecycle),
+        "cooldown_remaining_secs": row.cooldown_remaining_secs,
+        "disabled_reason": row.disabled_reason.map(disable_reason_key),
+        "sticky_sessions": row.sticky_sessions,
+        "rolling": row.rolling.as_ref().map(meter_json),
+        "weekly": row.weekly.as_ref().map(meter_json),
+        "monthly": row.monthly.as_ref().map(meter_json),
+        "rate_limited_skip": row.rate_limited_skip,
+    })
+}
+
+/// Translates the admin key-pool view; masked forms only, never material.
+pub fn admin_pool_json(view: &AdminPoolView) -> Value {
+    json!({
+        "rows": view.rows.iter().map(pool_row_json).collect::<Vec<_>>(),
+        "active": view.active,
+        "cooldown": view.cooldown,
+        "disabled": view.disabled,
+        "total": view.total,
+        "sticky_total": view.sticky_total,
+        "next_cooldown_in_secs": view.next_cooldown_in_secs,
+        "invalid_credential": view.invalid_credential,
+        "manual": view.manual,
+        "last_known": view.last_known,
+    })
+}
+
+/// Parses a wire dimension key back into the kernel dimension; reverse of
+/// `Dimension::wire_key`. Unknown or malformed keys reject the whole input.
+fn dimension_from_wire(key: &str) -> Result<Dimension, ConsoleError> {
+    match key {
+        "tokens.total" => Ok(Dimension::TokensTotal),
+        "cost.total" => Ok(Dimension::CostTotal),
+        _ => {
+            if let Some(model) = key.strip_prefix("tokens.models.") {
+                Ok(Dimension::TokensModel(
+                    ModelId::new(model).map_err(|_| ConsoleError::InvalidInput)?,
+                ))
+            } else if let Some(model) = key.strip_prefix("cost.models.") {
+                Ok(Dimension::CostModel(
+                    ModelId::new(model).map_err(|_| ConsoleError::InvalidInput)?,
+                ))
+            } else {
+                Err(ConsoleError::InvalidInput)
+            }
+        }
+    }
+}
+
+/// Parses one policy in the `policy_json` wire shape; reverse of
+/// [`policy_json`]. The fail-closed rule applies to mutations too: one
+/// malformed dimension rejects the whole policy rather than silently
+/// dropping a bound the operator set.
+pub fn policy_from_wire(value: &Value) -> Result<QuotaPolicy, ConsoleError> {
+    let mut dimensions = std::collections::BTreeMap::new();
+    let entries = value["dimensions"]
+        .as_array()
+        .ok_or(ConsoleError::InvalidInput)?;
+    for entry in entries {
+        let key = entry["dimension"]
+            .as_str()
+            .ok_or(ConsoleError::InvalidInput)?;
+        let dimension = dimension_from_wire(key)?;
+        let bound = match entry["bound"]["kind"].as_str() {
+            Some("unlimited") => QuotaBound::Unlimited,
+            Some("finite") => QuotaBound::Finite(
+                entry["bound"]["limit"]
+                    .as_u64()
+                    .ok_or(ConsoleError::InvalidInput)?,
+            ),
+            _ => return Err(ConsoleError::InvalidInput),
+        };
+        dimensions.insert(dimension, bound);
+    }
+    Ok(QuotaPolicy::from_dimensions(dimensions))
 }

@@ -9,8 +9,7 @@
 //! storage on every call.
 
 use ocp_console_usecases::{
-    AdminFleetView, AdminMemberRow, AdminMemberView, AdminTeamRow, AdminTeamView, ConsoleError,
-    DashboardView, HistoryPage, Period, RequestFilters, TokenCreation, TokenRow,
+    ConsoleError, DashboardView, HistoryPage, Period, RequestFilters, TokenCreation, TokenRow,
 };
 use ocp_kernel_accounts::{DownstreamKeyId, TokenName, UserId, hash_token};
 use serde_json::Value;
@@ -34,7 +33,7 @@ pub struct ConsoleClient {
 }
 
 /// Maps an error response body to the matching console error when possible.
-fn console_error_of(status: u16, body: &Value) -> ConsoleError {
+pub(crate) fn console_error_of(status: u16, body: &Value) -> ConsoleError {
     let code = body["error"].as_str().unwrap_or_default();
     match code {
         "console_unauthenticated" => ConsoleError::Unauthenticated,
@@ -59,7 +58,7 @@ impl ConsoleClient {
         Self { inner }
     }
 
-    async fn send(
+    pub(crate) async fn send(
         &self,
         method: reqwest::Method,
         path: String,
@@ -263,95 +262,6 @@ impl ConsoleClient {
             return Err(console_error_of(status, &body));
         }
         console_parse::parse_history(&body)
-    }
-
-    /// `GET /internal/console/admin/members`.
-    pub async fn admin_members(
-        &self,
-        member: &UserId,
-    ) -> Result<Vec<AdminMemberRow>, ConsoleError> {
-        self.admin_get(
-            member,
-            "/internal/console/admin/members",
-            console_parse::parse_admin_members,
-        )
-        .await
-    }
-
-    /// `GET /internal/console/admin/members/{id}`.
-    pub async fn admin_member(
-        &self,
-        member: &UserId,
-        user: &UserId,
-    ) -> Result<AdminMemberView, ConsoleError> {
-        self.admin_get(
-            member,
-            &format!("/internal/console/admin/members/{}", user.as_str()),
-            console_parse::parse_admin_member,
-        )
-        .await
-    }
-
-    /// `GET /internal/console/admin/fleet`.
-    pub async fn admin_fleet(
-        &self,
-        member: &UserId,
-        period: Period,
-    ) -> Result<AdminFleetView, ConsoleError> {
-        self.admin_get(
-            member,
-            &format!("/internal/console/admin/fleet?period={}", period.as_str()),
-            console_parse::parse_admin_fleet,
-        )
-        .await
-    }
-
-    /// `GET /internal/console/admin/teams`.
-    pub async fn admin_teams(&self, member: &UserId) -> Result<Vec<AdminTeamRow>, ConsoleError> {
-        self.admin_get(
-            member,
-            "/internal/console/admin/teams",
-            console_parse::parse_admin_teams,
-        )
-        .await
-    }
-
-    /// `GET /internal/console/admin/teams/{id}`.
-    pub async fn admin_team(
-        &self,
-        member: &UserId,
-        team: &ocp_kernel_accounts::TeamId,
-    ) -> Result<Option<AdminTeamView>, ConsoleError> {
-        let (status, body) = self
-            .send(
-                reqwest::Method::GET,
-                format!("/internal/console/admin/teams/{}", team.as_str()),
-                member,
-                None,
-            )
-            .await?;
-        if status == 404 {
-            return Ok(None);
-        }
-        if status != 200 {
-            return Err(console_error_of(status, &body));
-        }
-        console_parse::parse_admin_team(&body).map(Some)
-    }
-
-    async fn admin_get<T>(
-        &self,
-        member: &UserId,
-        path: &str,
-        parse: fn(&Value) -> Result<T, ConsoleError>,
-    ) -> Result<T, ConsoleError> {
-        let (status, body) = self
-            .send(reqwest::Method::GET, path.to_owned(), member, None)
-            .await?;
-        if status != 200 {
-            return Err(console_error_of(status, &body));
-        }
-        parse(&body)
     }
 }
 

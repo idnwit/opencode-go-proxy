@@ -11,8 +11,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use ocp_console_usecases::{
-    AdminFleetView, AdminMemberRow, AdminMemberView, AdminTeamRow, AdminTeamView, ConsoleError,
-    ConsoleIdentity, DashboardView, HistoryPage, Period, RequestFilters, TokenCreation, TokenRow,
+    AdminFleetView, AdminMemberRow, AdminMemberView, AdminPoolView, AdminTeamRow, AdminTeamView,
+    ConsoleError, ConsoleIdentity, DashboardView, HistoryPage, Period, RequestFilters,
+    TokenCreation, TokenRow,
 };
 use ocp_edge_api::{AdminRequest, AdminResponse, ProxyError};
 use ocp_internal_api::{
@@ -20,6 +21,8 @@ use ocp_internal_api::{
     ValidateResponse,
 };
 use ocp_kernel_accounts::{DownstreamKeyId, TeamId, TokenName, UserId};
+use ocp_kernel_keypool::KeyId;
+use ocp_kernel_quota::QuotaPolicy;
 
 use crate::error::AccountError;
 
@@ -105,6 +108,41 @@ op!(
     (ConsoleIdentity, TeamId),
     Result<Option<AdminTeamView>, ConsoleError>
 );
+op!(
+    AdminRevokeTokenOp,
+    (ConsoleIdentity, UserId, DownstreamKeyId),
+    Result<(), ConsoleError>
+);
+op!(
+    SetPrivatePolicyOp,
+    (ConsoleIdentity, UserId, Option<QuotaPolicy>),
+    Result<(), ConsoleError>
+);
+op!(
+    CreateTeamOp,
+    (ConsoleIdentity, String, QuotaPolicy),
+    Result<TeamId, ConsoleError>
+);
+op!(
+    TeamMembershipOp,
+    (ConsoleIdentity, TeamId, UserId),
+    Result<(), ConsoleError>
+);
+op!(
+    PoolViewOp,
+    ConsoleIdentity,
+    Result<AdminPoolView, ConsoleError>
+);
+op!(
+    AddPoolKeyOp,
+    (ConsoleIdentity, String),
+    Result<(), ConsoleError>
+);
+op!(
+    SetPoolKeyEnabledOp,
+    (ConsoleIdentity, KeyId, bool),
+    Result<(), ConsoleError>
+);
 
 /// Object-safe account-service operations: one erased closure per endpoint.
 pub struct AccountOps {
@@ -141,6 +179,22 @@ pub struct AccountOps {
     pub teams_list: TeamsListOp,
     /// Builds the admin team detail view.
     pub team_detail: TeamDetailOp,
+    /// Revokes one token of any member; admin only.
+    pub admin_revoke_token: AdminRevokeTokenOp,
+    /// Replaces a member's private quota policy; admin only.
+    pub set_private_policy: SetPrivatePolicyOp,
+    /// Creates one team; admin only.
+    pub create_team: CreateTeamOp,
+    /// Adds one member to a team; admin only.
+    pub add_team_member: TeamMembershipOp,
+    /// Removes one member from a team; admin only.
+    pub remove_team_member: TeamMembershipOp,
+    /// Builds the admin key-pool view from last-known sync state.
+    pub pool_view: PoolViewOp,
+    /// Stores one new upstream key; admin only. Propagates via sync.
+    pub add_pool_key: AddPoolKeyOp,
+    /// Applies operator enablement to one upstream key; admin only.
+    pub set_pool_key_enabled: SetPoolKeyEnabledOp,
 }
 
 /// Builds the type-erased account operations from a concrete
@@ -281,6 +335,82 @@ macro_rules! erase_account {
                 ::std::sync::Arc::new(move |(identity, team)| {
                     let core = ::std::sync::Arc::clone(&core);
                     Box::pin(async move { core.usecases.admin_team_detail(&identity, &team).await })
+                })
+            },
+            admin_revoke_token: {
+                let core = ::std::sync::Arc::clone(&core);
+                ::std::sync::Arc::new(move |(identity, user, token)| {
+                    let core = ::std::sync::Arc::clone(&core);
+                    Box::pin(async move {
+                        core.usecases
+                            .admin_revoke_token(&identity, &user, &token)
+                            .await
+                    })
+                })
+            },
+            set_private_policy: {
+                let core = ::std::sync::Arc::clone(&core);
+                ::std::sync::Arc::new(move |(identity, user, policy)| {
+                    let core = ::std::sync::Arc::clone(&core);
+                    Box::pin(async move {
+                        core.usecases
+                            .set_private_policy(&identity, &user, policy)
+                            .await
+                    })
+                })
+            },
+            create_team: {
+                let core = ::std::sync::Arc::clone(&core);
+                ::std::sync::Arc::new(move |(identity, name, policy)| {
+                    let core = ::std::sync::Arc::clone(&core);
+                    Box::pin(
+                        async move { core.usecases.create_team(&identity, name, policy).await },
+                    )
+                })
+            },
+            add_team_member: {
+                let core = ::std::sync::Arc::clone(&core);
+                ::std::sync::Arc::new(move |(identity, team, user)| {
+                    let core = ::std::sync::Arc::clone(&core);
+                    Box::pin(
+                        async move { core.usecases.add_team_member(&identity, &team, &user).await },
+                    )
+                })
+            },
+            remove_team_member: {
+                let core = ::std::sync::Arc::clone(&core);
+                ::std::sync::Arc::new(move |(identity, team, user)| {
+                    let core = ::std::sync::Arc::clone(&core);
+                    Box::pin(async move {
+                        core.usecases
+                            .remove_team_member(&identity, &team, &user)
+                            .await
+                    })
+                })
+            },
+            pool_view: {
+                let core = ::std::sync::Arc::clone(&core);
+                ::std::sync::Arc::new(move |identity| {
+                    let core = ::std::sync::Arc::clone(&core);
+                    Box::pin(async move { core.usecases.admin_pool(&identity).await })
+                })
+            },
+            add_pool_key: {
+                let core = ::std::sync::Arc::clone(&core);
+                ::std::sync::Arc::new(move |(identity, secret)| {
+                    let core = ::std::sync::Arc::clone(&core);
+                    Box::pin(async move { core.usecases.add_pool_key(&identity, &secret).await })
+                })
+            },
+            set_pool_key_enabled: {
+                let core = ::std::sync::Arc::clone(&core);
+                ::std::sync::Arc::new(move |(identity, key, enabled)| {
+                    let core = ::std::sync::Arc::clone(&core);
+                    Box::pin(async move {
+                        core.usecases
+                            .set_pool_key_enabled(&identity, &key, enabled)
+                            .await
+                    })
                 })
             },
         }

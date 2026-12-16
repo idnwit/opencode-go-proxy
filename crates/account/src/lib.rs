@@ -3,6 +3,7 @@
 
 mod admin;
 mod console;
+mod console_admin;
 mod console_json;
 mod core;
 mod error;

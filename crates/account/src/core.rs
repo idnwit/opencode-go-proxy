@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use ocp_console_usecases::{ConsoleError, ConsoleIdentity, ConsoleUseCases, NullPoolRuntime};
+use ocp_console_usecases::{ConsoleError, ConsoleIdentity, ConsoleUseCases};
 use ocp_edge_admin::AdminService;
 use ocp_internal_api::{
     PoolSyncRequest, PoolSyncResponse, UsageReportRequest, UsageReportResponse, ValidateRequest,
@@ -30,9 +30,9 @@ use crate::{report, sync, validate};
 /// inspector: the account service holds no live key pool, but it does own the
 /// last-known runtime state reported by sync. Mutations propagate to the
 /// proxy through the next sync round. The console use-case service runs with
-/// `NullUpstream` and `NullPoolRuntime`: the account service is
-/// provider-neutral, and console pool rendering from last-known sync state is
-/// wave-3 scope (see `console.rs` module docs).
+/// `NullUpstream` and the registry-backed pool runtime: the account service
+/// is provider-neutral, so the console pool page renders last-known sync
+/// state rather than polling an upstream (see `console.rs` module docs).
 pub struct AccountCore<S>
 where
     S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Clone + Send + Sync + 'static,
@@ -77,7 +77,9 @@ where
             NullUpstream,
             console_randomness,
             console_clock,
-            Box::new(NullPoolRuntime),
+            // The console pool screen renders last-known sync state; its
+            // mutations persist to storage and propagate on the next sync.
+            Box::new(RegistryPoolInspector::new(registry.clone())),
         ));
         let admin_randomness: ocp_edge_admin::RandomnessSource = {
             let randomness = Arc::clone(&randomness);

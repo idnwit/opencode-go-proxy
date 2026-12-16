@@ -3,16 +3,11 @@
 //! The three-service console binary holds no storage adapter and no business
 //! logic: identity verification stays local (Clerk JWT or dev-mode are
 //! provider concerns, not business state), and every business read crosses
-//! `/internal/console/` through [`ConsoleClient`]. Wave-4 scope per the
-//! rollout plan: member read paths, token mutations, login flows, and the
-//! admin read paths are thin. Still deferred — the closures return
-//! `ConsoleError::Backend` and the screens degrade to an error page:
-//!
-//! - admin mutations (member token revocation, policy edits, team
-//!   management) — no `/internal/console/` endpoints exist for them yet;
-//! - the admin key-pool screen — pool assembly from last-known sync state is
-//!   unfinished server-side (see the account service `console.rs` module
-//!   docs) and its endpoints do not exist.
+//! `/internal/console/` through [`ConsoleClient`]. Wave-5 scope: every
+//! console operation is thin — member reads and mutations, admin reads,
+//! admin mutations (policy edits, team management, token revocation), and
+//! the admin key-pool screen whose account-service side renders last-known
+//! sync state (`AdminPoolView.last_known`).
 //!
 //! First-sign-in provisioning crosses `POST /internal/console/provision`
 //! first with claim-derived identity and the verified organization-role
@@ -144,9 +139,17 @@ pub fn thin_console_ops(client: ConsoleClient, identity: ThinIdentity) -> Consol
                 Box::pin(async move { client.revoke_token(identity.user_id(), &token).await })
             })
         },
-        admin_revoke_token: Arc::new(move |_args| {
-            Box::pin(async move { Err(ConsoleError::Backend) })
-        }),
+        admin_revoke_token: {
+            let client = client.clone();
+            Arc::new(move |(identity, user, token)| {
+                let client = client.clone();
+                Box::pin(async move {
+                    client
+                        .admin_revoke_token(identity.user_id(), &user, &token)
+                        .await
+                })
+            })
+        },
         history: {
             let client = client.clone();
             Arc::new(move |(identity, filters, cursor, limit)| {
@@ -172,12 +175,50 @@ pub fn thin_console_ops(client: ConsoleClient, identity: ThinIdentity) -> Consol
                 Box::pin(async move { client.admin_member(identity.user_id(), &user).await })
             })
         },
-        set_private_policy: Arc::new(move |_args| {
-            Box::pin(async move { Err(ConsoleError::Backend) })
-        }),
-        create_team: Arc::new(move |_args| Box::pin(async move { Err(ConsoleError::Backend) })),
-        add_member: Arc::new(move |_args| Box::pin(async move { Err(ConsoleError::Backend) })),
-        remove_member: Arc::new(move |_args| Box::pin(async move { Err(ConsoleError::Backend) })),
+        set_private_policy: {
+            let client = client.clone();
+            Arc::new(move |(identity, user, policy)| {
+                let client = client.clone();
+                Box::pin(async move {
+                    client
+                        .admin_set_private_policy(identity.user_id(), &user, policy.as_ref())
+                        .await
+                })
+            })
+        },
+        create_team: {
+            let client = client.clone();
+            Arc::new(move |(identity, name, policy)| {
+                let client = client.clone();
+                Box::pin(async move {
+                    client
+                        .admin_create_team(identity.user_id(), &name, &policy)
+                        .await
+                })
+            })
+        },
+        add_member: {
+            let client = client.clone();
+            Arc::new(move |(identity, team, user)| {
+                let client = client.clone();
+                Box::pin(async move {
+                    client
+                        .admin_add_team_member(identity.user_id(), &team, &user)
+                        .await
+                })
+            })
+        },
+        remove_member: {
+            let client = client.clone();
+            Arc::new(move |(identity, team, user)| {
+                let client = client.clone();
+                Box::pin(async move {
+                    client
+                        .admin_remove_team_member(identity.user_id(), &team, &user)
+                        .await
+                })
+            })
+        },
         members_list: {
             let client = client.clone();
             Arc::new(move |identity| {
@@ -199,11 +240,33 @@ pub fn thin_console_ops(client: ConsoleClient, identity: ThinIdentity) -> Consol
                 Box::pin(async move { client.admin_team(identity.user_id(), &team).await })
             })
         },
-        pool_view: Arc::new(move |_args| Box::pin(async move { Err(ConsoleError::Backend) })),
-        add_pool_key: Arc::new(move |_args| Box::pin(async move { Err(ConsoleError::Backend) })),
-        set_pool_key_enabled: Arc::new(move |_args| {
-            Box::pin(async move { Err(ConsoleError::Backend) })
-        }),
+        pool_view: {
+            let client = client.clone();
+            Arc::new(move |identity| {
+                let client = client.clone();
+                Box::pin(async move { client.admin_pool(identity.user_id()).await })
+            })
+        },
+        add_pool_key: {
+            let client = client.clone();
+            Arc::new(move |(identity, secret)| {
+                let client = client.clone();
+                Box::pin(
+                    async move { client.admin_add_pool_key(identity.user_id(), &secret).await },
+                )
+            })
+        },
+        set_pool_key_enabled: {
+            let client = client.clone();
+            Arc::new(move |(identity, key, enabled)| {
+                let client = client.clone();
+                Box::pin(async move {
+                    client
+                        .admin_set_pool_key_enabled(identity.user_id(), &key, enabled)
+                        .await
+                })
+            })
+        },
         now_unix: Arc::new(now_unix_seconds),
     }
 }

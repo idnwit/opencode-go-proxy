@@ -3,7 +3,9 @@
 
 mod client;
 mod console;
+mod console_admin;
 mod console_parse;
+mod console_parse_pool;
 mod error;
 mod report;
 mod validate;
