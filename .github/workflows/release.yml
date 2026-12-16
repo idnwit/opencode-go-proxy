@@ -26,7 +26,7 @@ jobs:
         id: pkg
         run: echo "bin=$(echo ${{ github.ref_name }} | sed 's/-v[^-]*$//')" >> "$GITHUB_OUTPUT"
       - name: build x86_64
-        run: cargo build --release --locked --target x86_64-unknown-linux-musl --bin ${{ steps.pkg.outputs.bin }}
+        run: cross build --release --locked --target x86_64-unknown-linux-musl --bin ${{ steps.pkg.outputs.bin }}
       - name: build aarch64
         run: cross build --release --locked --target aarch64-unknown-linux-musl --bin ${{ steps.pkg.outputs.bin }}
       - name: package and upload
@@ -59,6 +59,7 @@ jobs:
         with:
           context: .
           target: ${{ steps.pkg.outputs.bin }}
+          build-args: BIN=opencode-go-${{ steps.pkg.outputs.bin }}
           platforms: linux/amd64, linux/arm64
           push: true
           tags: |
