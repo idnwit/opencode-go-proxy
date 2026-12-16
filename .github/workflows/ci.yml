@@ -25,7 +25,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.94.1
       - uses: Swatinem/rust-cache@v2
       - name: install brickie
-        run: cargo install --locked --git https://github.com/idnwit/brickie
+        run: cargo install --locked --git https://github.com/idnwit/brickie --bin brickie
       - name: measure and check
         run: |
           brickie check --measure --format short || echo "advisory only - unused interfaces shrink as implementations land"
