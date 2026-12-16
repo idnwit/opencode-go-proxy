@@ -25,14 +25,15 @@ jobs:
       - name: extract package
         id: pkg
         run: echo "bin=$(echo ${{ github.ref_name }} | sed 's/-v[^-]*$//')" >> "$GITHUB_OUTPUT"
+      # aarch64 binary builds are deferred: cross musl images ship a glibc
+      # too old for current rustc build scripts. aarch64 users run the
+      # multi-arch docker images instead.
       - name: build x86_64
         run: cross build --release --locked --target x86_64-unknown-linux-musl --bin ${{ steps.pkg.outputs.bin }}
-      - name: build aarch64
-        run: cross build --release --locked --target aarch64-unknown-linux-musl --bin ${{ steps.pkg.outputs.bin }}
       - name: package and upload
         run: |
           BIN=${{ steps.pkg.outputs.bin }}
-          for TARGET in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+          for TARGET in x86_64-unknown-linux-musl; do
             mkdir -p "dist/$TARGET"
             cp "target/$TARGET/release/$BIN" "dist/$TARGET/"
             tar -C "dist/$TARGET" -czf "dist/$BIN-${{ github.ref_name }}-$TARGET.tar.gz" "$BIN"
