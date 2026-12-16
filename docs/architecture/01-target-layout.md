@@ -83,3 +83,7 @@ The normative graph, exports, links, and complexity budgets live in `brickie.tom
 - TBD: Should upstream meter types and key-pool meter inputs share a vocabulary type, or is adapter mapping the correct anti-corruption boundary?
 - TBD: Does the machine admin API move to a separate listener or socket after the first deployment decision?
 - TBD: Which HTTP and SSR frameworks satisfy the ownership and streaming constraints without forcing toolkit types into feature contracts?
+
+## Deployment topology (resolved)
+
+Two binaries: the inference proxy (edge plus machine admin) and the console. They are separate processes; how the console reaches member and fleet data across the process boundary is the central design question of the console-binary wave — either member-facing endpoints on the proxy or a durable shared storage adapter. In-memory single-process composition remains the dev/test path.

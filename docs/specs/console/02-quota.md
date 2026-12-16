@@ -3,7 +3,7 @@
 Status: draft
 Owns: the quota model, per-member virtual quota composition, enforcement behavior, exhausted-quota experience
 
-Abstract: Quota is a multi-dimensional policy: a total token cap plus optional per-model caps. Admins configure policies once — privately per member, or per membership inside a team. A member's virtual quota is the sum of all their quota sources, dimension by dimension. Enforcement is a hard block at the proxy edge. Dollar figures are estimates and never enforced.
+Abstract: Quota is a multi-dimensional policy: a total token cap plus optional per-model caps. Admins configure policies once — privately per member, or per membership inside a team. A member's virtual quota is the sum of all their quota sources, dimension by dimension. Enforcement is a hard block at the proxy edge. Cost is the primary enforced dimension: it inherently weights input, output, and cached tokens by price. Token dimensions exist for hard ceilings, but operators should prefer cost.
 
 ## Quota policy
 
