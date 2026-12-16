@@ -844,6 +844,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ocp-internal-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ocp-kernel-accounts"
 version = "0.1.0"
 dependencies = [

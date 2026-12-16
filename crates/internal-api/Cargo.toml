@@ -1,0 +1,12 @@
+[package]
+name = "ocp-internal-api"
+publish = false
+version.workspace = true
+edition.workspace = true
+readme = "README.md"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
