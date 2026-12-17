@@ -27,8 +27,7 @@ fn test_router(storage: InMemoryStorage) -> axum::Router {
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| NOW);
     let randomness: Arc<dyn Fn() -> [u8; 32] + Send + Sync> = Arc::new(|| [7u8; 32]);
     let core = Arc::new(AccountCore::new(storage, randomness, clock));
-    let ops = ocp_account::erase_account!(core);
-    account_router(&config, ops)
+    account_router(&config, core)
 }
 
 async fn call(router: &axum::Router, request: Request<Body>) -> (StatusCode, Bytes) {

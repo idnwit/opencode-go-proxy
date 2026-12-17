@@ -1,9 +1,9 @@
 //! Account-service composition: config and the axum router factory.
 //!
 //! Not a binary — wave 4 wires binaries. The composition root owns adapter
-//! selection and erases a concrete [`crate::AccountCore`] through
-//! [`crate::erase_account!`]; this module owns how the erased surfaces
-//! combine into one router.
+//! selection and passes a concrete service implementing
+//! [`crate::AccountOperations`]; this module owns how the surfaces combine
+//! into one router.
 
 use std::sync::Arc;
 
@@ -11,9 +11,9 @@ use axum::Router;
 use axum::middleware;
 
 use crate::admin::admin_router;
-use crate::console::console_router;
+use crate::console_routes::console_router;
 use crate::internal::{ServiceAuth, internal_router, require_service_token};
-use crate::ops::AccountOps;
+use crate::ops::AccountOperations;
 use crate::token::ServiceToken;
 
 /// Injected randomness shared by every surface of the service.
@@ -95,25 +95,27 @@ impl AccountServiceConfig {
     }
 }
 
-/// Builds the account-service router over erased operations.
+/// Builds the account-service router over a concrete operation service.
 ///
 /// The proxy-facing and console-facing `/internal/` surfaces each sit behind
 /// their own service-pair token middleware. The `/admin/` surface keeps its
 /// own machine-key authentication and never accepts either service token.
-pub fn account_router(config: &AccountServiceConfig, ops: AccountOps) -> Router {
-    let ops = Arc::new(ops);
-    let internal = internal_router(Arc::clone(&ops)).layer(middleware::from_fn_with_state(
+pub fn account_router<A>(config: &AccountServiceConfig, ops: Arc<A>) -> Router
+where
+    A: AccountOperations + Send + Sync + 'static,
+{
+    let internal = internal_router::<A>(Arc::clone(&ops)).layer(middleware::from_fn_with_state(
         Arc::new(ServiceAuth {
             token: config.proxy_token().clone(),
         }),
         require_service_token,
     ));
-    let console = console_router(Arc::clone(&ops)).layer(middleware::from_fn_with_state(
+    let console = console_router::<A>(Arc::clone(&ops)).layer(middleware::from_fn_with_state(
         Arc::new(ServiceAuth {
             token: config.console_token().clone(),
         }),
         require_service_token,
     ));
-    let admin = admin_router(ops, config.admin_keys());
+    let admin = admin_router::<A>(ops, config.admin_keys());
     internal.merge(console).merge(admin)
 }

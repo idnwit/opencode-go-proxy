@@ -158,7 +158,7 @@ fn service(
     ocp_edge_forward::LocalValidate<InMemoryStorage>,
     ocp_edge_forward::StorageKeyMaterial<InMemoryStorage>,
 > {
-    let sink = ocp_edge_forward::spawn_usage_sink!(storage);
+    let sink = ocp_edge_forward::spawn_usage_sink(&storage);
     Forwarder::new(
         upstream,
         ocp_edge_forward::LocalValidate::new(Arc::clone(&storage)),
@@ -201,8 +201,7 @@ async fn unknown_token_yields_401_envelope() {
         seen_headers: Arc::new(Mutex::new(Vec::new())),
     };
     let fwd = Arc::new(service(upstream, Arc::clone(&storage)));
-    let open = ocp_edge_http::erase_inference!(fwd);
-    let url = spawn_server(inference_router(open)).await;
+    let url = spawn_server(inference_router(fwd)).await;
 
     let response = client()
         .post(format!("{url}/openai/v1/chat/completions"))
@@ -230,8 +229,7 @@ async fn missing_token_yields_401_without_service() {
         seen_headers: Arc::new(Mutex::new(Vec::new())),
     };
     let fwd = Arc::new(service(upstream, Arc::clone(&storage)));
-    let open = ocp_edge_http::erase_inference!(fwd);
-    let url = spawn_server(inference_router(open)).await;
+    let url = spawn_server(inference_router(fwd)).await;
     let response = client()
         .post(format!("{url}/openai/v1/chat/completions"))
         .body(chat_body())
@@ -255,8 +253,7 @@ async fn quota_exhaustion_yields_429_envelope() {
         seen_headers: Arc::new(Mutex::new(Vec::new())),
     };
     let fwd = Arc::new(service(upstream, Arc::clone(&storage)));
-    let open = ocp_edge_http::erase_inference!(fwd);
-    let url = spawn_server(inference_router(open)).await;
+    let url = spawn_server(inference_router(fwd)).await;
     let response = client()
         .post(format!("{url}/openai/v1/chat/completions"))
         .header("authorization", format!("Bearer {TOKEN}"))
@@ -282,8 +279,7 @@ async fn streaming_events_arrive_incrementally() {
         seen_headers: Arc::new(Mutex::new(Vec::new())),
     };
     let fwd = Arc::new(service(upstream, Arc::clone(&storage)));
-    let open = ocp_edge_http::erase_inference!(fwd);
-    let url = spawn_server(inference_router(open)).await;
+    let url = spawn_server(inference_router(fwd)).await;
 
     let mut response = client()
         .post(format!("{url}/openai/v1/chat/completions"))
@@ -320,8 +316,7 @@ async fn downstream_disconnect_aborts_upstream_exchange() {
         seen_headers: Arc::new(Mutex::new(Vec::new())),
     };
     let fwd = Arc::new(service(upstream, Arc::clone(&storage)));
-    let open = ocp_edge_http::erase_inference!(fwd);
-    let url = spawn_server(inference_router(open)).await;
+    let url = spawn_server(inference_router(fwd)).await;
 
     let mut response = client()
         .post(format!("{url}/openai/v1/chat/completions"))
@@ -358,8 +353,7 @@ async fn anthropic_messages_route_exists() {
         seen_headers: Arc::new(Mutex::new(Vec::new())),
     };
     let fwd = Arc::new(service(upstream, Arc::clone(&storage)));
-    let open = ocp_edge_http::erase_inference!(fwd);
-    let url = spawn_server(inference_router(open)).await;
+    let url = spawn_server(inference_router(fwd)).await;
     let mut response = client()
         .post(format!("{url}/anthropic/v1/messages"))
         .header("authorization", format!("Bearer {TOKEN}"))
@@ -392,8 +386,7 @@ async fn connection_nominated_request_headers_never_reach_upstream() {
         seen_headers: Arc::clone(&seen),
     };
     let fwd = Arc::new(service(upstream, Arc::clone(&storage)));
-    let open = ocp_edge_http::erase_inference!(fwd);
-    let url = spawn_server(inference_router(open)).await;
+    let url = spawn_server(inference_router(fwd)).await;
 
     let mut response = client()
         .post(format!("{url}/openai/v1/chat/completions"))

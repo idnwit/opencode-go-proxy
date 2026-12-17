@@ -3,8 +3,8 @@
 //! `docs/specs/console/01-identity.md` invariant: no console page renders for
 //! an unverified session. Every handler passes through [`authenticate`];
 //! identity comes only from the verified JWT, never from parameters.
-//! Handlers are non-generic over the erased [`ConsoleOps`] surface so axum
-//! can prove futures `Send` (see `ops.rs`).
+//! Handlers are generic over the static [`ConsoleOperations`] port, whose
+//! `+ Send` RPITIT methods let axum prove handler futures `Send`.
 
 use std::sync::Arc;
 
@@ -15,18 +15,18 @@ use ocp_console_usecases::{ConsoleIdentity, SessionToken, SessionVerdict};
 use ocp_kernel_accounts::Role;
 use sycamore::prelude::*;
 
-use crate::ops::ConsoleOps;
+use crate::ops::ConsoleOperations;
 use crate::shell::{MainColumn, Nav};
 use crate::ssr;
 use crate::{WebConfig, handlers, handlers_admin, handlers_pool, handlers_teams, shell};
 
 /// Console HTTP state shared by every handler.
-pub(crate) struct AppState {
-    pub(crate) ops: ConsoleOps,
+pub(crate) struct AppState<B: ConsoleOperations> {
+    pub(crate) ops: B,
     pub(crate) config: WebConfig,
 }
 
-pub(crate) type Shared = Arc<AppState>;
+pub(crate) type Shared<B> = Arc<AppState<B>>;
 
 /// Extracts the `__session` cookie value from headers.
 fn session_cookie(headers: &HeaderMap) -> Option<String> {
@@ -59,8 +59,8 @@ fn has_clerk_cookies(headers: &HeaderMap) -> bool {
 /// anything else unauthenticated goes to `/sign-in`. Token-auth is never
 /// accepted on console routes (`03-member-tokens.md` invariant): only the
 /// `__session` cookie is inspected.
-pub(crate) async fn authenticate(
-    state: &AppState,
+pub(crate) async fn authenticate<B: ConsoleOperations>(
+    state: &AppState<B>,
     headers: &HeaderMap,
     uri: &Uri,
 ) -> Result<ConsoleIdentity, Response> {
@@ -86,7 +86,9 @@ pub(crate) async fn authenticate(
     let outcome = match token {
         None => None,
         Some(cookie) => {
-            let verdict = (state.ops.verify)(SessionToken::new(cookie))
+            let verdict = state
+                .ops
+                .verify(SessionToken::new(cookie))
                 .await
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
             match verdict {
@@ -167,62 +169,68 @@ pub(crate) fn internal_error() -> Response {
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
-/// Builds the axum router for the console from erased operations.
-pub(crate) fn build(ops: ConsoleOps, config: WebConfig) -> axum::Router {
+/// Builds the axum router for the console over a concrete operations port.
+pub(crate) fn build<B: ConsoleOperations>(ops: B, config: WebConfig) -> axum::Router {
     use axum::routing::{delete, get, post};
     let state = Arc::new(AppState { ops, config });
     axum::Router::new()
-        .route("/", get(handlers::dashboard))
+        .route("/", get(handlers::dashboard::<B>))
         .route(
             "/tokens",
-            get(handlers::tokens_page).post(handlers::create_token),
+            get(handlers::tokens_page::<B>).post(handlers::create_token::<B>),
         )
-        .route("/tokens/new", get(handlers::token_form))
-        .route("/tokens/{id}", delete(handlers::revoke_token))
-        .route("/requests", get(handlers::requests_page))
-        .route("/requests/{id}", get(handlers::request_drawer))
-        .route("/admin/usage", get(handlers::admin_usage))
-        .route("/admin/members", get(handlers_admin::admin_members))
+        .route("/tokens/new", get(handlers::token_form::<B>))
+        .route("/tokens/{id}", delete(handlers::revoke_token::<B>))
+        .route("/requests", get(handlers::requests_page::<B>))
+        .route("/requests/{id}", get(handlers::request_drawer::<B>))
+        .route("/admin/usage", get(handlers::admin_usage::<B>))
+        .route("/admin/members", get(handlers_admin::admin_members::<B>))
         .route(
             "/admin/members/{id}",
-            get(handlers_admin::admin_member_detail),
+            get(handlers_admin::admin_member_detail::<B>),
         )
         .route(
             "/admin/members/{id}/quota",
-            post(handlers_admin::edit_quota),
+            post(handlers_admin::edit_quota::<B>),
         )
         .route(
             "/admin/members/{id}/tokens/{token}",
-            delete(handlers_admin::admin_revoke_token),
+            delete(handlers_admin::admin_revoke_token::<B>),
         )
         .route(
             "/admin/teams",
-            get(handlers_teams::admin_teams).post(handlers_teams::create_team),
+            get(handlers_teams::admin_teams::<B>).post(handlers_teams::create_team::<B>),
         )
-        .route("/admin/teams/new", get(handlers_teams::team_form))
-        .route("/admin/teams/{id}", get(handlers_teams::admin_team_detail))
+        .route("/admin/teams/new", get(handlers_teams::team_form::<B>))
+        .route(
+            "/admin/teams/{id}",
+            get(handlers_teams::admin_team_detail::<B>),
+        )
         .route(
             "/admin/teams/{id}/members",
-            post(handlers_teams::add_member),
+            post(handlers_teams::add_member::<B>),
         )
         .route(
             "/admin/teams/{id}/members/{user}",
-            delete(handlers_teams::remove_member),
+            delete(handlers_teams::remove_member::<B>),
         )
-        .route("/admin/pool", get(handlers_pool::admin_pool))
-        .route("/admin/pool/live", get(handlers_pool::admin_pool_live))
-        .route("/admin/pool/keys/new", get(handlers_pool::add_key_form))
-        .route("/admin/pool/keys", post(handlers_pool::add_key))
+        .route("/admin/pool", get(handlers_pool::admin_pool::<B>))
+        .route("/admin/pool/live", get(handlers_pool::admin_pool_live::<B>))
+        .route(
+            "/admin/pool/keys/new",
+            get(handlers_pool::add_key_form::<B>),
+        )
+        .route("/admin/pool/keys", post(handlers_pool::add_key::<B>))
         .route(
             "/admin/pool/keys/{id}/disable",
-            post(handlers_pool::disable_key),
+            post(handlers_pool::disable_key::<B>),
         )
         .route(
             "/admin/pool/keys/{id}/enable",
-            post(handlers_pool::enable_key),
+            post(handlers_pool::enable_key::<B>),
         )
-        .route("/sign-in", get(handlers::sign_in_page))
-        .route("/logout", post(handlers::logout))
+        .route("/sign-in", get(handlers::sign_in_page::<B>))
+        .route("/logout", post(handlers::logout::<B>))
         .route("/static/tokens.css", get(static_tokens_css))
         .route("/static/components.css", get(static_components_css))
         .with_state(state)

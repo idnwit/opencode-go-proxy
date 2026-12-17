@@ -22,6 +22,7 @@ mod tests;
 mod tokens;
 
 use std::fmt;
+use std::future::Future;
 
 use ocp_kernel_accounts::{DownstreamToken, PlaintextToken, Role, UserId};
 
@@ -169,13 +170,12 @@ pub enum SessionVerdict {
 }
 
 /// Clerk session verification port.
-#[allow(
-    async_fn_in_trait,
-    reason = "native async port traits are intentional workspace contracts"
-)]
 pub trait SessionVerifier {
     /// Verifies one session token and classifies the outcome.
-    async fn verify(&self, token: &SessionToken) -> Result<SessionVerdict, ConsoleError>;
+    fn verify(
+        &self,
+        token: &SessionToken,
+    ) -> impl Future<Output = Result<SessionVerdict, ConsoleError>> + Send;
 }
 
 /// Provisions the local member for one verified identity when missing.
@@ -247,15 +247,17 @@ where
 }
 
 /// Identity-provider directory port used for lazy provisioning and sign-out.
-#[allow(
-    async_fn_in_trait,
-    reason = "native async port traits are intentional workspace contracts"
-)]
 pub trait IdentityDirectory {
     /// Fetches profile data for a verified provider subject.
-    async fn profile(&self, subject: &str) -> Result<IdentityProfile, ConsoleError>;
+    fn profile(
+        &self,
+        subject: &str,
+    ) -> impl Future<Output = Result<IdentityProfile, ConsoleError>> + Send;
     /// Revokes one provider session during sign-out.
-    async fn revoke_session(&self, session_id: &str) -> Result<(), ConsoleError>;
+    fn revoke_session(
+        &self,
+        session_id: &str,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
 }
 
 /// The only response object that may carry token plaintext.

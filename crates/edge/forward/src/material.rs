@@ -8,6 +8,7 @@
 //! it. Key material is a secret: it never enters logs or error messages.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ocp_edge_api::ProxyError;
@@ -20,13 +21,9 @@ use crate::service::pool_exhausted;
 /// The returned map is keyed by upstream key id. Implementations never expose
 /// material in errors; an unreadable source fails as pool exhaustion because
 /// no key can authenticate without its material.
-#[allow(
-    async_fn_in_trait,
-    reason = "native async port traits are intentional workspace contracts"
-)]
 pub trait KeyMaterialPort {
     /// Returns the key id → plaintext material map for the live pool.
-    async fn secrets(&self) -> Result<HashMap<String, String>, ProxyError>;
+    fn secrets(&self) -> impl Future<Output = Result<HashMap<String, String>, ProxyError>> + Send;
 }
 
 /// In-process material adapter: reads upstream key records from storage.
@@ -43,7 +40,7 @@ impl<S> StorageKeyMaterial<S> {
 
 impl<S> KeyMaterialPort for StorageKeyMaterial<S>
 where
-    S: KeyPoolStore,
+    S: KeyPoolStore + Send + Sync,
 {
     async fn secrets(&self) -> Result<HashMap<String, String>, ProxyError> {
         let keys = self.storage.list_upstream_keys().await.map_err(|error| {
@@ -106,8 +103,8 @@ pub enum MaterialMode<L, R> {
 
 impl<L, R> KeyMaterialPort for MaterialMode<L, R>
 where
-    L: KeyMaterialPort,
-    R: KeyMaterialPort,
+    L: KeyMaterialPort + Send + Sync,
+    R: KeyMaterialPort + Send + Sync,
 {
     async fn secrets(&self) -> Result<HashMap<String, String>, ProxyError> {
         match self {

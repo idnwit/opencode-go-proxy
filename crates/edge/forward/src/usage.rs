@@ -11,6 +11,8 @@
 
 use std::sync::Arc;
 
+use ocp_storage_contract::UsageStore;
+
 use ocp_kernel_accounts::{DownstreamKeyId, UserId};
 use ocp_kernel_keypool::{KeyId, SessionId};
 use ocp_kernel_metering::{
@@ -22,9 +24,33 @@ use crate::{ClockFn, IdGenFn};
 
 /// Fire-and-forget usage-record sink injected by the composition root.
 ///
-/// Build it in concrete composition code — the `spawn_usage_sink!` macro
-/// covers the standard spawn-onto-the-current-runtime implementation.
+/// [`spawn_usage_sink`] covers the standard spawn-onto-the-current-runtime
+/// implementation over any storage adapter.
 pub type UsageSink = Arc<dyn Fn(UsageRecord) + Send + Sync>;
+
+/// Builds the standard usage sink that spawns each append on the current
+/// tokio runtime. The storage handle is borrowed and cloned per record.
+pub fn spawn_usage_sink<S>(storage: &Arc<S>) -> UsageSink
+where
+    S: UsageStore + Send + Sync + 'static,
+{
+    let storage = Arc::clone(storage);
+    Arc::new(move |record| {
+        let storage = Arc::clone(&storage);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                if let Err(error) = UsageStore::append_usage(&*storage, record).await {
+                    tracing::warn!(
+                        code = error.code(),
+                        "usage record append failed; dropping record"
+                    );
+                }
+            });
+        } else {
+            tracing::warn!("usage record dropped: no tokio runtime at finalization");
+        }
+    })
+}
 
 /// Facts needed to build exactly one record for one exchange.
 pub(crate) struct UsageFacts {

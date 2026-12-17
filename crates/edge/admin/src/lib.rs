@@ -23,7 +23,7 @@ use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
 
 impl<S> AdminHandler for AdminService<S>
 where
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore,
+    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Send + Sync,
 {
     /// Handles one authenticated machine admin request.
     ///

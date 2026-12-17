@@ -1,4 +1,4 @@
-//! Boundary contract tests that must not depend on forwarding: the erased
+//! Boundary contract tests that must not depend on forwarding: the
 //! exchange error surface and response-side hop-by-hop stripping, driven
 //! through a hand-rolled handler.
 
@@ -128,38 +128,11 @@ impl ocp_edge_api::InferenceHandler for BrokenHandler {
 }
 
 #[tokio::test]
-async fn erased_exchange_errors_surface_as_stream_failure_not_eof() {
-    let handler = Arc::new(BrokenHandler {
-        fail_mid_stream: true,
-    });
-    let open = ocp_edge_http::erase_inference!(handler);
-    let request = ocp_edge_api::InferenceRequest::new(
-        ocp_pipeline_core::ProtocolFamily::OpenAiChatCompletions,
-        "/openai/v1/chat/completions".to_owned(),
-        vec![],
-        chat_body().to_vec(),
-        ocp_edge_api::DownstreamCredential::new("x".to_owned()),
-        None,
-    )
-    .expect("request");
-    let exchange = open(request).await.expect("opens");
-    use futures_util::StreamExt;
-    let items: Vec<_> = exchange.into_stream().collect().await;
-    assert_eq!(items.len(), 2, "one chunk then one terminal error");
-    assert_eq!(items[0].as_ref().expect("chunk"), b"data: one\n\n");
-    assert!(
-        items[1].is_err(),
-        "exchange error surfaces as a stream error item, never silent EOF"
-    );
-}
-
-#[tokio::test]
 async fn response_side_strips_connection_nominated_headers() {
     let handler = Arc::new(BrokenHandler {
         fail_mid_stream: false,
     });
-    let open = ocp_edge_http::erase_inference!(handler);
-    let url = spawn_server(inference_router(open)).await;
+    let url = spawn_server(inference_router(handler)).await;
     let response = client()
         .post(format!("{url}/openai/v1/chat/completions"))
         .header("authorization", "Bearer anything")

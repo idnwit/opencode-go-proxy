@@ -1,7 +1,7 @@
 //! Machine-admin HTTP surface: `05-admin-api.md`, unchanged in shape and auth.
 //!
 //! The typed business logic is `ocp_edge_admin::AdminService`, reached through
-//! the erased admin operation; this module is the transport edge: static
+//! the operations port; this module is the transport edge: static
 //! machine-key bearer authentication in middleware, HTTP translated into
 //! `AdminRequest`, and the non-streaming `AdminResponse` written back.
 //! Machine keys only — never the inter-service token.
@@ -26,35 +26,41 @@ use ocp_edge_api::{
     AdminRequest, AdminResponse, DownstreamHeader, ErrorCode, ErrorEnvelope, ProxyError,
 };
 
-use crate::ops::AccountOps;
+use crate::ops::AccountOperations;
 use ocp_internal_api::constant_time_eq;
 
-/// Machine-admin router state: the erased operation plus static bearer keys.
-pub(crate) struct AdminState {
-    ops: Arc<AccountOps>,
+/// Machine-admin router state: the operation service plus static bearer keys.
+pub(crate) struct AdminState<A> {
+    ops: Arc<A>,
     keys: HashSet<String>,
 }
 
 /// Builds the machine-admin router guarded by static bearer authentication.
-pub(crate) fn admin_router(ops: Arc<AccountOps>, keys: &[String]) -> Router {
+pub(crate) fn admin_router<A>(ops: Arc<A>, keys: &[String]) -> Router
+where
+    A: AccountOperations + Send + Sync + 'static,
+{
     let state = Arc::new(AdminState {
         ops,
         keys: keys.iter().cloned().collect(),
     });
     Router::new()
-        .route("/admin/{*path}", any(handle_admin))
+        .route("/admin/{*path}", any(handle_admin::<A>))
         .route_layer(middleware::from_fn_with_state(
             Arc::clone(&state),
-            require_admin_key,
+            require_admin_key::<A>,
         ))
         .with_state(state)
 }
 
-async fn require_admin_key(
-    State(state): State<Arc<AdminState>>,
+async fn require_admin_key<A>(
+    State(state): State<Arc<AdminState<A>>>,
     request: Request,
     next: Next,
-) -> Response {
+) -> Response
+where
+    A: AccountOperations + Send + Sync + 'static,
+{
     if valid_bearer(request.headers(), &state.keys) {
         next.run(request).await
     } else {
@@ -93,13 +99,16 @@ fn admin_method(method: &axum::http::Method) -> ocp_edge_api::AdminMethod {
     }
 }
 
-async fn handle_admin(
-    State(state): State<Arc<AdminState>>,
+async fn handle_admin<A>(
+    State(state): State<Arc<AdminState<A>>>,
     method: axum::http::Method,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
-) -> Response<Body> {
+) -> Response<Body>
+where
+    A: AccountOperations + Send + Sync + 'static,
+{
     let mut path = uri.path().to_owned();
     if let Some(query) = uri.query() {
         path.push('?');
@@ -111,7 +120,7 @@ async fn handle_admin(
         pass_headers(&headers),
         body.to_vec(),
     );
-    match (state.ops.admin)(request).await {
+    match state.ops.admin(request).await {
         Ok(response) => admin_http_response(&response),
         Err(error) => proxy_error_response(error),
     }

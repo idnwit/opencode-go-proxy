@@ -108,7 +108,7 @@ pub async fn build(config: &AppConfig) -> Result<AppServices, AppError> {
             ocp_edge_forward::MaterialMode::Local(ocp_edge_forward::StorageKeyMaterial::new(
                 Arc::clone(&storage_arc),
             )),
-            ocp_edge_forward::spawn_usage_sink!(storage_arc),
+            ocp_edge_forward::spawn_usage_sink(&storage_arc),
             None,
         ),
         Some(account) => {
@@ -160,7 +160,6 @@ pub async fn build(config: &AppConfig) -> Result<AppServices, AppError> {
             first_sync,
         );
     }
-    let open = ocp_edge_http::erase_inference!(Arc::clone(&forwarder));
 
     let inspector = ForwardPoolInspector::new(Arc::clone(&forwarder));
     let admin: ProductionAdmin = AdminService::new(
@@ -171,12 +170,11 @@ pub async fn build(config: &AppConfig) -> Result<AppServices, AppError> {
     );
     let admin = Arc::new(admin);
 
-    let console_ops = build_console(config, storage, upstream, Arc::clone(&forwarder))?;
-    let console_config = copy_web_config(config.console_web())?;
-    let console_router = build_console_router(console_ops, console_config);
+    let console_router = build_console(config, storage, upstream, Arc::clone(&forwarder))?;
 
     let edge_config = copy_edge_config(config.edge_http())?;
-    let routes = inference_router(open).merge(admin_router(admin, config.admin_keys()));
+    let routes =
+        inference_router(Arc::clone(&forwarder)).merge(admin_router(admin, config.admin_keys()));
     let edge = HttpServer::new(edge_config, routes);
     Ok(AppServices::new(
         edge,
@@ -236,22 +234,23 @@ fn build_upstream(config: &AppConfig) -> Result<SharedUpstream, AppError> {
     Ok(SharedUpstream::new(client))
 }
 
-/// Builds the type-erased console operations, branching on the identity mode.
+/// Builds the console router, branching on the identity mode.
 ///
-/// Both branches erase at the construction site because the verifier type
-/// differs between modes; downstream routing only ever sees `ConsoleOps`.
+/// Each branch builds its concrete `ConsoleWeb` with the mode's verifier and
+/// hands it to the router, which returns one axum `Router`; no boxed service
+/// closure crosses the mode boundary.
 fn build_console(
     config: &AppConfig,
     storage: SharedStorage,
     upstream: SharedUpstream,
     forwarder: Arc<ProductionForwarder>,
-) -> Result<ocp_console_web::ConsoleOps, AppError> {
+) -> Result<Router, AppError> {
     let web_config = copy_web_config(config.console_web())?;
     match config.auth() {
         crate::config::ConsoleAuth::Clerk(source) => {
             let clerk_config = copy_clerk_config(source)?;
             let clerk = ClerkClient::new(clerk_config);
-            let web = Arc::new(ConsoleWeb::new(
+            let web = ConsoleWeb::new(
                 storage,
                 upstream,
                 clerk,
@@ -259,8 +258,11 @@ fn build_console(
                 Box::new(secure_random_bytes),
                 Box::new(now_unix_seconds),
                 Box::new(ForwardPoolInspector::new(forwarder)),
-            ));
-            Ok(ocp_console_web::erase_console!(web))
+            );
+            Ok(build_console_router(
+                web,
+                copy_web_config(config.console_web())?,
+            ))
         }
         crate::config::ConsoleAuth::Dev(dev) => {
             // `docs/specs/console/01-identity.md` dev-mode rule 2: the mode
@@ -271,7 +273,7 @@ fn build_console(
             );
             let dev_config = copy_dev_config(dev)?;
             let dev_auth = DevAuth::new(dev_config);
-            let web = Arc::new(ConsoleWeb::new(
+            let web = ConsoleWeb::new(
                 storage,
                 upstream,
                 dev_auth,
@@ -279,8 +281,11 @@ fn build_console(
                 Box::new(secure_random_bytes),
                 Box::new(now_unix_seconds),
                 Box::new(ForwardPoolInspector::new(forwarder)),
-            ));
-            Ok(ocp_console_web::erase_console!(web))
+            );
+            Ok(build_console_router(
+                web,
+                copy_web_config(config.console_web())?,
+            ))
         }
     }
 }

@@ -7,6 +7,8 @@
 //! envelope for proxy-generated failures. Any other path is axum's default
 //! `404`, which never contacts upstream (spec rule 2).
 
+use std::sync::Arc;
+
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, Response, StatusCode, Uri};
@@ -15,11 +17,10 @@ use axum::routing::{Router, post};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use ocp_edge_api::{
-    DownstreamCredential, DownstreamHeader, ErrorCode, ErrorEnvelope, InferenceRequest, ProxyError,
+    DownstreamCredential, DownstreamHeader, ErrorCode, ErrorEnvelope, InferenceExchange,
+    InferenceHandler, InferenceRequest, ProxyError,
 };
 use ocp_pipeline_core::ProtocolFamily;
-
-use crate::types::InferenceOpen;
 
 /// Transport-managed headers beyond the RFC 7230 §6.1 hop-by-hop list that
 /// never enter the pass-through set; they are recomputed per leg
@@ -47,17 +48,22 @@ fn nominations(headers: &HeaderMap) -> Vec<String> {
     )
 }
 
-/// Builds the inference router over the type-erased open operation.
+/// Builds the inference router over a concrete forwarding handler.
 ///
 /// The router merges cleanly: composition roots add admin routes with
 /// `Router::merge` before serving, keeping admin wiring out of this crate
-/// while the ownership of the admin service lands elsewhere.
-pub fn inference_router(open: InferenceOpen) -> Router {
+/// while the ownership of the admin service lands elsewhere. The handler
+/// stays concrete through routing; axum erases only its own state type.
+pub fn inference_router<H>(handler: Arc<H>) -> Router
+where
+    H: InferenceHandler + Send + Sync + 'static,
+    H::Exchange: InferenceExchange + Send + 'static,
+{
     Router::new()
-        .route("/anthropic/v1/messages", post(inference))
-        .route("/openai/v1/responses", post(inference))
-        .route("/openai/v1/chat/completions", post(inference))
-        .with_state(open)
+        .route("/anthropic/v1/messages", post(inference::<H>))
+        .route("/openai/v1/responses", post(inference::<H>))
+        .route("/openai/v1/chat/completions", post(inference::<H>))
+        .with_state(handler)
 }
 
 fn protocol_for(path: &str) -> Option<ProtocolFamily> {
@@ -69,12 +75,16 @@ fn protocol_for(path: &str) -> Option<ProtocolFamily> {
     }
 }
 
-async fn inference(
-    State(open): State<InferenceOpen>,
+async fn inference<H>(
+    State(handler): State<Arc<H>>,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
-) -> Response<Body> {
+) -> Response<Body>
+where
+    H: InferenceHandler + Send + Sync + 'static,
+    H::Exchange: InferenceExchange + Send + 'static,
+{
     let Some(protocol) = protocol_for(uri.path()) else {
         return proxy_error_response(ProxyError::new(
             ErrorCode::ValidationError,
@@ -107,7 +117,7 @@ async fn inference(
         Ok(request) => request,
         Err(error) => return proxy_error_response(error),
     };
-    match open(request).await {
+    match handler.open(request).await {
         Ok(exchange) => streaming_response(exchange),
         Err(error) => proxy_error_response(error),
     }
@@ -144,7 +154,15 @@ fn pass_through_headers(headers: &HeaderMap) -> Vec<DownstreamHeader> {
 /// Streams the exchange byte-identical with no full-response buffering: every
 /// upstream chunk becomes one body frame as it arrives
 /// (docs/specs/core/01-downstream-api.md streaming rule 1).
-fn streaming_response(exchange: crate::ErasedExchange) -> Response<Body> {
+///
+/// The stream owns the exchange: dropping the stream — downstream disconnect
+/// — drops the exchange and cancels upstream. Exchange errors surface as one
+/// terminal `Err` stream item, so the transport aborts the response body
+/// instead of presenting silent truncation as a clean EOF.
+fn streaming_response<E>(exchange: E) -> Response<Body>
+where
+    E: InferenceExchange + Send + 'static,
+{
     let head = exchange.head();
     let status = StatusCode::from_u16(head.status()).unwrap_or(StatusCode::BAD_GATEWAY);
     let nominated = ocp_edge_api::hop::connection_nominations(
@@ -168,12 +186,15 @@ fn streaming_response(exchange: crate::ErasedExchange) -> Response<Body> {
             builder = builder.header(name, value);
         }
     }
-    // Exchange failures reach the body stream as errors: hyper then aborts
-    // the response mid-body instead of terminating it cleanly, so downstream
-    // never mistakes truncation for a complete response.
-    let stream = exchange
-        .into_stream()
-        .map(|chunk| chunk.map(Bytes::from).map_err(axum::Error::new));
+    let stream = futures_util::stream::unfold(Some(exchange), |state: Option<E>| async move {
+        let mut exchange = state?;
+        match exchange.next_chunk().await {
+            Ok(Some(chunk)) => Some((Ok::<Vec<u8>, ProxyError>(chunk), Some(exchange))),
+            Ok(None) => None,
+            Err(error) => Some((Err(error), None)),
+        }
+    })
+    .map(|chunk| chunk.map(Bytes::from).map_err(axum::Error::new));
     builder
         .body(Body::from_stream(stream))
         .unwrap_or_else(|_| Response::new(Body::empty()))
@@ -197,4 +218,67 @@ fn proxy_error_response(error: ProxyError) -> Response<Body> {
         b"{\"type\":\"error\",\"error\":{\"type\":\"Error\",\"message\":\"internal\"}}".to_vec()
     });
     (status, [("content-type", "application/json")], body).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use futures_util::StreamExt;
+    use ocp_edge_api::InferenceResponseHead;
+
+    use super::*;
+
+    struct FailingExchange {
+        head: InferenceResponseHead,
+        chunks: VecDeque<Vec<u8>>,
+        yielded_error: bool,
+    }
+
+    impl InferenceExchange for FailingExchange {
+        fn head(&self) -> &InferenceResponseHead {
+            &self.head
+        }
+
+        async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, ProxyError> {
+            if let Some(chunk) = self.chunks.pop_front() {
+                return Ok(Some(chunk));
+            }
+            if self.yielded_error {
+                return Ok(None);
+            }
+            self.yielded_error = true;
+            Err(ProxyError::new(
+                ErrorCode::UpstreamUnreachableError,
+                "stream broke mid-body",
+            ))
+        }
+
+        async fn cancel(self) -> Result<(), ProxyError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn exchange_errors_surface_as_stream_failure_not_eof() {
+        let exchange = FailingExchange {
+            head: InferenceResponseHead::new(200, vec![]),
+            chunks: VecDeque::from([b"data: one\n\n".to_vec()]),
+            yielded_error: false,
+        };
+        let frames: Vec<_> = streaming_response(exchange)
+            .into_body()
+            .into_data_stream()
+            .collect()
+            .await;
+        assert_eq!(frames.len(), 2, "one chunk then one terminal error");
+        assert_eq!(
+            frames[0].as_ref().expect("chunk").as_ref(),
+            b"data: one\n\n"
+        );
+        assert!(
+            frames[1].is_err(),
+            "exchange error surfaces as a stream error item, never silent EOF"
+        );
+    }
 }

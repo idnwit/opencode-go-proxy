@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 use std::fmt;
+use std::future::Future;
 
 /// A provider credential used only for upstream authentication.
 pub struct UpstreamCredential {
@@ -220,42 +221,38 @@ impl ModelCatalog {
 }
 
 /// One live upstream response body exchange.
-#[allow(
-    async_fn_in_trait,
-    reason = "native async port traits are intentional workspace contracts"
-)]
 pub trait UpstreamExchange {
     /// Reads the next upstream body chunk in order.
-    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, UpstreamError>;
+    fn next_chunk(&mut self)
+    -> impl Future<Output = Result<Option<Vec<u8>>, UpstreamError>> + Send;
 
     /// Cancels the upstream response stream.
-    async fn cancel(self) -> Result<(), UpstreamError>;
+    fn cancel(self) -> impl Future<Output = Result<(), UpstreamError>> + Send;
 }
 
 /// Provider-neutral upstream client port.
-#[allow(
-    async_fn_in_trait,
-    reason = "native async port traits are intentional workspace contracts"
-)]
 pub trait UpstreamClient {
     /// The live exchange type returned by this client.
     type Exchange: UpstreamExchange;
 
     /// Opens one pass-through inference exchange.
-    async fn open_exchange(
+    fn open_exchange(
         &self,
         request: UpstreamRequest,
         credential: &UpstreamCredential,
-    ) -> Result<(UpstreamResponseHead, Self::Exchange), UpstreamError>;
+    ) -> impl Future<Output = Result<(UpstreamResponseHead, Self::Exchange), UpstreamError>> + Send;
 
     /// Reads the provider model catalog.
-    async fn model_catalog(
+    fn model_catalog(
         &self,
         credential: &UpstreamCredential,
-    ) -> Result<ModelCatalog, UpstreamError>;
+    ) -> impl Future<Output = Result<ModelCatalog, UpstreamError>> + Send;
 
     /// Reads provider quota meters for one credential.
-    async fn usage(&self, credential: &UpstreamCredential) -> Result<UpstreamUsage, UpstreamError>;
+    fn usage(
+        &self,
+        credential: &UpstreamCredential,
+    ) -> impl Future<Output = Result<UpstreamUsage, UpstreamError>> + Send;
 }
 
 /// Upstream transport and provider error classes; never secret-bearing.

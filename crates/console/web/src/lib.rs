@@ -7,6 +7,7 @@ mod handlers_admin;
 mod handlers_pool;
 mod handlers_teams;
 mod ops;
+mod ops_web;
 #[cfg(test)]
 mod page_tests;
 mod pages;
@@ -21,7 +22,7 @@ mod tests;
 #[cfg(test)]
 mod testsupport;
 
-pub use ops::{ConsoleOps, OpFuture};
+pub use ops::ConsoleOperations;
 
 use ocp_console_usecases::{ConsoleUseCases, IdentityDirectory, PoolRuntime, SessionVerifier};
 use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
@@ -142,17 +143,21 @@ where
     }
 }
 
-/// Builds the axum router from erased console operations; exposed for
-/// in-process testing.
+/// Builds the axum router over a concrete [`ConsoleOperations`] service;
+/// exposed for in-process testing.
 ///
-/// Composition roots erase a concrete [`ConsoleWeb`] through
-/// [`crate::erase_console!`] and pass the result here.
-pub fn console_router(ops: ConsoleOps, config: WebConfig) -> axum::Router {
+/// Composition roots pass a concrete [`ConsoleWeb`] or a split-binary
+/// operations service directly; axum state erases only the router state
+/// type, never the service's futures.
+pub fn console_router<B: ConsoleOperations>(ops: B, config: WebConfig) -> axum::Router {
     routes::build(ops, config)
 }
 
 /// Serves server-rendered console HTTP until shutdown.
-pub async fn serve_console(ops: ConsoleOps, config: WebConfig) -> Result<(), WebError> {
+pub async fn serve_console<B: ConsoleOperations>(
+    ops: B,
+    config: WebConfig,
+) -> Result<(), WebError> {
     let bind = config.bind().to_owned();
     let router = console_router(ops, config);
     let listener = tokio::net::TcpListener::bind(&bind)
