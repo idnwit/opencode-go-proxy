@@ -1,0 +1,20 @@
+[package]
+name = "ocp-storage-sqlite"
+publish = false
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ocp-kernel-accounts = { path = "../../../crates/kernel/accounts" }
+ocp-kernel-keypool = { path = "../../../crates/kernel/keypool" }
+ocp-kernel-metering = { path = "../../../crates/kernel/metering" }
+ocp-kernel-quota = { path = "../../../crates/kernel/quota" }
+ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
+ocp-storage-contract = { path = "../../../crates/storage/contract" }
+toasty = { version = "=0.7.0", features = ["sqlite"] }
+toasty-driver-sqlite = "=0.7.0"
+tokio = { version = "1.41", features = ["fs"] }
+
+[dev-dependencies]
+tokio = { version = "1.41", features = ["macros", "rt-multi-thread"] }

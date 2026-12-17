@@ -6,7 +6,8 @@ Chooses adapters, wires capabilities, and exposes the runnable application.
 
 The composition root selects these v1 adapters:
 
-- `InMemoryStorage` for account, quota, usage, and upstream-key persistence.
+- `SqliteStorage` for durable account-service persistence; `OCP_ACCOUNT_DB_PATH` selects the file, default `ocp-account.sqlite`.
+- `InMemoryStorage` for single-process dev/test composition; state resets on restart.
 - `OpenCodeGoClient` for the upstream provider.
 - `ClerkClient` for console identity.
 - Axum transports for inference, machine admin, and the server-rendered console.
@@ -25,7 +26,7 @@ Configuration is environment-driven. Unknown environment variables are ignored.
 | `OCP_CONSOLE_BIND` | no | `127.0.0.1:8081` | console listener |
 | `OCP_PUBLIC_BASE_URL` | no | `http://127.0.0.1:8081` | public console origin for redirects |
 | `OCP_UPSTREAM_BASE_URL` | no | `https://opencode.ai/inference/go` | opencode-go service base URL |
-| `OCP_UPSTREAM_KEYS` | yes | — | comma-separated upstream key material |
+| `OCP_UPSTREAM_KEYS` | yes | — | comma-separated upstream key material, positional `boot-key-N` seeding |
 | `OCP_ADMIN_KEYS` | yes | — | comma-separated machine-admin bearer keys |
 | `OCP_CLERK_FRONTEND_API` | yes unless dev auth | — | Clerk frontend API; JWKS is derived below it |
 | `OCP_CLERK_BACKEND_API` | yes | — | Clerk backend API base URL |
@@ -41,6 +42,9 @@ Upstream keys must have the `oc_sk_` prefix followed by at least 16 alphanumeric
 Service URLs require HTTPS, except loopback HTTP for local development and tests.
 The Clerk sign-in URL may carry its redirect query parameters.
 Secret values never appear in `Debug` output or error messages.
+The account binary also reads `OCP_ACCOUNT_BIND` and `OCP_ACCOUNT_DB_PATH`; empty or directory database paths fail config validation.
+Account boot seeding is positional and never destructive: entry `N` maps to reserved id `boot-key-N`, re-seeding preserves enablement and disable cause, removing an entry leaves its stored key intact, and the whole plan validates before one atomic batch write. Duplicate entries, reordering, or a secret stored under another id fail closed with no mutation.
+Operators disable or change keys through the admin or console API, never by removing env entries.
 
 ## Quick start
 
@@ -74,3 +78,7 @@ Use [`build`] to inspect the wired routers without serving them.
 - Three-process split smoke uses distinct pair tokens across the full console-to-inference-to-usage loop.
 - Split smoke: an admin quota edit through the thin console UI turns inference to 429; console pool add/disable persists on the account service and propagates to the proxy within the sync interval.
 - Thin ops forward every admin mutation and the last-known pool view through the console client and map typed error bodies fail-closed.
+- Account binary config defaults `OCP_ACCOUNT_DB_PATH` to `ocp-account.sqlite`, trims custom paths, and rejects empty, whitespace, and directory paths.
+- Account binary persists members, admin-added keys, and disabled key state across reopening the same SQLite file; re-seeding preserves disabled boot keys and disable causes.
+- Boot key seeding is positional: removed env keys stay stored, duplicate or reordered entries fail seeding closed without mutating records, and insertion plus removal plans validate atomically.
+- Split smoke uses a temporary SQLite database and leaves no repository database files.

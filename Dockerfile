@@ -3,7 +3,7 @@
 #   docker build --target account  -t ocp-account .
 #   docker build --target console  -t ocp-console .
 
-FROM --platform=$BUILDPLATFORM rust:1.94.1-bookworm AS chef
+FROM --platform=$BUILDPLATFORM rust:1.95.0-bookworm AS chef
 WORKDIR /app
 RUN cargo install cargo-chef --locked --version 0.1.71
 COPY . .
@@ -30,6 +30,11 @@ COPY --from=builder /app/bin /usr/local/bin/opencode-go-proxy
 ENTRYPOINT ["opencode-go-proxy"]
 
 FROM base AS account
+USER root
+RUN mkdir -p /data && chown 10001:10001 /data
+USER ocp
+ENV OCP_ACCOUNT_DB_PATH=/data/account.sqlite
+VOLUME ["/data"]
 COPY --from=builder /app/bin /usr/local/bin/opencode-go-account
 ENTRYPOINT ["opencode-go-account"]
 

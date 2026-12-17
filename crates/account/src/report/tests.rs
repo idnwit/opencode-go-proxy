@@ -144,3 +144,51 @@ async fn failed_append_does_not_poison_retry() {
         .unwrap();
     assert_eq!(records.len(), 1, "case=duplicate-after-success-noop");
 }
+
+#[tokio::test]
+async fn duplicate_after_dedupe_reset_is_success_noop_and_stores_once() {
+    let storage = InMemoryStorage::new();
+    report(&storage, &ReportDedupe::new(), &wire_record("ur-restart"))
+        .await
+        .unwrap();
+    // Simulates a service restart: the in-memory fast path is empty while the
+    // durable store still holds the record. Storage conflict is a no-op.
+    report(&storage, &ReportDedupe::new(), &wire_record("ur-restart"))
+        .await
+        .unwrap();
+    let records = storage
+        .member_usage(&UserId::new("user-1"), 10)
+        .await
+        .unwrap();
+    assert_eq!(records.len(), 1, "case=stored-once");
+}
+
+/// Storage wrapper that always reports a conflict on append.
+struct ConflictUsageStore;
+
+impl UsageStore for ConflictUsageStore {
+    async fn append_usage(&self, _record: UsageRecord) -> Result<(), StorageError> {
+        Err(StorageError::Conflict)
+    }
+
+    async fn query_usage(&self, _query: &UsageQuery) -> Result<Vec<UsageAggregate>, StorageError> {
+        Ok(Vec::new())
+    }
+
+    async fn member_usage(
+        &self,
+        _user: &UserId,
+        _limit: usize,
+    ) -> Result<Vec<UsageRecord>, StorageError> {
+        Ok(Vec::new())
+    }
+}
+
+#[tokio::test]
+async fn storage_conflict_is_idempotent_success() {
+    let storage = ConflictUsageStore;
+    let dedupe = ReportDedupe::new();
+    report(&storage, &dedupe, &wire_record("ur-conflict"))
+        .await
+        .expect("conflict means the record is already stored");
+}

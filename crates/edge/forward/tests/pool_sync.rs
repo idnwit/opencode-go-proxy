@@ -321,6 +321,48 @@ async fn clear_invalid_credential_signal_recovers_runtime_report() {
     );
 }
 
+#[tokio::test]
+async fn manual_disable_overrides_local_invalid_credential_latch() {
+    let storage = seed_storage(Some(1_000_000)).await;
+    let mut pool = KeyPool::new(vec![KeyId::new("key-a"), KeyId::new("key-b")]);
+    let session = SessionId::new("s");
+    let first = pool.select(&session, now_secs()).expect("select");
+    pool.failover(
+        &session,
+        first.key_id(),
+        FailureKind::InvalidCredential,
+        now_secs(),
+    )
+    .expect("failover");
+    let latched = first.key_id().clone();
+    let other = if latched.as_str() == "key-a" {
+        "key-b"
+    } else {
+        "key-a"
+    };
+    let service = forwarder(FakeUpstream::new(vec![]), storage, pool);
+    let authoritative = [
+        authoritative(latched.as_str(), false, Some(DisableCauseWire::Manual)),
+        authoritative(other, true, None),
+    ];
+    service.apply_pool_sync(&authoritative, now_secs());
+    let statuses = service.pool_statuses(now_secs());
+    let status = statuses
+        .iter()
+        .find(|s| s.key_id() == &latched)
+        .expect("latched key");
+    assert_eq!(
+        status.lifecycle(),
+        KeyLifecycle::Disabled,
+        "case=stays-disabled"
+    );
+    assert_eq!(
+        status.disabled_reason(),
+        Some(DisableReason::Manual),
+        "case=manual-replaces-local-invalid"
+    );
+}
+
 // ---- runtime report conversion ----
 
 #[tokio::test]

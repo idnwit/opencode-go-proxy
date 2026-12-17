@@ -1,0 +1,296 @@
+use ocp_kernel_accounts::{Team, TeamId, TeamMembership, UserId};
+use ocp_kernel_quota::QuotaPolicy;
+use ocp_storage_contract::{QuotaStore, StorageError};
+
+use crate::{
+    SqliteStorage, codec,
+    error::map_error,
+    models::{MembershipRow, PrivatePolicyRow, TeamRow},
+};
+
+pub(crate) async fn upsert_policy_row(
+    executor: &mut dyn toasty::Executor,
+    user_id: &str,
+    encoded: String,
+) -> Result<(), StorageError> {
+    let existing = PrivatePolicyRow::filter_by_user_id(user_id)
+        .first()
+        .exec(executor)
+        .await
+        .map_err(map_error)?;
+    match existing {
+        Some(mut row) => {
+            row.update()
+                .policy(encoded)
+                .exec(executor)
+                .await
+                .map_err(map_error)?;
+        }
+        None => {
+            PrivatePolicyRow::create()
+                .user_id(user_id)
+                .policy(encoded)
+                .exec(executor)
+                .await
+                .map_err(map_error)?;
+        }
+    }
+    Ok(())
+}
+
+fn team_from_row(row: TeamRow) -> Result<Team, StorageError> {
+    let policy = codec::decode_policy(&row.policy)?;
+    Team::new(TeamId::new(row.id), row.name, policy, row.created_at_unix)
+        .map_err(|_| StorageError::Unavailable)
+}
+
+fn membership_from_row(row: MembershipRow) -> TeamMembership {
+    TeamMembership::new(
+        TeamId::new(row.team_id),
+        UserId::new(row.user_id),
+        row.created_at_unix,
+    )
+}
+
+impl QuotaStore for SqliteStorage {
+    async fn private_policy(&self, user: &UserId) -> Result<Option<QuotaPolicy>, StorageError> {
+        let mut db = self.db();
+        let row = PrivatePolicyRow::filter_by_user_id(user.as_str())
+            .first()
+            .exec(&mut db)
+            .await
+            .map_err(map_error)?;
+        row.map(|row| codec::decode_policy(&row.policy)).transpose()
+    }
+
+    async fn set_private_policy(
+        &self,
+        user: &UserId,
+        policy: Option<QuotaPolicy>,
+    ) -> Result<(), StorageError> {
+        let mut db = self.db();
+        let Some(policy) = policy else {
+            PrivatePolicyRow::filter_by_user_id(user.as_str())
+                .delete()
+                .exec(&mut db)
+                .await
+                .map_err(map_error)?;
+            return Ok(());
+        };
+        let mut tx = db.transaction().await.map_err(map_error)?;
+        upsert_policy_row(&mut tx, user.as_str(), codec::encode_policy(&policy)).await?;
+        tx.commit().await.map_err(map_error)?;
+        Ok(())
+    }
+
+    async fn team_policies_for_member(
+        &self,
+        user: &UserId,
+    ) -> Result<Vec<QuotaPolicy>, StorageError> {
+        let mut db = self.db();
+        let mut teams = TeamRow::all().exec(&mut db).await.map_err(map_error)?;
+        teams.sort_by(|left, right| left.id.cmp(&right.id));
+        let memberships = MembershipRow::all()
+            .exec(&mut db)
+            .await
+            .map_err(map_error)?;
+        teams
+            .into_iter()
+            .filter(|team| {
+                memberships.iter().any(|membership| {
+                    membership.user_id == user.as_str() && membership.team_id == team.id
+                })
+            })
+            .map(|team| codec::decode_policy(&team.policy))
+            .collect()
+    }
+
+    async fn upsert_team(&self, team: &Team) -> Result<(), StorageError> {
+        let encoded = codec::encode_policy(team.policy());
+        let mut db = self.db();
+        let mut tx = db.transaction().await.map_err(map_error)?;
+        let duplicate = TeamRow::filter_by_name(team.name())
+            .first()
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        if let Some(existing) = duplicate
+            && existing.id != team.id().as_str()
+        {
+            return Err(StorageError::Conflict);
+        }
+        let existing = TeamRow::filter_by_id(team.id().as_str())
+            .first()
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        match existing {
+            Some(mut row) => {
+                row.update()
+                    .name(team.name())
+                    .policy(encoded)
+                    .created_at_unix(team.created_at_unix())
+                    .exec(&mut tx)
+                    .await
+                    .map_err(map_error)?;
+            }
+            None => {
+                TeamRow::create()
+                    .id(team.id().as_str())
+                    .name(team.name())
+                    .policy(encoded)
+                    .created_at_unix(team.created_at_unix())
+                    .exec(&mut tx)
+                    .await
+                    .map_err(map_error)?;
+            }
+        }
+        tx.commit().await.map_err(map_error)?;
+        Ok(())
+    }
+
+    async fn find_team(&self, id: &TeamId) -> Result<Option<Team>, StorageError> {
+        let mut db = self.db();
+        let row = TeamRow::filter_by_id(id.as_str())
+            .first()
+            .exec(&mut db)
+            .await
+            .map_err(map_error)?;
+        row.map(team_from_row).transpose()
+    }
+
+    async fn list_teams(&self) -> Result<Vec<Team>, StorageError> {
+        let mut db = self.db();
+        let mut rows = TeamRow::all().exec(&mut db).await.map_err(map_error)?;
+        rows.sort_by(|left, right| left.id.cmp(&right.id));
+        rows.into_iter().map(team_from_row).collect()
+    }
+
+    async fn upsert_membership(&self, membership: &TeamMembership) -> Result<(), StorageError> {
+        let mut db = self.db();
+        let mut tx = db.transaction().await.map_err(map_error)?;
+        let existing = MembershipRow::filter_by_team_id_and_user_id(
+            membership.team_id().as_str(),
+            membership.user_id().as_str(),
+        )
+        .first()
+        .exec(&mut tx)
+        .await
+        .map_err(map_error)?;
+        match existing {
+            Some(mut row) => {
+                row.update()
+                    .created_at_unix(membership.created_at_unix())
+                    .exec(&mut tx)
+                    .await
+                    .map_err(map_error)?;
+            }
+            None => {
+                MembershipRow::create()
+                    .team_id(membership.team_id().as_str())
+                    .user_id(membership.user_id().as_str())
+                    .created_at_unix(membership.created_at_unix())
+                    .exec(&mut tx)
+                    .await
+                    .map_err(map_error)?;
+            }
+        }
+        tx.commit().await.map_err(map_error)?;
+        Ok(())
+    }
+
+    async fn remove_membership(&self, team: &TeamId, user: &UserId) -> Result<(), StorageError> {
+        let mut db = self.db();
+        let mut tx = db.transaction().await.map_err(map_error)?;
+        let existing = MembershipRow::filter_by_team_id_and_user_id(team.as_str(), user.as_str())
+            .first()
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        if existing.is_none() {
+            return Err(StorageError::NotFound);
+        }
+        MembershipRow::filter_by_team_id_and_user_id(team.as_str(), user.as_str())
+            .delete()
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        tx.commit().await.map_err(map_error)?;
+        Ok(())
+    }
+
+    async fn memberships_for_member(
+        &self,
+        user: &UserId,
+    ) -> Result<Vec<TeamMembership>, StorageError> {
+        let mut db = self.db();
+        let mut rows: Vec<MembershipRow> = MembershipRow::all()
+            .exec(&mut db)
+            .await
+            .map_err(map_error)?
+            .into_iter()
+            .filter(|row| row.user_id == user.as_str())
+            .collect();
+        rows.sort_by(|left, right| {
+            left.team_id
+                .cmp(&right.team_id)
+                .then_with(|| left.user_id.cmp(&right.user_id))
+        });
+        Ok(rows.into_iter().map(membership_from_row).collect())
+    }
+
+    async fn memberships_for_team(
+        &self,
+        team: &TeamId,
+    ) -> Result<Vec<TeamMembership>, StorageError> {
+        let mut db = self.db();
+        let mut rows: Vec<MembershipRow> = MembershipRow::all()
+            .exec(&mut db)
+            .await
+            .map_err(map_error)?
+            .into_iter()
+            .filter(|row| row.team_id == team.as_str())
+            .collect();
+        rows.sort_by(|left, right| {
+            left.user_id
+                .cmp(&right.user_id)
+                .then_with(|| left.team_id.cmp(&right.team_id))
+        });
+        Ok(rows.into_iter().map(membership_from_row).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ocp_kernel_accounts::Team;
+    use ocp_storage_contract::{QuotaStore, StorageError};
+
+    #[tokio::test]
+    async fn corrupt_team_row_fails_closed_as_unavailable() {
+        let storage = SqliteStorage::in_memory().await.expect("schema");
+        let team = Team::new(
+            TeamId::new("red"),
+            "Red Team".to_owned(),
+            QuotaPolicy::empty(),
+            1_000,
+        )
+        .expect("valid team");
+        storage.upsert_team(&team).await.expect("seed team");
+        let mut db = storage.db();
+        toasty::sql::query("UPDATE teams SET name = '' WHERE id = 'red'")
+            .exec(&mut db)
+            .await
+            .expect("corrupt team");
+        let found = storage.find_team(&TeamId::new("red")).await;
+        assert!(
+            matches!(found, Err(StorageError::Unavailable)),
+            "case=corrupt_team_find"
+        );
+        let listed = storage.list_teams().await;
+        assert!(
+            matches!(listed, Err(StorageError::Unavailable)),
+            "case=corrupt_team_list"
+        );
+    }
+}

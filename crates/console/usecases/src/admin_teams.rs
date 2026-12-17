@@ -37,7 +37,10 @@ where
     storage
         .upsert_team(&team)
         .await
-        .map_err(|_| ConsoleError::Backend)?;
+        .map_err(|error| match error {
+            ocp_storage_contract::StorageError::Conflict => ConsoleError::Conflict,
+            _ => ConsoleError::Backend,
+        })?;
     Ok(id)
 }
 

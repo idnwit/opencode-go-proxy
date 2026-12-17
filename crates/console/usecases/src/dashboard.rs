@@ -267,11 +267,10 @@ fn model_breakdown(rows: &[ocp_storage_contract::UsageAggregate]) -> Vec<ModelRo
         .iter()
         .map(|row| {
             let tokens = row.input_tokens() + row.output_tokens() + row.cache_read_tokens();
-            let share = if total_tokens == 0 {
-                0
-            } else {
-                u8::try_from((tokens.saturating_mul(100) / total_tokens).min(100)).unwrap_or(100)
-            };
+            let share = tokens
+                .saturating_mul(100)
+                .checked_div(total_tokens)
+                .map_or(0, |value| u8::try_from(value.min(100)).unwrap_or(100));
             ModelRow {
                 model: row.group().to_owned(),
                 requests: row.requests(),
@@ -281,7 +280,7 @@ fn model_breakdown(rows: &[ocp_storage_contract::UsageAggregate]) -> Vec<ModelRo
             }
         })
         .collect();
-    models.sort_by(|a, b| b.tokens.cmp(&a.tokens));
+    models.sort_by_key(|row| std::cmp::Reverse(row.tokens));
     models
 }
 
@@ -343,15 +342,14 @@ where
     let mut rows: Vec<(String, u8)> = by_token
         .into_iter()
         .map(|(name, tokens)| {
-            let share = if total == 0 {
-                0
-            } else {
-                u8::try_from((tokens.saturating_mul(100) / total).min(100)).unwrap_or(100)
-            };
+            let share = tokens
+                .saturating_mul(100)
+                .checked_div(total)
+                .map_or(0, |value| u8::try_from(value.min(100)).unwrap_or(100));
             (name, share)
         })
         .collect();
-    rows.sort_by(|a, b| b.1.cmp(&a.1));
+    rows.sort_by_key(|row| std::cmp::Reverse(row.1));
     rows.truncate(5);
     rows
 }

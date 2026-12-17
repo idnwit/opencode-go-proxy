@@ -10,6 +10,10 @@
 //! the usage. No composition touches another's storage: the only shared
 //! truth is the wire.
 
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use axum::Router;
 use ocp_app::{
     AccountBinConfig, ConsoleBinConfig, ProxyBinConfig, build_account, build_console, build_proxy,
@@ -34,6 +38,43 @@ const DEV_EMAIL: &str = "dev@example.com";
 const UPSTREAM_SECRET: &str = "oc_sk_splitsmokekey00001";
 const CONSOLE_ADDED_SECRET: &str = "oc_sk_consoleaddedkey0002";
 
+static TEMP_DB_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Unique temporary SQLite path removed best-effort when dropped.
+struct TempDb {
+    path: PathBuf,
+}
+
+impl TempDb {
+    fn new(tag: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let seq = TEMP_DB_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let name = format!("ocp-{tag}-{}-{nanos}-{seq}.sqlite", std::process::id());
+        Self {
+            path: std::env::temp_dir().join(name),
+        }
+    }
+
+    fn path(&self) -> String {
+        self.path.to_string_lossy().into_owned()
+    }
+}
+
+impl Drop for TempDb {
+    fn drop(&mut self) {
+        // Best-effort cleanup: a failed removal leaves only a file in the
+        // operating system temp directory, never in the repository.
+        let _ = std::fs::remove_file(&self.path);
+        let sidecar_wal = format!("{}-wal", self.path.display());
+        let sidecar_shm = format!("{}-shm", self.path.display());
+        let _ = std::fs::remove_file(sidecar_wal);
+        let _ = std::fs::remove_file(sidecar_shm);
+    }
+}
+
 async fn spawn(router: Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -54,9 +95,10 @@ fn pairs(entries: &[(&str, &str)]) -> Vec<(String, String)> {
 
 /// Boots the account-service composition exactly as `opencode-go-account`
 /// does, serving on an ephemeral loopback port.
-async fn boot_account() -> String {
+async fn boot_account(db_path: &str) -> String {
     let config = AccountBinConfig::from_pairs(pairs(&[
         ("OCP_ACCOUNT_BIND", "127.0.0.1:0"),
+        ("OCP_ACCOUNT_DB_PATH", db_path),
         ("OCP_SERVICE_TOKEN_PROXY", SERVICE_TOKEN_PROXY),
         ("OCP_SERVICE_TOKEN_CONSOLE", SERVICE_TOKEN_CONSOLE),
         ("OCP_ADMIN_KEYS", ADMIN_KEY),
@@ -105,7 +147,8 @@ async fn three_service_split_proves_the_full_loop() {
         (CONSOLE_ADDED_SECRET.to_owned(), Behavior::Valid),
     ])
     .await;
-    let account = boot_account().await;
+    let account_db = TempDb::new("split-smoke");
+    let account = boot_account(&account_db.path()).await;
     let proxy = boot_proxy(&account, fake.url()).await;
     let console = boot_console(&account).await;
     let client = reqwest::Client::new();

@@ -157,6 +157,10 @@ impl KeyPoolStore for SharedStorage {
         self.inner.upsert_upstream_key(key).await
     }
 
+    async fn upsert_upstream_keys(&self, keys: &[StoredUpstreamKey]) -> Result<(), StorageError> {
+        self.inner.upsert_upstream_keys(keys).await
+    }
+
     async fn set_upstream_key_enabled(
         &self,
         id: &KeyId,
@@ -165,6 +169,16 @@ impl KeyPoolStore for SharedStorage {
     ) -> Result<(), StorageError> {
         self.inner
             .set_upstream_key_enabled(id, enabled, now_unix)
+            .await
+    }
+
+    async fn latch_invalid_credential(
+        &self,
+        id: &KeyId,
+        observed_at_unix: u64,
+    ) -> Result<(), StorageError> {
+        self.inner
+            .latch_invalid_credential(id, observed_at_unix)
             .await
     }
 }

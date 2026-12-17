@@ -1,4 +1,4 @@
-exports = ["contract", "inmem"]
+exports = ["contract", "inmem", "sqlite"]
 [[brick]]
 name = "contract"
 members = ["path:contract/"]
@@ -11,3 +11,9 @@ name = "inmem"
 members = ["path:inmem/"]
 tags = ["adapter"]
 desc = "In-memory storage adapter for bootstrap and contract tests"
+
+[[brick]]
+name = "sqlite"
+members = ["path:sqlite/"]
+tags = ["adapter"]
+desc = "Durable SQLite storage adapter for accounts, usage, quota, and upstream keys"

@@ -1,94 +1,16 @@
 #![doc = include_str!("../README.md")]
 
-use std::fmt;
 use std::future::Future;
 
 use ocp_kernel_accounts::{
     DownstreamKeyId, DownstreamToken, Member, Team, TeamId, TeamMembership, TokenHash, UserId,
 };
-use ocp_kernel_keypool::KeyId;
 use ocp_kernel_metering::UsageRecord;
 use ocp_kernel_quota::QuotaPolicy;
 
-/// Stored upstream key material, visible only inside the persistence boundary.
-pub struct UpstreamKeySecret {
-    value: String,
-}
+mod keypool;
 
-impl UpstreamKeySecret {
-    /// Creates a redacting stored-secret wrapper.
-    pub fn new(value: String) -> Self {
-        Self { value }
-    }
-
-    /// Returns key material only for construction of the matching upstream client credential.
-    pub fn expose(&self) -> &str {
-        &self.value
-    }
-}
-
-impl fmt::Debug for UpstreamKeySecret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("UpstreamKeySecret(<redacted>)")
-    }
-}
-
-/// Persistent upstream-key configuration; runtime cooldown state is not persisted.
-pub struct StoredUpstreamKey {
-    id: KeyId,
-    secret: UpstreamKeySecret,
-    enabled: bool,
-    created_at_unix: u64,
-    last_enabled_at_unix: u64,
-}
-
-impl StoredUpstreamKey {
-    /// Creates a stored upstream-key record.
-    ///
-    /// A record created enabled treats creation as its initial enablement;
-    /// a record created disabled has never been enabled (`0`).
-    pub fn new(id: KeyId, secret: UpstreamKeySecret, enabled: bool, created_at_unix: u64) -> Self {
-        Self {
-            id,
-            secret,
-            enabled,
-            created_at_unix,
-            last_enabled_at_unix: if enabled { created_at_unix } else { 0 },
-        }
-    }
-
-    /// Overrides the last-enablement instant when copying an existing record.
-    pub fn with_last_enabled_at_unix(mut self, instant: u64) -> Self {
-        self.last_enabled_at_unix = instant;
-        self
-    }
-
-    /// Returns the opaque key id.
-    pub fn id(&self) -> &KeyId {
-        &self.id
-    }
-    /// Returns the stored credential.
-    pub fn secret(&self) -> &UpstreamKeySecret {
-        &self.secret
-    }
-    /// Returns operator enablement.
-    pub fn enabled(&self) -> bool {
-        self.enabled
-    }
-    /// Returns creation time.
-    pub fn created_at_unix(&self) -> u64 {
-        self.created_at_unix
-    }
-    /// Returns the most recent instant at which the key became enabled.
-    ///
-    /// Zero means the key has never been enabled. Disable operations do not
-    /// overwrite this instant: invalid-credential latch recovery compares a
-    /// proxy failure observation against the last *re-enable*, not against
-    /// any later disable.
-    pub fn last_enabled_at_unix(&self) -> u64 {
-        self.last_enabled_at_unix
-    }
-}
+pub use keypool::{KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
 
 /// Usage aggregation dimension.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -113,13 +35,20 @@ pub struct UsageQuery {
 
 impl UsageQuery {
     /// Creates a validated usage query.
+    ///
+    /// Bounds above `i64::MAX` are rejected as unreachable: the durable
+    /// SQLite adapter binds timestamps as signed 64-bit integers, so accepting
+    /// them would make adapters disagree.
     pub fn new(
         user_id: Option<UserId>,
         from_unix_ms: u64,
         to_unix_ms: u64,
         group: UsageGroup,
     ) -> Result<Self, StorageError> {
-        if from_unix_ms >= to_unix_ms {
+        if from_unix_ms >= to_unix_ms
+            || from_unix_ms > i64::MAX as u64
+            || to_unix_ms > i64::MAX as u64
+        {
             return Err(StorageError::InvalidInput);
         }
         Ok(Self {
@@ -263,7 +192,12 @@ pub trait AccountStore {
 
 /// Append-only usage persistence port.
 pub trait UsageStore {
-    /// Appends exactly one immutable usage record.
+    /// Appends one immutable usage record.
+    ///
+    /// Record ids are unique: appending an already-stored record id returns
+    /// [`StorageError::Conflict`] and stores nothing. This makes retried
+    /// delivery idempotent across restarts and concurrent appends. Bounded
+    /// in-memory retention may evict ids; `TBD:` bounded dedupe horizon.
     fn append_usage(
         &self,
         record: UsageRecord,
@@ -302,6 +236,10 @@ pub trait QuotaStore {
         user: &UserId,
     ) -> impl Future<Output = Result<Vec<QuotaPolicy>, StorageError>> + Send;
     /// Creates or replaces a team and its allocation policy.
+    ///
+    /// Team names are unique: an upsert whose name is held by another team
+    /// fails with [`StorageError::Conflict`], atomically with no mutation.
+    /// Re-upserting a team while keeping its own name succeeds.
     fn upsert_team(&self, team: &Team) -> impl Future<Output = Result<(), StorageError>> + Send;
     /// Reads one team by id.
     fn find_team(
@@ -331,36 +269,6 @@ pub trait QuotaStore {
         &self,
         team: &TeamId,
     ) -> impl Future<Output = Result<Vec<TeamMembership>, StorageError>> + Send;
-}
-
-/// Upstream-key persistence port.
-pub trait KeyPoolStore {
-    /// Lists configured upstream keys in deterministic order.
-    fn list_upstream_keys(
-        &self,
-    ) -> impl Future<Output = Result<Vec<StoredUpstreamKey>, StorageError>> + Send;
-    /// Creates or replaces one upstream key record.
-    ///
-    /// Key material is unique across the pool: storing a secret already held
-    /// under a different id fails with [`StorageError::Conflict`], atomically
-    /// with the write. Re-upserting the same id replaces the record, keeping
-    /// seeding and retries idempotent.
-    fn upsert_upstream_key(
-        &self,
-        key: &StoredUpstreamKey,
-    ) -> impl Future<Output = Result<(), StorageError>> + Send;
-    /// Sets operator-controlled key enablement.
-    ///
-    /// `now_unix` is the mutation instant supplied by the calling service.
-    /// When `enabled` is true it becomes the record's last-enablement
-    /// instant; disable operations preserve the prior instant so recovery
-    /// logic can compare failures against the last re-enable.
-    fn set_upstream_key_enabled(
-        &self,
-        id: &KeyId,
-        enabled: bool,
-        now_unix: u64,
-    ) -> impl Future<Output = Result<(), StorageError>> + Send;
 }
 
 /// Backend-independent storage failures.

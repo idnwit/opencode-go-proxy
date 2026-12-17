@@ -4,19 +4,15 @@
 //! at-least-once with bounded retry; the account service deduplicates by
 //! record id, giving effectively-once records.
 //!
-//! Dedupe decision (documented, operator-visible): v1 deduplicates through
-//! an in-memory bounded set of recently seen record ids inside this service.
-//! Ids enter the set only after the storage append succeeds, so a failed
-//! append never poisons the retry that could still deliver the record. The
-//! window is large compared with the retry budget, so retried delivery
-//! deduplicates correctly in practice, but a service restart or an extremely
-//! delayed retry beyond the window could double-append. The check and append
-//! are also not one atomic storage operation, so two concurrently in-flight
-//! first deliveries of the same id can both append; the durable answer is a
-//! storage-level unique constraint on record id — a storage-contract
-//! extension deferred to the wave that lands a persistent adapter, because
-//! the in-memory bootstrap adapter cannot express atomic insert-if-absent
-//! through the current `UsageStore` port.
+//! Dedupe design: storage enforces record-id uniqueness atomically
+//! (`UsageStore::append_usage`: an already-stored id returns
+//! `StorageError::Conflict` and stores nothing). That is the durable answer:
+//! duplicate delivery is idempotent across restarts, dedupe-window eviction,
+//! and concurrent deliveries. `ReportDedupe` remains an in-memory bounded
+//! fast path that avoids storage round-trips for recent duplicates; ids enter
+//! it only after append success or conflict, so a failed append never poisons
+//! a later retry. A `Conflict` response means the record is already stored,
+//! so ingestion treats it as an idempotent success no-op.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Mutex;
@@ -26,7 +22,7 @@ use ocp_kernel_accounts::{DownstreamKeyId, UserId};
 use ocp_kernel_keypool::{KeyId, SessionId};
 use ocp_kernel_metering::{Attribution, MicroUsd, UsageRecord, UsageRecordId, UsageStatus};
 use ocp_pipeline_core::ProtocolFamily;
-use ocp_storage_contract::UsageStore;
+use ocp_storage_contract::{StorageError, UsageStore};
 
 use crate::error::AccountError;
 
@@ -105,9 +101,14 @@ where
         return Ok(UsageReportResponse::default());
     }
     let record = map_record(wire)?;
-    storage.append_usage(record).await?;
-    // Mark only after success: if mapping or storage fails, the proxy's
-    // bounded retry must get another chance to append the record.
+    match storage.append_usage(record).await {
+        Ok(()) => {}
+        // Already durably stored: duplicate delivery is success, not failure.
+        Err(StorageError::Conflict) => {}
+        Err(error) => return Err(error.into()),
+    }
+    // Mark only after success or conflict: a failed append never reaches
+    // this point, so the proxy's bounded retry gets another chance.
     dedupe.insert(wire.id());
     Ok(UsageReportResponse::default())
 }

@@ -50,7 +50,17 @@ impl QuotaStore for InMemoryStorage {
 
     async fn upsert_team(&self, team: &Team) -> Result<(), StorageError> {
         let copy = rebuild::team(team)?;
-        self.write()?.teams.insert(copy.id().clone(), copy);
+        let mut state = self.write()?;
+        // Team names are unique across the store; the check and write share
+        // one critical section so concurrent upserts cannot both succeed.
+        let duplicate_name = state
+            .teams
+            .values()
+            .any(|existing| existing.id() != copy.id() && existing.name() == copy.name());
+        if duplicate_name {
+            return Err(StorageError::Conflict);
+        }
+        state.teams.insert(copy.id().clone(), copy);
         Ok(())
     }
 
