@@ -132,7 +132,7 @@ where
 
 impl<E> InferenceExchange for ForwardExchange<E>
 where
-    E: UpstreamExchange,
+    E: UpstreamExchange + Send,
 {
     fn head(&self) -> &InferenceResponseHead {
         &self.head

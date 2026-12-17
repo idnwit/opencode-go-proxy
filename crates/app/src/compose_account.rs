@@ -171,13 +171,12 @@ pub async fn build_account(config: &AccountBinConfig) -> Result<AccountServices,
     let clock: ocp_account::ClockSource = Arc::new(now_unix_seconds);
     let core = AccountCore::new(storage.clone(), randomness, clock)
         .with_bootstrap_admins(config.bootstrap_admin_emails.clone());
-    let ops = ocp_account::erase_account!(Arc::new(core));
     let service_config = AccountServiceConfig::new_pair(
         config.proxy_token.clone(),
         config.console_token.clone(),
         config.admin_keys.clone(),
     );
-    let router = account_router(&service_config, ops);
+    let router = account_router(&service_config, Arc::new(core));
     Ok(AccountServices {
         router,
         storage,

@@ -27,7 +27,7 @@ fn forwarder(
     storage: Arc<InMemoryStorage>,
     keypool: KeyPool,
 ) -> Forwarder<FakeUpstream, LocalValidate<InMemoryStorage>, StorageKeyMaterial<InMemoryStorage>> {
-    let sink = ocp_edge_forward::spawn_usage_sink!(storage);
+    let sink = ocp_edge_forward::spawn_usage_sink(&storage);
     Forwarder::new(
         upstream,
         LocalValidate::new(Arc::clone(&storage)),

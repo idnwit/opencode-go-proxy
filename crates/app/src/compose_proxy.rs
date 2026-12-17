@@ -221,13 +221,12 @@ pub async fn build_proxy(config: &ProxyBinConfig) -> Result<ProxyServices, AppEr
         config.meter_poll_interval_secs,
         first_sync_rx,
     );
-    let open = ocp_edge_http::erase_inference!(Arc::clone(&forwarder));
     let edge_config = HttpConfig::new(config.edge_bind.clone())
         .map_err(|_| AppError::Config("invalid edge bind"))?;
     // Inference endpoints only: `04-three-service.md` crate impact — the
     // machine admin surface leaves the proxy edge entirely and lives on the
     // account service in the split composition.
-    let edge = HttpServer::new(edge_config, inference_router(open));
+    let edge = HttpServer::new(edge_config, inference_router(Arc::clone(&forwarder)));
     Ok(ProxyServices {
         edge,
         bind: config.edge_bind.clone(),

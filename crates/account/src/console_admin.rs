@@ -22,37 +22,43 @@ use serde::Deserialize;
 
 use crate::console::{console_failure, resolve_identity};
 use crate::console_json;
-use crate::ops::AccountOps;
+use crate::ops::AccountOperations;
 
 /// Builds the admin mutation and pool routes; merged into the console
-/// router before the shared `Arc<AccountOps>` state is attached.
-pub(crate) fn admin_router() -> Router<Arc<AccountOps>> {
+/// router before the shared `Arc<A>` state is attached.
+pub(crate) fn admin_router<A>() -> Router<Arc<A>>
+where
+    A: AccountOperations + Send + Sync + 'static,
+{
     Router::new()
         .route(
             "/internal/console/admin/members/{id}/policy",
-            axum::routing::put(handle_set_private_policy),
+            axum::routing::put(handle_set_private_policy::<A>),
         )
         .route(
             "/internal/console/admin/members/{id}/tokens/{token}",
-            delete(handle_admin_revoke_token),
+            delete(handle_admin_revoke_token::<A>),
         )
-        .route("/internal/console/admin/teams", post(handle_team_create))
+        .route(
+            "/internal/console/admin/teams",
+            post(handle_team_create::<A>),
+        )
         .route(
             "/internal/console/admin/teams/{id}/members",
-            post(handle_team_add_member),
+            post(handle_team_add_member::<A>),
         )
         .route(
             "/internal/console/admin/teams/{id}/members/{user}",
-            delete(handle_team_remove_member),
+            delete(handle_team_remove_member::<A>),
         )
-        .route("/internal/console/admin/pool", get(handle_pool_view))
+        .route("/internal/console/admin/pool", get(handle_pool_view::<A>))
         .route(
             "/internal/console/admin/pool/keys",
-            post(handle_pool_add_key),
+            post(handle_pool_add_key::<A>),
         )
         .route(
             "/internal/console/admin/pool/keys/{id}/enabled",
-            post(handle_pool_set_enabled),
+            post(handle_pool_set_enabled::<A>),
         )
 }
 
@@ -73,13 +79,16 @@ where
     serde_json::Value::deserialize(deserializer).map(Some)
 }
 
-async fn handle_set_private_policy(
-    State(ops): State<Arc<AccountOps>>,
+async fn handle_set_private_policy<A>(
+    State(ops): State<Arc<A>>,
     headers: axum::http::HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<PolicyBody>,
-) -> Response {
-    let identity = match resolve_identity(&ops, &headers).await {
+) -> Response
+where
+    A: AccountOperations + Send + Sync + 'static,
+{
+    let identity = match resolve_identity(ops.as_ref(), &headers).await {
         Ok(identity) => identity,
         Err(error) => return console_failure(&error),
     };
@@ -93,22 +102,31 @@ async fn handle_set_private_policy(
             Err(error) => return console_failure(&error),
         },
     };
-    match (ops.set_private_policy)((identity, UserId::new(id), policy)).await {
+    match ops
+        .set_private_policy(identity, UserId::new(id), policy)
+        .await
+    {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => console_failure(&error),
     }
 }
 
-async fn handle_admin_revoke_token(
-    State(ops): State<Arc<AccountOps>>,
+async fn handle_admin_revoke_token<A>(
+    State(ops): State<Arc<A>>,
     headers: axum::http::HeaderMap,
     Path((id, token)): Path<(String, String)>,
-) -> Response {
-    let identity = match resolve_identity(&ops, &headers).await {
+) -> Response
+where
+    A: AccountOperations + Send + Sync + 'static,
+{
+    let identity = match resolve_identity(ops.as_ref(), &headers).await {
         Ok(identity) => identity,
         Err(error) => return console_failure(&error),
     };
-    match (ops.admin_revoke_token)((identity, UserId::new(id), DownstreamKeyId::new(token))).await {
+    match ops
+        .admin_revoke_token(identity, UserId::new(id), DownstreamKeyId::new(token))
+        .await
+    {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => console_failure(&error),
     }
@@ -120,12 +138,15 @@ struct CreateTeamBody {
     policy: serde_json::Value,
 }
 
-async fn handle_team_create(
-    State(ops): State<Arc<AccountOps>>,
+async fn handle_team_create<A>(
+    State(ops): State<Arc<A>>,
     headers: axum::http::HeaderMap,
     Json(body): Json<CreateTeamBody>,
-) -> Response {
-    let identity = match resolve_identity(&ops, &headers).await {
+) -> Response
+where
+    A: AccountOperations + Send + Sync + 'static,
+{
+    let identity = match resolve_identity(ops.as_ref(), &headers).await {
         Ok(identity) => identity,
         Err(error) => return console_failure(&error),
     };
@@ -133,7 +154,7 @@ async fn handle_team_create(
         Ok(policy) => policy,
         Err(error) => return console_failure(&error),
     };
-    match (ops.create_team)((identity, body.name, policy)).await {
+    match ops.create_team(identity, body.name, policy).await {
         Ok(team_id) => Json(serde_json::json!({ "team_id": team_id.as_str() })).into_response(),
         Err(error) => console_failure(&error),
     }
@@ -144,46 +165,58 @@ struct MemberBody {
     user_id: String,
 }
 
-async fn handle_team_add_member(
-    State(ops): State<Arc<AccountOps>>,
+async fn handle_team_add_member<A>(
+    State(ops): State<Arc<A>>,
     headers: axum::http::HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<MemberBody>,
-) -> Response {
-    let identity = match resolve_identity(&ops, &headers).await {
+) -> Response
+where
+    A: AccountOperations + Send + Sync + 'static,
+{
+    let identity = match resolve_identity(ops.as_ref(), &headers).await {
         Ok(identity) => identity,
         Err(error) => return console_failure(&error),
     };
-    match (ops.add_team_member)((identity, TeamId::new(id), UserId::new(body.user_id))).await {
+    match ops
+        .add_team_member(identity, TeamId::new(id), UserId::new(body.user_id))
+        .await
+    {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => console_failure(&error),
     }
 }
 
-async fn handle_team_remove_member(
-    State(ops): State<Arc<AccountOps>>,
+async fn handle_team_remove_member<A>(
+    State(ops): State<Arc<A>>,
     headers: axum::http::HeaderMap,
     Path((id, user)): Path<(String, String)>,
-) -> Response {
-    let identity = match resolve_identity(&ops, &headers).await {
+) -> Response
+where
+    A: AccountOperations + Send + Sync + 'static,
+{
+    let identity = match resolve_identity(ops.as_ref(), &headers).await {
         Ok(identity) => identity,
         Err(error) => return console_failure(&error),
     };
-    match (ops.remove_team_member)((identity, TeamId::new(id), UserId::new(user))).await {
+    match ops
+        .remove_team_member(identity, TeamId::new(id), UserId::new(user))
+        .await
+    {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => console_failure(&error),
     }
 }
 
-async fn handle_pool_view(
-    State(ops): State<Arc<AccountOps>>,
-    headers: axum::http::HeaderMap,
-) -> Response {
-    let identity = match resolve_identity(&ops, &headers).await {
+async fn handle_pool_view<A>(State(ops): State<Arc<A>>, headers: axum::http::HeaderMap) -> Response
+where
+    A: AccountOperations + Send + Sync + 'static,
+{
+    let identity = match resolve_identity(ops.as_ref(), &headers).await {
         Ok(identity) => identity,
         Err(error) => return console_failure(&error),
     };
-    match (ops.pool_view)(identity).await {
+    match ops.pool_view(identity).await {
         Ok(view) => Json(console_json::admin_pool_json(&view)).into_response(),
         Err(error) => console_failure(&error),
     }
@@ -196,16 +229,19 @@ struct AddKeyBody {
     key: String,
 }
 
-async fn handle_pool_add_key(
-    State(ops): State<Arc<AccountOps>>,
+async fn handle_pool_add_key<A>(
+    State(ops): State<Arc<A>>,
     headers: axum::http::HeaderMap,
     Json(body): Json<AddKeyBody>,
-) -> Response {
-    let identity = match resolve_identity(&ops, &headers).await {
+) -> Response
+where
+    A: AccountOperations + Send + Sync + 'static,
+{
+    let identity = match resolve_identity(ops.as_ref(), &headers).await {
         Ok(identity) => identity,
         Err(error) => return console_failure(&error),
     };
-    match (ops.add_pool_key)((identity, body.key)).await {
+    match ops.add_pool_key(identity, body.key).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => console_failure(&error),
     }
@@ -216,17 +252,23 @@ struct EnabledBody {
     enabled: bool,
 }
 
-async fn handle_pool_set_enabled(
-    State(ops): State<Arc<AccountOps>>,
+async fn handle_pool_set_enabled<A>(
+    State(ops): State<Arc<A>>,
     headers: axum::http::HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<EnabledBody>,
-) -> Response {
-    let identity = match resolve_identity(&ops, &headers).await {
+) -> Response
+where
+    A: AccountOperations + Send + Sync + 'static,
+{
+    let identity = match resolve_identity(ops.as_ref(), &headers).await {
         Ok(identity) => identity,
         Err(error) => return console_failure(&error),
     };
-    match (ops.set_pool_key_enabled)((identity, KeyId::new(id), body.enabled)).await {
+    match ops
+        .set_pool_key_enabled(identity, KeyId::new(id), body.enabled)
+        .await
+    {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => console_failure(&error),
     }

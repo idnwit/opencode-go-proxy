@@ -7,12 +7,16 @@ use axum::extract::State as AxumState;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{Router, post};
-use ocp_console_usecases::{ConsoleIdentity, IdentityProfile, SessionVerdict};
+use ocp_console_usecases::{
+    ConsoleError, ConsoleIdentity, IdentityDirectory, IdentityProfile, SessionToken,
+    SessionVerdict, SessionVerifier,
+};
+use ocp_console_web::ConsoleOperations;
 use ocp_internal_client::{ConsoleClient, InternalClient};
 use ocp_kernel_accounts::{Role, UserId};
 use serde_json::Value;
 
-use super::{ThinIdentity, thin_console_ops};
+use super::ThinConsole;
 
 const SERVICE_TOKEN: &str = "thin-ops-service-token-32-characters!";
 
@@ -155,22 +159,33 @@ fn client(base_url: &str) -> ConsoleClient {
     ConsoleClient::new(client)
 }
 
-fn identity_bundle(profile_calls: Arc<Mutex<usize>>) -> ThinIdentity {
-    ThinIdentity {
-        verify: Arc::new(|_token| Box::pin(async move { Ok(SessionVerdict::Invalid) })),
-        profile: Arc::new(move |subject| {
-            let profile_calls = Arc::clone(&profile_calls);
-            Box::pin(async move {
-                *profile_calls.lock().expect("profile calls") += 1;
-                Ok(IdentityProfile::new(
-                    subject,
-                    "directory@example.com".to_owned(),
-                    "Directory User".to_owned(),
-                ))
-            })
-        }),
-        revoke: Arc::new(|_session_id| Box::pin(async move { Ok(()) })),
+struct TestIdentity {
+    profile_calls: Arc<Mutex<usize>>,
+}
+
+impl SessionVerifier for TestIdentity {
+    async fn verify(&self, _token: &SessionToken) -> Result<SessionVerdict, ConsoleError> {
+        Ok(SessionVerdict::Invalid)
     }
+}
+
+impl IdentityDirectory for TestIdentity {
+    async fn profile(&self, subject: &str) -> Result<IdentityProfile, ConsoleError> {
+        *self.profile_calls.lock().expect("profile calls") += 1;
+        Ok(IdentityProfile::new(
+            subject.to_owned(),
+            "directory@example.com".to_owned(),
+            "Directory User".to_owned(),
+        ))
+    }
+
+    async fn revoke_session(&self, _session_id: &str) -> Result<(), ConsoleError> {
+        Ok(())
+    }
+}
+
+fn identity_bundle(profile_calls: Arc<Mutex<usize>>) -> TestIdentity {
+    TestIdentity { profile_calls }
 }
 
 fn identity(email: Option<&str>) -> ConsoleIdentity {
@@ -183,12 +198,12 @@ fn identity(email: Option<&str>) -> ConsoleIdentity {
 async fn existing_member_provision_never_calls_identity_directory() {
     let (base, state) = fake_account(true).await;
     let profile_calls = Arc::new(Mutex::new(0usize));
-    let ops = thin_console_ops(client(&base), identity_bundle(Arc::clone(&profile_calls)));
+    let ops = ThinConsole::new(client(&base), identity_bundle(Arc::clone(&profile_calls)));
 
     // No usable email claim at all: if this were a new member the account
     // service would reject it. Success therefore proves the cheap existing
     // member round and, crucially, the directory counter stays at zero.
-    (ops.provision)(identity(None)).await.expect("provision");
+    ops.provision(identity(None)).await.expect("provision");
 
     assert_eq!(
         *profile_calls.lock().expect("profile calls"),
@@ -207,9 +222,9 @@ async fn existing_member_provision_never_calls_identity_directory() {
 async fn sufficient_claims_provision_new_member_without_directory() {
     let (base, state) = fake_account(false).await;
     let profile_calls = Arc::new(Mutex::new(0usize));
-    let ops = thin_console_ops(client(&base), identity_bundle(Arc::clone(&profile_calls)));
+    let ops = ThinConsole::new(client(&base), identity_bundle(Arc::clone(&profile_calls)));
 
-    (ops.provision)(identity(Some("claims@example.com")))
+    ops.provision(identity(Some("claims@example.com")))
         .await
         .expect("provision");
 
@@ -234,9 +249,9 @@ async fn sufficient_claims_provision_new_member_without_directory() {
 async fn insufficient_claims_fall_back_to_identity_directory_once() {
     let (base, state) = fake_account(false).await;
     let profile_calls = Arc::new(Mutex::new(0usize));
-    let ops = thin_console_ops(client(&base), identity_bundle(Arc::clone(&profile_calls)));
+    let ops = ThinConsole::new(client(&base), identity_bundle(Arc::clone(&profile_calls)));
 
-    (ops.provision)(identity(None)).await.expect("provision");
+    ops.provision(identity(None)).await.expect("provision");
 
     assert_eq!(
         *profile_calls.lock().expect("profile calls"),
@@ -265,7 +280,7 @@ fn admin_identity() -> ConsoleIdentity {
 #[tokio::test]
 async fn set_private_policy_crosses_wire_in_policy_shape() {
     let (base, state) = fake_account_admin(false).await;
-    let ops = thin_console_ops(client(&base), identity_bundle(Arc::new(Mutex::new(0))));
+    let ops = ThinConsole::new(client(&base), identity_bundle(Arc::new(Mutex::new(0))));
 
     let mut dimensions = std::collections::BTreeMap::new();
     dimensions.insert(
@@ -273,7 +288,7 @@ async fn set_private_policy_crosses_wire_in_policy_shape() {
         ocp_kernel_quota::QuotaBound::Finite(500),
     );
     let policy = ocp_kernel_quota::QuotaPolicy::from_dimensions(dimensions);
-    (ops.set_private_policy)((admin_identity(), UserId::new("user-member"), Some(policy)))
+    ops.set_private_policy(admin_identity(), UserId::new("user-member"), Some(policy))
         .await
         .expect("set policy");
 
@@ -292,9 +307,9 @@ async fn set_private_policy_crosses_wire_in_policy_shape() {
 #[tokio::test]
 async fn pool_view_parses_last_known_rows() {
     let (base, _state) = fake_account_admin(false).await;
-    let ops = thin_console_ops(client(&base), identity_bundle(Arc::new(Mutex::new(0))));
+    let ops = ThinConsole::new(client(&base), identity_bundle(Arc::new(Mutex::new(0))));
 
-    let view = (ops.pool_view)(admin_identity()).await.expect("pool view");
+    let view = ops.pool_view(admin_identity()).await.expect("pool view");
     assert!(view.last_known, "case=last-known");
     assert_eq!(view.total, 1, "case=one-row");
     let row = &view.rows[0];
@@ -310,9 +325,10 @@ async fn pool_view_parses_last_known_rows() {
 #[tokio::test]
 async fn admin_errors_map_fail_closed() {
     let (base, _state) = fake_account_admin(true).await;
-    let ops = thin_console_ops(client(&base), identity_bundle(Arc::new(Mutex::new(0))));
+    let ops = ThinConsole::new(client(&base), identity_bundle(Arc::new(Mutex::new(0))));
 
-    let error = (ops.set_private_policy)((admin_identity(), UserId::new("user-member"), None))
+    let error = ops
+        .set_private_policy(admin_identity(), UserId::new("user-member"), None)
         .await
         .expect_err("forbidden propagates");
     assert_eq!(
@@ -320,7 +336,7 @@ async fn admin_errors_map_fail_closed() {
         ocp_console_usecases::ConsoleError::Forbidden,
         "case=forbidden-mapped"
     );
-    let error = match (ops.pool_view)(admin_identity()).await {
+    let error = match ops.pool_view(admin_identity()).await {
         Err(error) => error,
         Ok(_) => panic!("pool forbidden expected"),
     };

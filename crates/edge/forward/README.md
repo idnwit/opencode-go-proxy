@@ -48,14 +48,13 @@ The forwarding lifecycle of one request:
 
 ### Usage finalization and the usage sink
 
-`async fn` in the storage/upstream contracts yields futures whose `Send`ness
-is provable only for concrete types, never in generic library code. All
-storage I/O therefore happens inline in `open`/`next_chunk`/`cancel`, and
-usage records are emitted through a synchronous fire-and-forget `UsageSink`
-closure — the one mechanism that also works from `Drop`, when a downstream
-disconnect abandons the stream without `cancel`. Build the sink in concrete
-composition code with `spawn_usage_sink!(storage)`. Exactly-once emission is
-guarded by ownership of the live state.
+Storage and upstream port methods declare `+ Send` RPITIT futures, so storage
+I/O happens inline in `open`/`next_chunk`/`cancel`, and usage records emit
+through a synchronous fire-and-forget `UsageSink` closure — the one mechanism
+that also works from `Drop`, when a downstream disconnect abandons the stream
+without `cancel`. `spawn_usage_sink(&storage)` builds the standard
+spawn-onto-the-current-runtime sink for any storage adapter. Exactly-once
+emission is guarded by ownership of the live state.
 
 ### Synthesized failure responses (contract gap)
 
@@ -73,7 +72,7 @@ id generator, and usage sink supplied by the composition root:
 
 ```rust,ignore
 let storage = Arc::new(InMemoryStorage::new());
-let sink = ocp_edge_forward::spawn_usage_sink!(storage);
+let sink = ocp_edge_forward::spawn_usage_sink(&storage);
 let forwarder = Forwarder::new(
     upstream_client, storage, keypool, rewrite_config, clock, ids, sink,
 );

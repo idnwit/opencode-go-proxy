@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 use std::fmt;
+use std::future::Future;
 
 use ocp_kernel_accounts::{
     DownstreamKeyId, DownstreamToken, Member, Team, TeamId, TeamMembership, TokenHash, UserId,
@@ -211,20 +212,19 @@ impl UsageAggregate {
 }
 
 /// Account and token persistence port.
-#[allow(
-    async_fn_in_trait,
-    reason = "native async port traits are intentional workspace contracts"
-)]
 pub trait AccountStore {
     /// Finds the enabled member and token metadata for one token hash.
-    async fn find_token(
+    fn find_token(
         &self,
         hash: &TokenHash,
-    ) -> Result<Option<(Member, DownstreamToken)>, StorageError>;
+    ) -> impl Future<Output = Result<Option<(Member, DownstreamToken)>, StorageError>> + Send;
     /// Reads one member by id, including disabled members.
-    async fn find_member(&self, id: &UserId) -> Result<Option<Member>, StorageError>;
+    fn find_member(
+        &self,
+        id: &UserId,
+    ) -> impl Future<Output = Result<Option<Member>, StorageError>> + Send;
     /// Lists all members in deterministic id order.
-    async fn list_members(&self) -> Result<Vec<Member>, StorageError>;
+    fn list_members(&self) -> impl Future<Output = Result<Vec<Member>, StorageError>> + Send;
     /// Creates or updates a member provisioned from console identity.
     ///
     /// Private quota policies have exactly one source of truth: the
@@ -234,109 +234,133 @@ pub trait AccountStore {
     /// upserts are unconditional and must never clear operator-set policies.
     /// Member reads always reflect the policy store, so the two views can
     /// never disagree.
-    async fn upsert_member(&self, member: &Member) -> Result<(), StorageError>;
+    fn upsert_member(
+        &self,
+        member: &Member,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
     /// Stores newly created token metadata.
-    async fn create_token(&self, token: &DownstreamToken) -> Result<(), StorageError>;
+    fn create_token(
+        &self,
+        token: &DownstreamToken,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
     /// Revokes one token immediately for new requests.
-    async fn revoke_token(&self, id: &DownstreamKeyId) -> Result<(), StorageError>;
+    fn revoke_token(
+        &self,
+        id: &DownstreamKeyId,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
     /// Lists one member's token metadata.
-    async fn list_tokens(&self, owner: &UserId) -> Result<Vec<DownstreamToken>, StorageError>;
+    fn list_tokens(
+        &self,
+        owner: &UserId,
+    ) -> impl Future<Output = Result<Vec<DownstreamToken>, StorageError>> + Send;
     /// Marks a token as used without storing key material.
-    async fn touch_token(
+    fn touch_token(
         &self,
         id: &DownstreamKeyId,
         used_at_unix: u64,
-    ) -> Result<(), StorageError>;
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
 }
 
 /// Append-only usage persistence port.
-#[allow(
-    async_fn_in_trait,
-    reason = "native async port traits are intentional workspace contracts"
-)]
 pub trait UsageStore {
     /// Appends exactly one immutable usage record.
-    async fn append_usage(&self, record: UsageRecord) -> Result<(), StorageError>;
+    fn append_usage(
+        &self,
+        record: UsageRecord,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
     /// Reads aggregate rows for a bounded query.
-    async fn query_usage(&self, query: &UsageQuery) -> Result<Vec<UsageAggregate>, StorageError>;
+    fn query_usage(
+        &self,
+        query: &UsageQuery,
+    ) -> impl Future<Output = Result<Vec<UsageAggregate>, StorageError>> + Send;
     /// Reads one member's newest individual records, bounded by `limit`.
-    async fn member_usage(
+    fn member_usage(
         &self,
         user: &UserId,
         limit: usize,
-    ) -> Result<Vec<UsageRecord>, StorageError>;
+    ) -> impl Future<Output = Result<Vec<UsageRecord>, StorageError>> + Send;
 }
 
 /// Quota-policy and team persistence port.
-#[allow(
-    async_fn_in_trait,
-    reason = "native async port traits are intentional workspace contracts"
-)]
 pub trait QuotaStore {
     /// Reads one member's private policy. This port is the single source of
     /// truth for private policies; copies carried on member aggregates are
     /// write-time sync input only.
-    async fn private_policy(&self, user: &UserId) -> Result<Option<QuotaPolicy>, StorageError>;
+    fn private_policy(
+        &self,
+        user: &UserId,
+    ) -> impl Future<Output = Result<Option<QuotaPolicy>, StorageError>> + Send;
     /// Replaces one member's private policy.
-    async fn set_private_policy(
+    fn set_private_policy(
         &self,
         user: &UserId,
         policy: Option<QuotaPolicy>,
-    ) -> Result<(), StorageError>;
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
     /// Reads the policies of every team one member belongs to.
-    async fn team_policies_for_member(
+    fn team_policies_for_member(
         &self,
         user: &UserId,
-    ) -> Result<Vec<QuotaPolicy>, StorageError>;
+    ) -> impl Future<Output = Result<Vec<QuotaPolicy>, StorageError>> + Send;
     /// Creates or replaces a team and its allocation policy.
-    async fn upsert_team(&self, team: &Team) -> Result<(), StorageError>;
+    fn upsert_team(&self, team: &Team) -> impl Future<Output = Result<(), StorageError>> + Send;
     /// Reads one team by id.
-    async fn find_team(&self, id: &TeamId) -> Result<Option<Team>, StorageError>;
-    /// Lists all teams in deterministic id order.
-    async fn list_teams(&self) -> Result<Vec<Team>, StorageError>;
-    /// Creates or replaces bare team membership.
-    async fn upsert_membership(&self, membership: &TeamMembership) -> Result<(), StorageError>;
-    /// Removes one bare membership.
-    async fn remove_membership(&self, team: &TeamId, user: &UserId) -> Result<(), StorageError>;
-    /// Lists one member's team memberships in deterministic team-id order.
-    async fn memberships_for_member(
+    fn find_team(
         &self,
-        user: &UserId,
-    ) -> Result<Vec<TeamMembership>, StorageError>;
-    /// Lists one team's memberships in deterministic member-id order.
-    async fn memberships_for_team(
+        id: &TeamId,
+    ) -> impl Future<Output = Result<Option<Team>, StorageError>> + Send;
+    /// Lists all teams in deterministic id order.
+    fn list_teams(&self) -> impl Future<Output = Result<Vec<Team>, StorageError>> + Send;
+    /// Creates or replaces bare team membership.
+    fn upsert_membership(
+        &self,
+        membership: &TeamMembership,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+    /// Removes one bare membership.
+    fn remove_membership(
         &self,
         team: &TeamId,
-    ) -> Result<Vec<TeamMembership>, StorageError>;
+        user: &UserId,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+    /// Lists one member's team memberships in deterministic team-id order.
+    fn memberships_for_member(
+        &self,
+        user: &UserId,
+    ) -> impl Future<Output = Result<Vec<TeamMembership>, StorageError>> + Send;
+    /// Lists one team's memberships in deterministic member-id order.
+    fn memberships_for_team(
+        &self,
+        team: &TeamId,
+    ) -> impl Future<Output = Result<Vec<TeamMembership>, StorageError>> + Send;
 }
 
 /// Upstream-key persistence port.
-#[allow(
-    async_fn_in_trait,
-    reason = "native async port traits are intentional workspace contracts"
-)]
 pub trait KeyPoolStore {
     /// Lists configured upstream keys in deterministic order.
-    async fn list_upstream_keys(&self) -> Result<Vec<StoredUpstreamKey>, StorageError>;
+    fn list_upstream_keys(
+        &self,
+    ) -> impl Future<Output = Result<Vec<StoredUpstreamKey>, StorageError>> + Send;
     /// Creates or replaces one upstream key record.
     ///
     /// Key material is unique across the pool: storing a secret already held
     /// under a different id fails with [`StorageError::Conflict`], atomically
     /// with the write. Re-upserting the same id replaces the record, keeping
     /// seeding and retries idempotent.
-    async fn upsert_upstream_key(&self, key: &StoredUpstreamKey) -> Result<(), StorageError>;
+    fn upsert_upstream_key(
+        &self,
+        key: &StoredUpstreamKey,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
     /// Sets operator-controlled key enablement.
     ///
     /// `now_unix` is the mutation instant supplied by the calling service.
     /// When `enabled` is true it becomes the record's last-enablement
     /// instant; disable operations preserve the prior instant so recovery
     /// logic can compare failures against the last re-enable.
-    async fn set_upstream_key_enabled(
+    fn set_upstream_key_enabled(
         &self,
         id: &KeyId,
         enabled: bool,
         now_unix: u64,
-    ) -> Result<(), StorageError>;
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
 }
 
 /// Backend-independent storage failures.

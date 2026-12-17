@@ -1,9 +1,12 @@
 //! The HTTP server shell: bind, serve, lifecycle errors.
 
+use std::sync::Arc;
+
 use axum::Router;
+use ocp_edge_api::{InferenceExchange, InferenceHandler};
 
 use crate::routes::inference_router;
-use crate::types::{HttpConfig, HttpError, InferenceOpen};
+use crate::types::{HttpConfig, HttpError};
 
 /// HTTP server for inference endpoints.
 ///
@@ -22,8 +25,12 @@ impl HttpServer {
     }
 
     /// Creates the transport serving inference routes only.
-    pub fn inference_only(config: HttpConfig, open: InferenceOpen) -> Self {
-        Self::new(config, inference_router(open))
+    pub fn inference_only<H>(config: HttpConfig, handler: Arc<H>) -> Self
+    where
+        H: InferenceHandler + Send + Sync + 'static,
+        H::Exchange: InferenceExchange + Send + 'static,
+    {
+        Self::new(config, inference_router(handler))
     }
 
     /// Returns listener configuration.

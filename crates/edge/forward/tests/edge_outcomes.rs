@@ -33,7 +33,7 @@ fn forwarder(
     ocp_edge_forward::StorageKeyMaterial<InMemoryStorage>,
 > {
     let keypool = KeyPool::new(vec![KeyId::new("key-a"), KeyId::new("key-b")]);
-    let sink = ocp_edge_forward::spawn_usage_sink!(storage);
+    let sink = ocp_edge_forward::spawn_usage_sink(&storage);
     let validator = ocp_edge_forward::LocalValidate::new(Arc::clone(&storage));
     let key_material = ocp_edge_forward::StorageKeyMaterial::new(Arc::clone(&storage));
     Forwarder::new(
@@ -264,7 +264,7 @@ async fn pool_exhausted_before_contact_records_nothing() {
     // record at all, because nothing meterable reached a provider.
     let upstream = FakeUpstream::new(vec![]);
     let storage = seed_storage(Some(1_000_000)).await;
-    let sink = ocp_edge_forward::spawn_usage_sink!(storage);
+    let sink = ocp_edge_forward::spawn_usage_sink(&storage);
     let service = Forwarder::new(
         upstream,
         ocp_edge_forward::LocalValidate::new(Arc::clone(&storage)),

@@ -1,4 +1,4 @@
-//! Thin `ConsoleOps` backed by the account service internal API.
+//! Thin console operations backed by the account service internal API.
 //!
 //! The three-service console binary holds no storage adapter and no business
 //! logic: identity verification stays local (Clerk JWT or dev-mode are
@@ -16,258 +16,237 @@
 //! members therefore cost no directory call. Role resolution and refresh are
 //! server-side.
 
-use std::sync::Arc;
-
-use ocp_console_usecases::{ConsoleError, IdentityProfile, SessionToken, SessionVerdict};
-use ocp_console_web::ConsoleOps;
+use ocp_console_usecases::{
+    AdminFleetView, AdminMemberRow, AdminMemberView, AdminPoolView, AdminTeamRow, AdminTeamView,
+    ConsoleError, ConsoleIdentity, DashboardView, HistoryPage, IdentityDirectory, Period,
+    RequestFilters, SessionToken, SessionVerdict, SessionVerifier, TokenCreation, TokenRow,
+};
+use ocp_console_web::ConsoleOperations;
 use ocp_internal_client::ConsoleClient;
+use ocp_kernel_accounts::{DownstreamKeyId, TeamId, TokenName, UserId};
+use ocp_kernel_keypool::KeyId;
+use ocp_kernel_quota::QuotaPolicy;
 
 use crate::system::now_unix_seconds;
 
-/// Type-erased identity verification closure; built per auth mode where the
-/// concrete verifier type is known.
-pub type VerifyFn = Arc<dyn Fn(SessionToken) -> VerifyFuture + Send + Sync>;
-/// Boxed future of one verification.
-pub type VerifyFuture = std::pin::Pin<
-    Box<dyn std::future::Future<Output = Result<SessionVerdict, ConsoleError>> + Send>,
->;
-/// Type-erased directory profile lookup.
-pub type ProfileFn = Arc<dyn Fn(String) -> ProfileFuture + Send + Sync>;
-/// Boxed future of one profile lookup.
-pub type ProfileFuture = std::pin::Pin<
-    Box<dyn std::future::Future<Output = Result<IdentityProfile, ConsoleError>> + Send>,
->;
-/// Type-erased session revocation.
-pub type RevokeFn = Arc<dyn Fn(String) -> RevokeFuture + Send + Sync>;
-/// Boxed future of one revocation.
-pub type RevokeFuture =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), ConsoleError>> + Send>>;
-
-/// Identity adapter bundle: verification, profile lookup, and sign-out.
-pub struct ThinIdentity {
-    /// Verifies one session token against the provider.
-    pub verify: VerifyFn,
-    /// Looks up the provisioning profile of one verified subject.
-    pub profile: ProfileFn,
-    /// Revokes one provider session at sign-out.
-    pub revoke: RevokeFn,
+/// Thin console service over the internal console client and a local
+/// identity adapter. Both ports stay concrete: the operations trait futures
+/// are statically dispatched and `Send`-checked.
+pub struct ThinConsole<V> {
+    client: ConsoleClient,
+    identity: V,
 }
 
-/// Builds the erased console operations over the internal console client.
-///
-/// Every closure captures only the client and the identity bundle — no
-/// storage, no use-case service — so the console process stays a pure
-/// rendering and transport layer.
-pub fn thin_console_ops(client: ConsoleClient, identity: ThinIdentity) -> ConsoleOps {
-    ConsoleOps {
-        verify: {
-            let verify = Arc::clone(&identity.verify);
-            Arc::new(move |token| {
-                let verify = Arc::clone(&verify);
-                Box::pin(async move { (verify)(token).await })
-            })
-        },
-        provision: {
-            let client = client.clone();
-            let profile = Arc::clone(&identity.profile);
-            Arc::new(move |identity| {
-                let client = client.clone();
-                let profile = Arc::clone(&profile);
-                Box::pin(async move {
-                    let user = identity.user_id().clone();
-                    let org_role = identity.org_role().map(str::to_owned);
-                    // Cheap path first: the account service returns before
-                    // validating profile shape when the member already exists,
-                    // so existing members cost no Clerk directory call. A
-                    // verified email claim is sufficient for a new member too;
-                    // display name falls back to it per `01-identity.md`.
-                    let email = identity.email().unwrap_or("");
-                    let first = client
-                        .provision(&user, user.as_str(), email, email, org_role.as_deref())
-                        .await;
-                    match first {
-                        Ok(()) => Ok(()),
-                        Err(ConsoleError::InvalidInput) => {
-                            let profile_data = (profile)(user.as_str().to_owned()).await?;
-                            client
-                                .provision(
-                                    &user,
-                                    profile_data.subject(),
-                                    profile_data.email(),
-                                    profile_data.display_name(),
-                                    org_role.as_deref(),
-                                )
-                                .await
-                        }
-                        Err(error) => Err(error),
-                    }
-                })
-            })
-        },
-        revoke_session: {
-            let revoke = Arc::clone(&identity.revoke);
-            Arc::new(move |session_id| {
-                let revoke = Arc::clone(&revoke);
-                Box::pin(async move { (revoke)(session_id).await })
-            })
-        },
-        dashboard: {
-            let client = client.clone();
-            Arc::new(move |(identity, period)| {
-                let client = client.clone();
-                Box::pin(async move { client.dashboard(identity.user_id(), period).await })
-            })
-        },
-        list_tokens: {
-            let client = client.clone();
-            Arc::new(move |identity| {
-                let client = client.clone();
-                Box::pin(async move { client.list_tokens(identity.user_id()).await })
-            })
-        },
-        create_token: {
-            let client = client.clone();
-            Arc::new(move |(identity, name)| {
-                let client = client.clone();
-                Box::pin(async move { client.create_token(identity.user_id(), &name).await })
-            })
-        },
-        revoke_token: {
-            let client = client.clone();
-            Arc::new(move |(identity, token)| {
-                let client = client.clone();
-                Box::pin(async move { client.revoke_token(identity.user_id(), &token).await })
-            })
-        },
-        admin_revoke_token: {
-            let client = client.clone();
-            Arc::new(move |(identity, user, token)| {
-                let client = client.clone();
-                Box::pin(async move {
-                    client
-                        .admin_revoke_token(identity.user_id(), &user, &token)
-                        .await
-                })
-            })
-        },
-        history: {
-            let client = client.clone();
-            Arc::new(move |(identity, filters, cursor, limit)| {
-                let client = client.clone();
-                Box::pin(async move {
-                    client
-                        .requests(identity.user_id(), &filters, cursor.as_deref(), limit)
-                        .await
-                })
-            })
-        },
-        fleet: {
-            let client = client.clone();
-            Arc::new(move |(identity, period)| {
-                let client = client.clone();
-                Box::pin(async move { client.admin_fleet(identity.user_id(), period).await })
-            })
-        },
-        member_detail: {
-            let client = client.clone();
-            Arc::new(move |(identity, user)| {
-                let client = client.clone();
-                Box::pin(async move { client.admin_member(identity.user_id(), &user).await })
-            })
-        },
-        set_private_policy: {
-            let client = client.clone();
-            Arc::new(move |(identity, user, policy)| {
-                let client = client.clone();
-                Box::pin(async move {
-                    client
-                        .admin_set_private_policy(identity.user_id(), &user, policy.as_ref())
-                        .await
-                })
-            })
-        },
-        create_team: {
-            let client = client.clone();
-            Arc::new(move |(identity, name, policy)| {
-                let client = client.clone();
-                Box::pin(async move {
-                    client
-                        .admin_create_team(identity.user_id(), &name, &policy)
-                        .await
-                })
-            })
-        },
-        add_member: {
-            let client = client.clone();
-            Arc::new(move |(identity, team, user)| {
-                let client = client.clone();
-                Box::pin(async move {
-                    client
-                        .admin_add_team_member(identity.user_id(), &team, &user)
-                        .await
-                })
-            })
-        },
-        remove_member: {
-            let client = client.clone();
-            Arc::new(move |(identity, team, user)| {
-                let client = client.clone();
-                Box::pin(async move {
-                    client
-                        .admin_remove_team_member(identity.user_id(), &team, &user)
-                        .await
-                })
-            })
-        },
-        members_list: {
-            let client = client.clone();
-            Arc::new(move |identity| {
-                let client = client.clone();
-                Box::pin(async move { client.admin_members(identity.user_id()).await })
-            })
-        },
-        teams_list: {
-            let client = client.clone();
-            Arc::new(move |identity| {
-                let client = client.clone();
-                Box::pin(async move { client.admin_teams(identity.user_id()).await })
-            })
-        },
-        team_detail: {
-            let client = client.clone();
-            Arc::new(move |(identity, team)| {
-                let client = client.clone();
-                Box::pin(async move { client.admin_team(identity.user_id(), &team).await })
-            })
-        },
-        pool_view: {
-            let client = client.clone();
-            Arc::new(move |identity| {
-                let client = client.clone();
-                Box::pin(async move { client.admin_pool(identity.user_id()).await })
-            })
-        },
-        add_pool_key: {
-            let client = client.clone();
-            Arc::new(move |(identity, secret)| {
-                let client = client.clone();
-                Box::pin(
-                    async move { client.admin_add_pool_key(identity.user_id(), &secret).await },
-                )
-            })
-        },
-        set_pool_key_enabled: {
-            let client = client.clone();
-            Arc::new(move |(identity, key, enabled)| {
-                let client = client.clone();
-                Box::pin(async move {
-                    client
-                        .admin_set_pool_key_enabled(identity.user_id(), &key, enabled)
-                        .await
-                })
-            })
-        },
-        now_unix: Arc::new(now_unix_seconds),
+impl<V> ThinConsole<V> {
+    /// Creates the thin console service from the selected identity adapter.
+    pub fn new(client: ConsoleClient, identity: V) -> Self {
+        Self { client, identity }
+    }
+}
+
+impl<V> ConsoleOperations for ThinConsole<V>
+where
+    V: SessionVerifier + IdentityDirectory + Send + Sync + 'static,
+{
+    async fn verify(&self, token: SessionToken) -> Result<SessionVerdict, ConsoleError> {
+        SessionVerifier::verify(&self.identity, &token).await
+    }
+
+    async fn provision(&self, identity: ConsoleIdentity) -> Result<(), ConsoleError> {
+        let user = identity.user_id().clone();
+        let org_role = identity.org_role().map(str::to_owned);
+        // Cheap path first: the account service returns before validating
+        // profile shape when the member already exists, so existing members
+        // cost no Clerk directory call. A verified email claim is sufficient
+        // for a new member too; display name falls back to it per
+        // `01-identity.md`.
+        let email = identity.email().unwrap_or("");
+        let first = self
+            .client
+            .provision(&user, user.as_str(), email, email, org_role.as_deref())
+            .await;
+        match first {
+            Ok(()) => Ok(()),
+            Err(ConsoleError::InvalidInput) => {
+                let profile = IdentityDirectory::profile(&self.identity, user.as_str()).await?;
+                self.client
+                    .provision(
+                        &user,
+                        profile.subject(),
+                        profile.email(),
+                        profile.display_name(),
+                        org_role.as_deref(),
+                    )
+                    .await
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn revoke_session(&self, session_id: String) -> Result<(), ConsoleError> {
+        IdentityDirectory::revoke_session(&self.identity, &session_id).await
+    }
+
+    async fn dashboard(
+        &self,
+        identity: ConsoleIdentity,
+        period: Period,
+    ) -> Result<DashboardView, ConsoleError> {
+        self.client.dashboard(identity.user_id(), period).await
+    }
+
+    async fn list_tokens(&self, identity: ConsoleIdentity) -> Result<Vec<TokenRow>, ConsoleError> {
+        self.client.list_tokens(identity.user_id()).await
+    }
+
+    async fn create_token(
+        &self,
+        identity: ConsoleIdentity,
+        name: TokenName,
+    ) -> Result<TokenCreation, ConsoleError> {
+        self.client.create_token(identity.user_id(), &name).await
+    }
+
+    async fn revoke_token(
+        &self,
+        identity: ConsoleIdentity,
+        token: DownstreamKeyId,
+    ) -> Result<(), ConsoleError> {
+        self.client.revoke_token(identity.user_id(), &token).await
+    }
+
+    async fn admin_revoke_token(
+        &self,
+        identity: ConsoleIdentity,
+        user: UserId,
+        token: DownstreamKeyId,
+    ) -> Result<(), ConsoleError> {
+        self.client
+            .admin_revoke_token(identity.user_id(), &user, &token)
+            .await
+    }
+
+    async fn history(
+        &self,
+        identity: ConsoleIdentity,
+        filters: RequestFilters,
+        cursor: Option<String>,
+        limit: usize,
+    ) -> Result<HistoryPage, ConsoleError> {
+        self.client
+            .requests(identity.user_id(), &filters, cursor.as_deref(), limit)
+            .await
+    }
+
+    async fn fleet(
+        &self,
+        identity: ConsoleIdentity,
+        period: Period,
+    ) -> Result<AdminFleetView, ConsoleError> {
+        self.client.admin_fleet(identity.user_id(), period).await
+    }
+
+    async fn member_detail(
+        &self,
+        identity: ConsoleIdentity,
+        user: UserId,
+    ) -> Result<AdminMemberView, ConsoleError> {
+        self.client.admin_member(identity.user_id(), &user).await
+    }
+
+    async fn set_private_policy(
+        &self,
+        identity: ConsoleIdentity,
+        user: UserId,
+        policy: Option<QuotaPolicy>,
+    ) -> Result<(), ConsoleError> {
+        self.client
+            .admin_set_private_policy(identity.user_id(), &user, policy.as_ref())
+            .await
+    }
+
+    async fn create_team(
+        &self,
+        identity: ConsoleIdentity,
+        name: String,
+        policy: QuotaPolicy,
+    ) -> Result<TeamId, ConsoleError> {
+        self.client
+            .admin_create_team(identity.user_id(), &name, &policy)
+            .await
+    }
+
+    async fn add_member(
+        &self,
+        identity: ConsoleIdentity,
+        team: TeamId,
+        user: UserId,
+    ) -> Result<(), ConsoleError> {
+        self.client
+            .admin_add_team_member(identity.user_id(), &team, &user)
+            .await
+    }
+
+    async fn remove_member(
+        &self,
+        identity: ConsoleIdentity,
+        team: TeamId,
+        user: UserId,
+    ) -> Result<(), ConsoleError> {
+        self.client
+            .admin_remove_team_member(identity.user_id(), &team, &user)
+            .await
+    }
+
+    async fn members_list(
+        &self,
+        identity: ConsoleIdentity,
+    ) -> Result<Vec<AdminMemberRow>, ConsoleError> {
+        self.client.admin_members(identity.user_id()).await
+    }
+
+    async fn teams_list(
+        &self,
+        identity: ConsoleIdentity,
+    ) -> Result<Vec<AdminTeamRow>, ConsoleError> {
+        self.client.admin_teams(identity.user_id()).await
+    }
+
+    async fn team_detail(
+        &self,
+        identity: ConsoleIdentity,
+        team: TeamId,
+    ) -> Result<Option<AdminTeamView>, ConsoleError> {
+        self.client.admin_team(identity.user_id(), &team).await
+    }
+
+    async fn pool_view(&self, identity: ConsoleIdentity) -> Result<AdminPoolView, ConsoleError> {
+        self.client.admin_pool(identity.user_id()).await
+    }
+
+    async fn add_pool_key(
+        &self,
+        identity: ConsoleIdentity,
+        secret: String,
+    ) -> Result<(), ConsoleError> {
+        self.client
+            .admin_add_pool_key(identity.user_id(), &secret)
+            .await
+    }
+
+    async fn set_pool_key_enabled(
+        &self,
+        identity: ConsoleIdentity,
+        key: KeyId,
+        enabled: bool,
+    ) -> Result<(), ConsoleError> {
+        self.client
+            .admin_set_pool_key_enabled(identity.user_id(), &key, enabled)
+            .await
+    }
+
+    fn now_unix(&self) -> u64 {
+        now_unix_seconds()
     }
 }
 

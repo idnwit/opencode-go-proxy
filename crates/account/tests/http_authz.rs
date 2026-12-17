@@ -26,8 +26,7 @@ fn test_router(storage: InMemoryStorage) -> axum::Router {
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| NOW);
     let randomness: Arc<dyn Fn() -> [u8; 32] + Send + Sync> = Arc::new(|| [7u8; 32]);
     let core = Arc::new(AccountCore::new(storage, randomness, clock));
-    let ops = ocp_account::erase_account!(core);
-    account_router(&config, ops)
+    account_router(&config, core)
 }
 
 async fn call(router: &axum::Router, request: Request<Body>) -> (StatusCode, Bytes) {
@@ -81,8 +80,7 @@ async fn distinct_pair_tokens_never_cross_authenticate() {
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| NOW);
     let randomness: Arc<dyn Fn() -> [u8; 32] + Send + Sync> = Arc::new(|| [7u8; 32]);
     let core = Arc::new(AccountCore::new(InMemoryStorage::new(), randomness, clock));
-    let ops = ocp_account::erase_account!(core);
-    let router = account_router(&config, ops);
+    let router = account_router(&config, core);
 
     let validate_body = json!({"key_hash": "0".repeat(64), "model": "muse-large"});
     let request = authed(
@@ -146,8 +144,7 @@ async fn provision_org_role_and_bootstrap_email_resolve_and_refresh_roles() {
         AccountCore::new(storage, randomness, clock)
             .with_bootstrap_admins(vec!["root@example.com".to_owned()]),
     );
-    let ops = ocp_account::erase_account!(core);
-    let router = account_router(&config, ops);
+    let router = account_router(&config, core);
 
     let provision = |user: &str, email: &str, org_role: Option<&str>| {
         let mut request = authed(

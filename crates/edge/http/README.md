@@ -21,22 +21,23 @@ lives here.
   upstream-shaped error envelope; the spec names envelope codes but not
   statuses, so the mapping is documented here.
 
-### Type erasure at the composition boundary
+### Static handler wiring
 
-`async fn` in the edge-api contracts yields futures whose `Send`ness is
-provable only for concrete implementations, and axum requires `Send` handler
-futures. The transport therefore drives a type-erased open operation
-(`InferenceOpen` + `ErasedExchange`) built in concrete composition code with
-the `erase_inference!` macro — macro expansion happens at the call site, where
-the concrete types make the futures provably `Send`. The erased stream owns
-the exchange: dropping it (downstream disconnect) cancels upstream.
+The transport is generic over a concrete inference handler
+(`H: InferenceHandler + Send + Sync + 'static`,
+`H::Exchange: InferenceExchange + Send + 'static`). The edge-api contracts
+declare `+ Send` RPITIT futures, so axum proves handler futures `Send` without
+a type-erased closure. `inference_router` owns the handler in router state,
+and the response stream unfolds the live exchange directly. Dropping the
+stream (downstream disconnect) drops the exchange and cancels upstream;
+exchange errors surface as one terminal stream error.
 
 ### Admin merging
 
 Admin routes are deliberately not wired here. Composition roots merge routers:
 
 ```rust,ignore
-let router = inference_router(open).merge(admin_router(admin));
+let router = inference_router(forwarder).merge(admin_router(admin));
 let server = HttpServer::new(config, router);
 server.serve().await?;
 ```
@@ -45,8 +46,7 @@ server.serve().await?;
 
 ```rust,ignore
 let forwarder = Arc::new(forwarder);
-let open = ocp_edge_http::erase_inference!(forwarder);
-let server = HttpServer::inference_only(config, open);
+let server = HttpServer::inference_only(config, forwarder);
 server.serve().await?;
 ```
 

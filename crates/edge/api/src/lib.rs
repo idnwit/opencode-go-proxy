@@ -3,6 +3,7 @@
 pub mod hop;
 
 use std::fmt;
+use std::future::Future;
 
 use ocp_pipeline_core::ProtocolFamily;
 use serde::Serialize;
@@ -191,32 +192,27 @@ impl InferenceResponseHead {
 }
 
 /// One live downstream response stream.
-#[allow(
-    async_fn_in_trait,
-    reason = "native async port traits are intentional workspace contracts"
-)]
 pub trait InferenceExchange {
     /// Returns response metadata once upstream headers are known.
     fn head(&self) -> &InferenceResponseHead;
 
     /// Reads the next downstream body chunk in order.
-    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, ProxyError>;
+    fn next_chunk(&mut self) -> impl Future<Output = Result<Option<Vec<u8>>, ProxyError>> + Send;
 
     /// Cancels downstream and upstream work for this exchange.
-    async fn cancel(self) -> Result<(), ProxyError>;
+    fn cancel(self) -> impl Future<Output = Result<(), ProxyError>> + Send;
 }
 
 /// Inference request lifecycle port implemented by the forwarding service.
-#[allow(
-    async_fn_in_trait,
-    reason = "native async port traits are intentional workspace contracts"
-)]
 pub trait InferenceHandler {
     /// The live exchange implementation returned by this handler.
     type Exchange: InferenceExchange;
 
     /// Opens one authenticated, quota-checked forwarding exchange.
-    async fn open(&self, request: InferenceRequest) -> Result<Self::Exchange, ProxyError>;
+    fn open(
+        &self,
+        request: InferenceRequest,
+    ) -> impl Future<Output = Result<Self::Exchange, ProxyError>> + Send;
 }
 
 /// HTTP methods meaningful to the machine admin surface
@@ -311,13 +307,12 @@ impl AdminResponse {
 }
 
 /// Machine admin lifecycle port implemented by the admin service.
-#[allow(
-    async_fn_in_trait,
-    reason = "native async port traits are intentional workspace contracts"
-)]
 pub trait AdminHandler {
     /// Handles one authenticated machine admin request.
-    async fn handle(&self, request: AdminRequest) -> Result<AdminResponse, ProxyError>;
+    fn handle(
+        &self,
+        request: AdminRequest,
+    ) -> impl Future<Output = Result<AdminResponse, ProxyError>> + Send;
 }
 
 /// Stable proxy-generated error codes.

@@ -9,20 +9,23 @@ use axum::response::{Html, IntoResponse, Response};
 use ocp_console_usecases::ConsoleError;
 use ocp_kernel_keypool::KeyId;
 
+use crate::ops::ConsoleOperations;
 use crate::pages;
 use crate::routes::{Shared, authenticate, internal_error, require_admin, respond};
 use crate::shell;
 
 use super::handlers::identity_clone;
 
-pub(crate) async fn admin_pool(
-    State(state): State<Shared>,
+pub(crate) async fn admin_pool<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<Html<String>, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
-    let view = (state.ops.pool_view)(identity_clone(&identity))
+    let view = state
+        .ops
+        .pool_view(identity_clone(&identity))
         .await
         .map_err(|_| internal_error())?;
     Ok(respond(
@@ -30,31 +33,33 @@ pub(crate) async fn admin_pool(
         &identity,
         "Key pool",
         shell::Nav::AdminPool,
-        || pages::admin_pool::render_page(&view, (state.ops.now_unix)()),
+        || pages::admin_pool::render_page(&view, state.ops.now_unix()),
     ))
 }
 
 /// The `#pool-live` htmx poll fragment: KPI cards plus the table. Cooldown
 /// countdowns are render-time values refreshed by the 30-second poll
 /// (`docs/specs/console/06-key-pool.md` rule 6).
-pub(crate) async fn admin_pool_live(
-    State(state): State<Shared>,
+pub(crate) async fn admin_pool_live<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<Html<String>, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
-    let view = (state.ops.pool_view)(identity_clone(&identity))
+    let view = state
+        .ops
+        .pool_view(identity_clone(&identity))
         .await
         .map_err(|_| internal_error())?;
     Ok(Html(pages::admin_pool::live_html(
         &view,
-        (state.ops.now_unix)(),
+        state.ops.now_unix(),
     )))
 }
 
-pub(crate) async fn add_key_form(
-    State(state): State<Shared>,
+pub(crate) async fn add_key_form<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<Html<String>, Response> {
@@ -80,20 +85,26 @@ pub(crate) struct AddKeyForm {
 /// event can die before bubbling to the `from:body` listener. The header
 /// still fires as a secondary signal for any future listener, but the
 /// refresh no longer depends on it.
-pub(crate) async fn add_key(
-    State(state): State<Shared>,
+pub(crate) async fn add_key<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
     Form(form): Form<AddKeyForm>,
 ) -> Result<Response, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
-    match (state.ops.add_pool_key)((identity_clone(&identity), form.key)).await {
+    match state
+        .ops
+        .add_pool_key(identity_clone(&identity), form.key)
+        .await
+    {
         Ok(()) => {
-            let view = (state.ops.pool_view)(identity_clone(&identity))
+            let view = state
+                .ops
+                .pool_view(identity_clone(&identity))
                 .await
                 .map_err(|_| internal_error())?;
-            let body = pages::admin_pool::add_key_response(&view, (state.ops.now_unix)());
+            let body = pages::admin_pool::add_key_response(&view, state.ops.now_unix());
             Ok((
                 StatusCode::OK,
                 [
@@ -125,8 +136,8 @@ pub(crate) async fn add_key(
 
 /// Applies enablement and answers with the re-rendered row fragment, matching
 /// the design mock's `hx-target="closest tr"`.
-async fn set_enabled(
-    state: &Shared,
+async fn set_enabled<B: ConsoleOperations>(
+    state: &Shared<B>,
     headers: &HeaderMap,
     uri: &Uri,
     id: String,
@@ -135,24 +146,28 @@ async fn set_enabled(
     let identity = authenticate(state, headers, uri).await?;
     require_admin(&identity)?;
     let key = KeyId::new(id);
-    (state.ops.set_pool_key_enabled)((identity_clone(&identity), key.clone(), enabled))
+    state
+        .ops
+        .set_pool_key_enabled(identity_clone(&identity), key.clone(), enabled)
         .await
         .map_err(|error| match error {
             ConsoleError::NotFound => StatusCode::NOT_FOUND.into_response(),
             _ => internal_error(),
         })?;
-    let view = (state.ops.pool_view)(identity_clone(&identity))
+    let view = state
+        .ops
+        .pool_view(identity_clone(&identity))
         .await
         .map_err(|_| internal_error())?;
-    let now = (state.ops.now_unix)();
+    let now = state.ops.now_unix();
     match view.rows.iter().find(|row| row.key_id == key) {
         Some(row) => Ok(Html(pages::admin_pool::row_html(row, now)).into_response()),
         None => Ok(Html(String::new()).into_response()),
     }
 }
 
-pub(crate) async fn disable_key(
-    State(state): State<Shared>,
+pub(crate) async fn disable_key<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
     Path(id): Path<String>,
@@ -160,8 +175,8 @@ pub(crate) async fn disable_key(
     set_enabled(&state, &headers, &uri, id, false).await
 }
 
-pub(crate) async fn enable_key(
-    State(state): State<Shared>,
+pub(crate) async fn enable_key<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
     Path(id): Path<String>,

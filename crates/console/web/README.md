@@ -4,9 +4,10 @@ Server-rendered htmx console HTTP adapter.
 
 ## Quick start
 
-Composition roots construct a concrete [`ConsoleWeb`], erase it through
-`erase_console!`, and pass the operations to [`console_router`] or
-[`serve_console`]. Pages and fragments render with sycamore 0.9.4 server-only
+Composition roots construct a concrete service implementing
+[`ConsoleOperations`] — [`ConsoleWeb`] in-process, or the thin client service
+in the split binary — and pass it to [`console_router`] or [`serve_console`].
+Pages and fragments render with sycamore 0.9.4 server-only
 SSR and typed design-system components in `src/components/` and `shell.rs`;
 `src/ssr.rs` strips hydration artifacts and relies on sycamore escaping. htmx
 loads from the CDN in the shell and every handler serves full pages or

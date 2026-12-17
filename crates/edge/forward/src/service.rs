@@ -298,9 +298,10 @@ fn map_pool_error(error: &KeyPoolError) -> ProxyError {
 
 impl<U, V, K> InferenceHandler for Forwarder<U, V, K>
 where
-    U: UpstreamClient,
-    V: ValidatePort,
-    K: KeyMaterialPort,
+    U: UpstreamClient + Send + Sync,
+    U::Exchange: Send,
+    V: ValidatePort + Send + Sync,
+    K: KeyMaterialPort + Send + Sync,
 {
     type Exchange = ForwardExchange<U::Exchange>;
 

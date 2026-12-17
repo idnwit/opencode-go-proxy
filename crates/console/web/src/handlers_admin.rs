@@ -9,18 +9,21 @@ use ocp_kernel_accounts::{DownstreamKeyId, Role, UserId};
 use ocp_kernel_quota::{Dimension, QuotaBound, QuotaPolicy};
 
 use crate::handlers::identity_clone;
+use crate::ops::ConsoleOperations;
 use crate::pages;
 use crate::routes::{Shared, authenticate, internal_error, require_admin, respond};
 use crate::shell;
 
-pub(crate) async fn admin_members(
-    State(state): State<Shared>,
+pub(crate) async fn admin_members<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<Html<String>, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
-    let rows = (state.ops.members_list)(identity_clone(&identity))
+    let rows = state
+        .ops
+        .members_list(identity_clone(&identity))
         .await
         .map_err(|_| internal_error())?;
     Ok(respond(
@@ -32,8 +35,8 @@ pub(crate) async fn admin_members(
     ))
 }
 
-pub(crate) async fn admin_member_detail(
-    State(state): State<Shared>,
+pub(crate) async fn admin_member_detail<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
     Path(id): Path<String>,
@@ -41,11 +44,15 @@ pub(crate) async fn admin_member_detail(
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
     let user = UserId::new(id);
-    let view = (state.ops.member_detail)((identity_clone(&identity), user.clone()))
+    let view = state
+        .ops
+        .member_detail(identity_clone(&identity), user.clone())
         .await
         .map_err(|_| internal_error())?;
     let as_member = ConsoleIdentity::new(user, Role::Member, identity.session_id().to_owned());
-    let recent = (state.ops.history)((as_member, RequestFilters::default(), None, 10))
+    let recent = state
+        .ops
+        .history(as_member, RequestFilters::default(), None, 10)
         .await
         .map(|page| page.rows)
         .unwrap_or_default();
@@ -54,12 +61,12 @@ pub(crate) async fn admin_member_detail(
         &identity,
         "Member",
         shell::Nav::AdminMembers,
-        || pages::admin_members::render_detail(&view, &recent, (state.ops.now_unix)()),
+        || pages::admin_members::render_detail(&view, &recent, state.ops.now_unix()),
     ))
 }
 
-pub(crate) async fn admin_revoke_token(
-    State(state): State<Shared>,
+pub(crate) async fn admin_revoke_token<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
     Path((id, token)): Path<(String, String)>,
@@ -67,19 +74,23 @@ pub(crate) async fn admin_revoke_token(
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
     let user = UserId::new(id);
-    (state.ops.admin_revoke_token)((
-        identity_clone(&identity),
-        user.clone(),
-        DownstreamKeyId::new(token),
-    ))
-    .await
-    .map_err(|error| match error {
-        ocp_console_usecases::ConsoleError::NotFound => StatusCode::NOT_FOUND.into_response(),
-        _ => internal_error(),
-    })?;
+    state
+        .ops
+        .admin_revoke_token(
+            identity_clone(&identity),
+            user.clone(),
+            DownstreamKeyId::new(token),
+        )
+        .await
+        .map_err(|error| match error {
+            ocp_console_usecases::ConsoleError::NotFound => StatusCode::NOT_FOUND.into_response(),
+            _ => internal_error(),
+        })?;
     // htmx targets `main`: re-render the drill-down so the revoked state
     // shows immediately, mirroring the quota-edit roundtrip.
-    let view = (state.ops.member_detail)((identity_clone(&identity), user))
+    let view = state
+        .ops
+        .member_detail(identity_clone(&identity), user)
         .await
         .map_err(|_| internal_error())?;
     Ok(respond(
@@ -87,7 +98,7 @@ pub(crate) async fn admin_revoke_token(
         &identity,
         "Member",
         shell::Nav::AdminMembers,
-        || pages::admin_members::render_detail(&view, &[], (state.ops.now_unix)()),
+        || pages::admin_members::render_detail(&view, &[], state.ops.now_unix()),
     )
     .into_response())
 }
@@ -98,8 +109,8 @@ pub(crate) struct QuotaForm {
     cost_total_dollars: Option<String>,
 }
 
-pub(crate) async fn edit_quota(
-    State(state): State<Shared>,
+pub(crate) async fn edit_quota<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
     Path(id): Path<String>,
@@ -153,10 +164,14 @@ pub(crate) async fn edit_quota(
     } else {
         Some(QuotaPolicy::from_dimensions(dimensions))
     };
-    (state.ops.set_private_policy)((identity_clone(&identity), user.clone(), policy))
+    state
+        .ops
+        .set_private_policy(identity_clone(&identity), user.clone(), policy)
         .await
         .map_err(|_| internal_error())?;
-    let view = (state.ops.member_detail)((identity_clone(&identity), user))
+    let view = state
+        .ops
+        .member_detail(identity_clone(&identity), user)
         .await
         .map_err(|_| internal_error())?;
     Ok(respond(
@@ -164,7 +179,7 @@ pub(crate) async fn edit_quota(
         &identity,
         "Member",
         shell::Nav::AdminMembers,
-        || pages::admin_members::render_detail(&view, &[], (state.ops.now_unix)()),
+        || pages::admin_members::render_detail(&view, &[], state.ops.now_unix()),
     )
     .into_response())
 }

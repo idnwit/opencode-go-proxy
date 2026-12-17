@@ -15,7 +15,7 @@ use ocp_console_clerk::{ClerkClient, ClerkConfig, ClerkSecret, DevAuth, DevAuthC
 use ocp_console_web::{WebConfig, console_router as build_console_router};
 
 use crate::env::{optional, required};
-use crate::thin_ops::thin_console_ops;
+use crate::thin_ops::ThinConsole;
 use crate::{AppError, ConsoleAuth};
 
 /// Wired console pieces before serving.
@@ -186,50 +186,6 @@ impl ConsoleBinConfig {
     }
 }
 
-/// Identity-bundle construction shared by the two auth modes.
-///
-/// A macro for the same reason as the other erasure sites in this workspace:
-/// `async fn` trait futures are not provably `Send` in generic code, so the
-/// expansion happens where the verifier type is concrete.
-macro_rules! thin_identity {
-    ($verifier:expr) => {{
-        let shared = ::std::sync::Arc::new($verifier);
-        $crate::thin_ops::ThinIdentity {
-            verify: {
-                let shared = ::std::sync::Arc::clone(&shared);
-                ::std::sync::Arc::new(move |token| {
-                    let shared = ::std::sync::Arc::clone(&shared);
-                    Box::pin(async move {
-                        ::ocp_console_usecases::SessionVerifier::verify(&*shared, &token).await
-                    })
-                })
-            },
-            profile: {
-                let shared = ::std::sync::Arc::clone(&shared);
-                ::std::sync::Arc::new(move |subject| {
-                    let shared = ::std::sync::Arc::clone(&shared);
-                    Box::pin(async move {
-                        ::ocp_console_usecases::IdentityDirectory::profile(&*shared, &subject).await
-                    })
-                })
-            },
-            revoke: {
-                let shared = ::std::sync::Arc::clone(&shared);
-                ::std::sync::Arc::new(move |session_id| {
-                    let shared = ::std::sync::Arc::clone(&shared);
-                    Box::pin(async move {
-                        ::ocp_console_usecases::IdentityDirectory::revoke_session(
-                            &*shared,
-                            &session_id,
-                        )
-                        .await
-                    })
-                })
-            },
-        }
-    }};
-}
-
 /// Builds the thin console composition without serving it.
 pub async fn build_console(config: &ConsoleBinConfig) -> Result<ConsoleServices, AppError> {
     let client = ocp_internal_client::InternalClient::new(
@@ -238,10 +194,11 @@ pub async fn build_console(config: &ConsoleBinConfig) -> Result<ConsoleServices,
     )
     .map_err(|_| AppError::Config("invalid account service configuration"))?;
     let client = ocp_internal_client::ConsoleClient::new(client);
-    let identity = match &config.auth {
+    let web_config = copy_web_config_pub(&config.web)?;
+    let router = match &config.auth {
         ConsoleAuth::Clerk(clerk_config) => {
             let verifier = ClerkClient::new(copy_clerk_config_pub(clerk_config)?);
-            thin_identity!(verifier)
+            build_console_router(ThinConsole::new(client, verifier), web_config)
         }
         ConsoleAuth::Dev(dev) => {
             // `docs/specs/console/01-identity.md` dev-mode rule 2: boot
@@ -250,12 +207,10 @@ pub async fn build_console(config: &ConsoleBinConfig) -> Result<ConsoleServices,
                 email = dev.email(),
                 "DEV AUTH ACTIVE: console skips Clerk verification; every request is the dev member; never use in production"
             );
-            thin_identity!(DevAuth::new(copy_dev_config_pub(dev)?))
+            let verifier = DevAuth::new(copy_dev_config_pub(dev)?);
+            build_console_router(ThinConsole::new(client, verifier), web_config)
         }
     };
-    let ops = thin_console_ops(client, identity);
-    let web_config = copy_web_config_pub(&config.web)?;
-    let router = build_console_router(ops, web_config);
     Ok(ConsoleServices {
         router,
         bind: config.web.bind().to_owned(),

@@ -1,8 +1,8 @@
-//! The concrete account-service core: storage-backed services before erasure.
+//! The concrete account-service core: storage-backed services.
 //!
-//! Composition roots build one `AccountCore` over the selected storage port,
-//! then erase it through [`crate::erase_account!`]. Everything here is
-//! deterministic-core: time and randomness are injected.
+//! Composition roots build one `AccountCore` over the selected storage port;
+//! it implements [`crate::AccountOperations`] for the axum surfaces.
+//! Everything here is deterministic-core: time and randomness are injected.
 
 use std::sync::Arc;
 

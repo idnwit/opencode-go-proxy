@@ -1,7 +1,5 @@
 //! Shared in-process test harness for web transport tests.
 
-use std::sync::Arc;
-
 use axum::body::Body;
 use axum::http::Request;
 use ocp_console_usecases::{
@@ -98,7 +96,7 @@ impl IdentityDirectory for ProgrammableVerifier {
     }
 }
 
-/// Builds the erased router over in-memory storage with a programmed verdict.
+/// Builds the console router over in-memory storage with a programmed verdict.
 pub(crate) fn harness(kind: VerdictKind) -> axum::Router {
     harness_mode(kind, false)
 }
@@ -137,9 +135,7 @@ fn harness_mode(kind: VerdictKind, dev_auth: bool) -> axum::Router {
         clock,
         Box::new(ocp_console_usecases::NullPoolRuntime),
     );
-    let web = Arc::new(web);
-    let ops = crate::erase_console!(web);
-    console_router(ops, config())
+    console_router(web, config())
 }
 
 pub(crate) async fn body_string(response: axum::response::Response) -> String {
@@ -304,7 +300,5 @@ pub(crate) async fn harness_pool(
         clock,
         Box::new(pool),
     );
-    let web = Arc::new(web);
-    let ops = crate::erase_console!(web);
-    (console_router(ops, config()), added, enabled)
+    (console_router(web, config()), added, enabled)
 }

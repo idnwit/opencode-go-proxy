@@ -9,6 +9,7 @@ use ocp_kernel_accounts::{DownstreamKeyId, TokenName};
 use ocp_kernel_metering::UsageStatus;
 
 use crate::components::dim_note;
+use crate::ops::ConsoleOperations;
 use crate::pages;
 use crate::routes::{Shared, authenticate, internal_error, require_admin, respond};
 use crate::shell;
@@ -78,22 +79,28 @@ pub(crate) fn identity_clone(identity: &ConsoleIdentity) -> ConsoleIdentity {
     .with_org_role(identity.org_role().map(str::to_owned))
 }
 
-pub(crate) async fn sign_in_page(State(state): State<Shared>) -> Html<String> {
+pub(crate) async fn sign_in_page<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+) -> Html<String> {
     Html(shell::sign_in_page(state.config.sign_in_url()))
 }
 
-pub(crate) async fn dashboard(
-    State(state): State<Shared>,
+pub(crate) async fn dashboard<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
     Query(query): Query<PeriodQuery>,
 ) -> Result<Html<String>, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
-    (state.ops.provision)(identity_clone(&identity))
+    state
+        .ops
+        .provision(identity_clone(&identity))
         .await
         .map_err(|_| internal_error())?;
     let period = Period::parse(query.period.as_deref());
-    let view = (state.ops.dashboard)((identity_clone(&identity), period))
+    let view = state
+        .ops
+        .dashboard(identity_clone(&identity), period)
         .await
         .map_err(|_| internal_error())?;
     Ok(respond(
@@ -105,13 +112,15 @@ pub(crate) async fn dashboard(
     ))
 }
 
-pub(crate) async fn tokens_page(
-    State(state): State<Shared>,
+pub(crate) async fn tokens_page<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<Html<String>, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
-    let rows = (state.ops.list_tokens)(identity_clone(&identity))
+    let rows = state
+        .ops
+        .list_tokens(identity_clone(&identity))
         .await
         .map_err(|_| internal_error())?;
     Ok(respond(
@@ -123,8 +132,8 @@ pub(crate) async fn tokens_page(
     ))
 }
 
-pub(crate) async fn token_form(
-    State(state): State<Shared>,
+pub(crate) async fn token_form<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<Html<String>, Response> {
@@ -137,8 +146,8 @@ pub(crate) struct TokenForm {
     name: String,
 }
 
-pub(crate) async fn create_token(
-    State(state): State<Shared>,
+pub(crate) async fn create_token<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
     Form(form): Form<TokenForm>,
@@ -151,7 +160,9 @@ pub(crate) async fn create_token(
         )
             .into_response()
     })?;
-    let creation = (state.ops.create_token)((identity_clone(&identity), name))
+    let creation = state
+        .ops
+        .create_token(identity_clone(&identity), name)
         .await
         .map_err(|error| {
             let status = match error {
@@ -167,41 +178,45 @@ pub(crate) async fn create_token(
     Ok(Html(pages::tokens::reveal(&creation)).into_response())
 }
 
-pub(crate) async fn revoke_token(
-    State(state): State<Shared>,
+pub(crate) async fn revoke_token<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
     Path(id): Path<String>,
 ) -> Result<StatusCode, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
-    (state.ops.revoke_token)((identity_clone(&identity), DownstreamKeyId::new(id)))
+    state
+        .ops
+        .revoke_token(identity_clone(&identity), DownstreamKeyId::new(id))
         .await
         .map_err(|_| StatusCode::NOT_FOUND.into_response())?;
     Ok(StatusCode::OK)
 }
 
-pub(crate) async fn requests_page(
-    State(state): State<Shared>,
+pub(crate) async fn requests_page<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
     Query(query): Query<HistoryQuery>,
 ) -> Result<Response, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
     let filters = parse_filters(&query);
-    let page = (state.ops.history)((
-        identity_clone(&identity),
-        filters.clone(),
-        query.cursor.clone(),
-        25,
-    ))
-    .await
-    .map_err(|_| internal_error())?;
+    let page = state
+        .ops
+        .history(
+            identity_clone(&identity),
+            filters.clone(),
+            query.cursor.clone(),
+            25,
+        )
+        .await
+        .map_err(|_| internal_error())?;
     if query.cursor.is_some() && headers.contains_key("hx-request") {
         let rows: String = page.rows.iter().map(pages::requests::row_html).collect();
         return Ok(Html(rows).into_response());
     }
     let mut buckets = [0u64; 60];
-    let now_ms = (state.ops.now_unix)() * 1_000;
+    let now_ms = state.ops.now_unix() * 1_000;
     for row in &page.rows {
         let age = now_ms.saturating_sub(row.timestamp_ms);
         let bucket = (age / 60_000).min(59) as usize;
@@ -217,21 +232,23 @@ pub(crate) async fn requests_page(
     .into_response())
 }
 
-pub(crate) async fn request_drawer(
-    State(state): State<Shared>,
+pub(crate) async fn request_drawer<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
     Path(id): Path<String>,
 ) -> Result<Html<String>, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
-    let page = (state.ops.history)((
-        identity_clone(&identity),
-        RequestFilters::default(),
-        None,
-        200,
-    ))
-    .await
-    .map_err(|_| internal_error())?;
+    let page = state
+        .ops
+        .history(
+            identity_clone(&identity),
+            RequestFilters::default(),
+            None,
+            200,
+        )
+        .await
+        .map_err(|_| internal_error())?;
     let row = page
         .rows
         .iter()
@@ -240,8 +257,8 @@ pub(crate) async fn request_drawer(
     Ok(Html(pages::requests::drawer(row)))
 }
 
-pub(crate) async fn admin_usage(
-    State(state): State<Shared>,
+pub(crate) async fn admin_usage<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
     Query(query): Query<PeriodQuery>,
@@ -249,7 +266,9 @@ pub(crate) async fn admin_usage(
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
     let period = Period::parse(query.period.as_deref());
-    let view = (state.ops.fleet)((identity_clone(&identity), period))
+    let view = state
+        .ops
+        .fleet(identity_clone(&identity), period)
         .await
         .map_err(|_| internal_error())?;
     Ok(respond(
@@ -268,11 +287,18 @@ pub(crate) async fn admin_usage(
 /// cannot resurrect stale Clerk state.
 const CLERK_COOKIES: [&str; 3] = ["__session", "__client_uat", "__clerk_db_jwt"];
 
-pub(crate) async fn logout(State(state): State<Shared>, headers: HeaderMap, uri: Uri) -> Response {
+pub(crate) async fn logout<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
     if let Ok(identity) = authenticate(&state, &headers, &uri).await {
         // Best-effort backend revocation; failure still clears the cookie
         // because token lifetime is bounded to ~60 seconds regardless.
-        let _ = (state.ops.revoke_session)(identity.session_id().to_owned()).await;
+        let _ = state
+            .ops
+            .revoke_session(identity.session_id().to_owned())
+            .await;
     }
     let mut response = StatusCode::SEE_OTHER.into_response();
     response.headers_mut().insert(

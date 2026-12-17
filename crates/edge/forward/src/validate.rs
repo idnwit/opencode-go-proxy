@@ -8,13 +8,12 @@
 //! fail-closed semantics: unknown or disabled keys reject `401`, exhausted
 //! quota rejects `429`, and an unverifiable validation rejects `503`.
 //!
-//! The port is a native async trait, matching the workspace port style: it is
-//! consumed statically by the generic forwarder, and `Send`-ness of the
-//! futures is proven at the concrete composition site. Runtime mode selection
-//! uses the [`ValidateMode`] enum adapter rather than trait objects, because
-//! boxed futures over the generic storage traits cannot prove `Send` in
-//! library code — the same limitation behind the `spawn_usage_sink!` macro.
+//! The port declares `+ Send` RPITIT futures, matching the workspace port
+//! style: it is consumed statically by the generic forwarder. Runtime mode
+//! selection uses the [`ValidateMode`] enum adapter rather than trait
+//! objects, so the selection stays static over concrete adapters.
 
+use std::future::Future;
 use std::sync::Arc;
 
 use ocp_edge_api::{DownstreamCredential, ErrorCode, ProxyError};
@@ -60,18 +59,14 @@ impl Validated {
 /// rejection, never an allow. `model` is the requested model id (or the
 /// forwarder's unknown-model fallback) so per-model quota dimensions enforce
 /// synchronously per spec rule 2.
-#[allow(
-    async_fn_in_trait,
-    reason = "native async port traits are intentional workspace contracts"
-)]
 pub trait ValidatePort {
     /// Validates one plaintext downstream credential for one model.
-    async fn validate(
+    fn validate(
         &self,
         credential_plaintext: &str,
         model: &str,
         now_unix: u64,
-    ) -> Result<Validated, ProxyError>;
+    ) -> impl Future<Output = Result<Validated, ProxyError>> + Send;
 }
 
 /// In-process validation adapter: hash lookup, enablement, and virtual-quota
@@ -93,7 +88,7 @@ impl<S> LocalValidate<S> {
 
 impl<S> ValidatePort for LocalValidate<S>
 where
-    S: AccountStore + UsageStore + QuotaStore,
+    S: AccountStore + UsageStore + QuotaStore + Send + Sync,
 {
     async fn validate(
         &self,
@@ -132,8 +127,8 @@ pub enum ValidateMode<L, R> {
 
 impl<L, R> ValidatePort for ValidateMode<L, R>
 where
-    L: ValidatePort,
-    R: ValidatePort,
+    L: ValidatePort + Send + Sync,
+    R: ValidatePort + Send + Sync,
 {
     async fn validate(
         &self,
