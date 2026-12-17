@@ -44,26 +44,8 @@ fn member_rows(view: &AdminFleetView) -> View {
     View::from(rows)
 }
 
-/// Renders the full `<main>` fragment for the fleet usage page.
-pub(crate) fn render(view: &AdminFleetView, period: Period) -> View {
-    let member_ranks: Vec<(String, u8)> = view
-        .members
-        .iter()
-        .take(5)
-        .map(|row| (row.user_id.clone(), row.share_percent))
-        .collect();
-    let model_ranks: Vec<(String, u8)> = view
-        .models
-        .iter()
-        .take(5)
-        .map(|row| (row.model.clone(), row.share_percent))
-        .collect();
-    let rows = member_rows(view);
-    let tokens_value = fmt::tokens(view.totals.input_tokens + view.totals.output_tokens);
-    let requests_value = view.totals.requests.to_string();
-    let members_value = view.members.len().to_string();
-    let cost_value = format!("~{}", fmt::cost(view.totals.cost_micro_usd));
-    let content = view! {
+fn page_header() -> View {
+    view! {
         header(class="title-row") {
             h1 { "Fleet usage" }
             a(
@@ -73,13 +55,26 @@ pub(crate) fn render(view: &AdminFleetView, period: Period) -> View {
                 "hx-target"="main"
             ) { "Manage quotas →" }
         }
-        PeriodPills(active=period, base="/admin/usage")
+    }
+}
+
+fn summary_cards(view: &AdminFleetView) -> View {
+    let tokens_value = fmt::tokens(view.totals.input_tokens + view.totals.output_tokens);
+    let requests_value = view.totals.requests.to_string();
+    let members_value = view.members.len().to_string();
+    let cost_value = format!("~{}", fmt::cost(view.totals.cost_micro_usd));
+    view! {
         section(class="kpi-row", "aria-label"="Fleet usage summary") {
             StatCard(label="Fleet tokens", value=tokens_value)
             StatCard(label="Requests", value=requests_value)
             StatCard(label="Active members", value=members_value)
             StatCard(label="Est. cost", value=cost_value)
         }
+    }
+}
+
+fn rank_panels(member_ranks: Vec<(String, u8)>, model_ranks: Vec<(String, u8)>) -> View {
+    view! {
         section(class="rank-grid", "aria-label"="Fleet usage breakdowns") {
             article(class="panel") {
                 div(class="panel-header") { h2(class="panel-title") { "Top members" } }
@@ -94,6 +89,11 @@ pub(crate) fn render(view: &AdminFleetView, period: Period) -> View {
                 }
             }
         }
+    }
+}
+
+fn member_table(rows: View) -> View {
+    view! {
         section(class="panel table-panel") {
             div(class="panel-header") {
                 h2(class="panel-title") { "Per member" }
@@ -115,6 +115,33 @@ pub(crate) fn render(view: &AdminFleetView, period: Period) -> View {
                 }
             }
         }
+    }
+}
+
+/// Renders the full `<main>` fragment for the fleet usage page.
+pub(crate) fn render(view: &AdminFleetView, period: Period) -> View {
+    let member_ranks: Vec<(String, u8)> = view
+        .members
+        .iter()
+        .take(5)
+        .map(|row| (row.user_id.clone(), row.share_percent))
+        .collect();
+    let model_ranks: Vec<(String, u8)> = view
+        .models
+        .iter()
+        .take(5)
+        .map(|row| (row.model.clone(), row.share_percent))
+        .collect();
+    let header = page_header();
+    let cards = summary_cards(view);
+    let ranks = rank_panels(member_ranks, model_ranks);
+    let rows = member_table(member_rows(view));
+    let content = view! {
+        (header)
+        PeriodPills(active=period, base="/admin/usage")
+        (cards)
+        (ranks)
+        (rows)
     };
     crate::shell::main_column(content)
 }

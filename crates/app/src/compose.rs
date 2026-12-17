@@ -194,6 +194,11 @@ where
 
 fn assert_upstream_port<T: ocp_upstream_contract::UpstreamClient>() {}
 
+/// Seeds configured keys under positional reserved ids `boot-key-1..N`.
+///
+/// The in-process adapter is fresh per boot, so seeding never reconciles
+/// old entries; the durable account service documents the same positional
+/// reserved-id semantics for re-seeding and key removal.
 async fn seed_upstream_keys(config: &AppConfig, storage: &SharedStorage) -> Result<(), AppError> {
     let now = now_unix_seconds();
     for (index, secret) in config.upstream_keys().iter().enumerate() {
@@ -254,15 +259,12 @@ fn build_console(
                 storage,
                 upstream,
                 clerk,
-                web_config,
+                web_config.clone(),
                 Box::new(secure_random_bytes),
                 Box::new(now_unix_seconds),
                 Box::new(ForwardPoolInspector::new(forwarder)),
             );
-            Ok(build_console_router(
-                web,
-                copy_web_config(config.console_web())?,
-            ))
+            Ok(build_console_router(web, web_config))
         }
         crate::config::ConsoleAuth::Dev(dev) => {
             // `docs/specs/console/01-identity.md` dev-mode rule 2: the mode
@@ -277,15 +279,12 @@ fn build_console(
                 storage,
                 upstream,
                 dev_auth,
-                web_config,
+                web_config.clone(),
                 Box::new(secure_random_bytes),
                 Box::new(now_unix_seconds),
                 Box::new(ForwardPoolInspector::new(forwarder)),
             );
-            Ok(build_console_router(
-                web,
-                copy_web_config(config.console_web())?,
-            ))
+            Ok(build_console_router(web, web_config))
         }
     }
 }

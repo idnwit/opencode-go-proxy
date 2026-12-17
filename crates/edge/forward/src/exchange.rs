@@ -21,9 +21,9 @@ use crate::{ClockFn, IdGenFn};
 /// `next_chunk` forwards the exact upstream bytes in order; the shadow
 /// metering copy never alters them. The stream ends at upstream EOF. A
 /// mid-stream upstream failure finalizes the usage record `failed` and
-/// surfaces as an error: the erased downstream boundary carries typed stream
-/// errors, so the transport aborts the response body rather than letting a
-/// truncation pass for a complete response.
+/// surfaces as an error: the downstream transport boundary carries typed
+/// stream errors, so the transport aborts the response body rather than
+/// letting a truncation pass for a complete response.
 pub struct ForwardExchange<E>
 where
     E: UpstreamExchange,

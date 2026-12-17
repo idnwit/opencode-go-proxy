@@ -109,16 +109,7 @@ pub(crate) struct QuotaForm {
     cost_total_dollars: Option<String>,
 }
 
-pub(crate) async fn edit_quota<B: ConsoleOperations>(
-    State(state): State<Shared<B>>,
-    headers: HeaderMap,
-    uri: Uri,
-    Path(id): Path<String>,
-    Form(form): Form<QuotaForm>,
-) -> Result<Response, Response> {
-    let identity = authenticate(&state, &headers, &uri).await?;
-    require_admin(&identity)?;
-    let user = UserId::new(id);
+fn policy_from_form(form: &QuotaForm) -> Result<Option<QuotaPolicy>, Response> {
     let mut dimensions = std::collections::BTreeMap::new();
     if let Some(tokens) = form
         .tokens_total
@@ -159,11 +150,24 @@ pub(crate) async fn edit_quota<B: ConsoleOperations>(
         let micro = (parsed * 1_000_000.0).round() as u64;
         dimensions.insert(Dimension::CostTotal, QuotaBound::Finite(micro));
     }
-    let policy = if dimensions.is_empty() {
+    Ok(if dimensions.is_empty() {
         None
     } else {
         Some(QuotaPolicy::from_dimensions(dimensions))
-    };
+    })
+}
+
+pub(crate) async fn edit_quota<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(id): Path<String>,
+    Form(form): Form<QuotaForm>,
+) -> Result<Response, Response> {
+    let identity = authenticate(&state, &headers, &uri).await?;
+    require_admin(&identity)?;
+    let user = UserId::new(id);
+    let policy = policy_from_form(&form)?;
     state
         .ops
         .set_private_policy(identity_clone(&identity), user.clone(), policy)

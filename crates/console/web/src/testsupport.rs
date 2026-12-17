@@ -106,7 +106,22 @@ pub(crate) fn harness_dev(kind: VerdictKind) -> axum::Router {
     harness_mode(kind, true)
 }
 
+/// Builds the console router and returns it with its backing in-memory storage.
+pub(crate) fn harness_with_storage(kind: VerdictKind) -> (axum::Router, InMemoryStorage) {
+    let storage = InMemoryStorage::new();
+    let router = harness_mode_storage(kind, false, storage.clone());
+    (router, storage)
+}
+
 fn harness_mode(kind: VerdictKind, dev_auth: bool) -> axum::Router {
+    harness_mode_storage(kind, dev_auth, InMemoryStorage::new())
+}
+
+fn harness_mode_storage(
+    kind: VerdictKind,
+    dev_auth: bool,
+    storage: InMemoryStorage,
+) -> axum::Router {
     let randomness: RandomnessSource = Box::new(|| {
         let mut state = 7u64;
         std::array::from_fn(|_| {
@@ -127,7 +142,7 @@ fn harness_mode(kind: VerdictKind, dev_auth: bool) -> axum::Router {
         if dev_auth { base.with_dev_auth() } else { base }
     };
     let web = ConsoleWeb::new(
-        InMemoryStorage::new(),
+        storage,
         NoopUpstream,
         ProgrammableVerifier::new(kind),
         config(),

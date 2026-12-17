@@ -20,85 +20,109 @@ const BASELINE: f64 = 150.0;
 /// Maximum series height in px.
 const MAX_HEIGHT: f64 = 126.0;
 
+/// Empty ghost bars: uniform low-opacity columns teaching the shape.
+fn ghost_bars(days: &[DaySeriesRow]) -> Vec<View> {
+    let mut shapes = Vec::new();
+    for (index, _day) in days.iter().enumerate().take(30) {
+        let x = (ORIGIN_X + index * PITCH).to_string();
+        let width = WIDTH.to_string();
+        shapes.push(view! {
+            rect(
+                x=x,
+                y="100",
+                width=width,
+                height="50",
+                rx="2",
+                fill="var(--chart-1)",
+                opacity=".12"
+            ) {}
+        });
+    }
+    shapes
+}
+
+fn color_index(models: &[String], series_index: usize, model: &str) -> usize {
+    models
+        .iter()
+        .position(|known| known == model)
+        .map(|pos| pos % 6 + 1)
+        .unwrap_or(series_index % 6 + 1)
+}
+
+fn stack_rect(x_value: usize, y: f64, height: f64, color_index: usize, title: String) -> View {
+    let x_text = x_value.to_string();
+    let width_text = WIDTH.to_string();
+    let y_text = format!("{y:.0}");
+    let height_text = format!("{height:.0}");
+    let fill = format!("var(--chart-{color_index})");
+    view! {
+        rect(
+            x=x_text,
+            y=y_text,
+            width=width_text,
+            height=height_text,
+            rx="2",
+            fill=fill
+        ) {
+            title { (title) }
+        }
+    }
+}
+
+fn axis_label(x_value: usize, day: &DaySeriesRow) -> View {
+    let label_x = (x_value + WIDTH / 2).to_string();
+    let text = crate::fmt::date_ms(day.day_start_ms);
+    view! {
+        text(
+            x=label_x,
+            y="169",
+            "text-anchor"="middle",
+            fill="var(--text-faint)",
+            "font-family"="IBM Plex Mono",
+            "font-size"="10"
+        ) { (text) }
+    }
+}
+
+fn day_column(index: usize, day: &DaySeriesRow, models: &[String], scale: f64) -> Vec<View> {
+    let x_value = ORIGIN_X + index * PITCH;
+    let mut y = BASELINE;
+    let mut shapes = Vec::new();
+    for (series_index, (model, value)) in day.series.iter().enumerate() {
+        if *value == 0 {
+            continue;
+        }
+        let height = (*value as f64 * scale).max(2.0);
+        y -= height;
+        let color_index = color_index(models, series_index, model);
+        let title = format!(
+            "{}: {} tokens",
+            crate::fmt::date_ms(day.day_start_ms),
+            tokens(*value)
+        );
+        shapes.push(stack_rect(x_value, y, height, color_index, title));
+    }
+    if (index + 1).is_multiple_of(5) || index == 0 {
+        shapes.push(axis_label(x_value, day));
+    }
+    shapes
+}
+
 /// Renders the usage-over-time stacked bar chart.
 ///
 /// Series stack bottom-up in `--chart-1..6` fixed order per model rank, tooltips
 /// are native `<title>` elements, and the baseline is the only gridline.
 pub(crate) fn stacked_bars(days: &[DaySeriesRow], models: &[String], label: &str) -> View {
     let max_total = days.iter().map(|day| day.total).max().unwrap_or(0);
-    let mut shapes = Vec::new();
-    if max_total == 0 {
-        // Empty ghost bars: uniform low-opacity columns teaching the shape.
-        for (index, _day) in days.iter().enumerate().take(30) {
-            let x = (ORIGIN_X + index * PITCH).to_string();
-            let width = WIDTH.to_string();
-            shapes.push(view! {
-                rect(
-                    x=x,
-                    y="100",
-                    width=width,
-                    height="50",
-                    rx="2",
-                    fill="var(--chart-1)",
-                    opacity=".12"
-                ) {}
-            });
-        }
+    let shapes: Vec<View> = if max_total == 0 {
+        ghost_bars(days)
     } else {
         let scale = MAX_HEIGHT / max_total as f64;
-        for (index, day) in days.iter().enumerate() {
-            let x_value = ORIGIN_X + index * PITCH;
-            let mut y = BASELINE;
-            for (series_index, (model, value)) in day.series.iter().enumerate() {
-                if *value == 0 {
-                    continue;
-                }
-                let height = (*value as f64 * scale).max(2.0);
-                y -= height;
-                let color_index = models
-                    .iter()
-                    .position(|known| known == model)
-                    .map(|pos| pos % 6 + 1)
-                    .unwrap_or(series_index % 6 + 1);
-                let title = format!(
-                    "{}: {} tokens",
-                    crate::fmt::date_ms(day.day_start_ms),
-                    tokens(*value)
-                );
-                let x_text = x_value.to_string();
-                let width_text = WIDTH.to_string();
-                let y_text = format!("{y:.0}");
-                let height_text = format!("{height:.0}");
-                let fill = format!("var(--chart-{color_index})");
-                shapes.push(view! {
-                    rect(
-                        x=x_text,
-                        y=y_text,
-                        width=width_text,
-                        height=height_text,
-                        rx="2",
-                        fill=fill
-                    ) {
-                        title { (title) }
-                    }
-                });
-            }
-            if (index + 1) % 5 == 0 || index == 0 {
-                let label_x = (x_value + WIDTH / 2).to_string();
-                let text = crate::fmt::date_ms(day.day_start_ms);
-                shapes.push(view! {
-                    text(
-                        x=label_x,
-                        y="169",
-                        "text-anchor"="middle",
-                        fill="var(--text-faint)",
-                        "font-family"="IBM Plex Mono",
-                        "font-size"="10"
-                    ) { (text) }
-                });
-            }
-        }
-    }
+        days.iter()
+            .enumerate()
+            .flat_map(|(index, day)| day_column(index, day, models, scale))
+            .collect()
+    };
     let label_attr = label.to_owned();
     let shapes = View::from(shapes);
     view! {

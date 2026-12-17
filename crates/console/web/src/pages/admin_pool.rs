@@ -192,21 +192,45 @@ fn kpi_cards(view: &AdminPoolView) -> View {
     }
 }
 
-fn live_view(view: &AdminPoolView, now: u64) -> View {
-    let kpis = kpi_cards(view);
-    let rows: View = if view.rows.is_empty() {
+fn pool_rows(view: &AdminPoolView, now: u64) -> View {
+    if view.rows.is_empty() {
         let empty = view! {
             EmptyState(message="No upstream keys in the pool yet.")
         };
-        view! {
+        return view! {
             tr {
                 td(colspan="7") { (empty) }
             }
+        };
+    }
+    let rendered: Vec<View> = view.rows.iter().map(|row| row_view(row, now)).collect();
+    View::from(rendered)
+}
+
+fn table_panel(rows: View) -> View {
+    view! {
+        section(class="panel table-panel") {
+            div(class="table-scroll") {
+                table(class="data-table") {
+                    thead {
+                        tr {
+                            th { "Key" }
+                            th { "State" }
+                            th(class="num") { "Sticky" }
+                            th { "Rolling 5h" }
+                            th { "Weekly" }
+                            th { "Monthly" }
+                            th("aria-label"="Actions") {}
+                        }
+                    }
+                    tbody { (rows) }
+                }
+            }
         }
-    } else {
-        let rendered: Vec<View> = view.rows.iter().map(|row| row_view(row, now)).collect();
-        View::from(rendered)
-    };
+    }
+}
+
+fn pool_note(view: &AdminPoolView) -> String {
     // Honest propagation timing (`docs/specs/console/06-key-pool.md`
     // actions rules 1-2): last-known sync views disclose that mutations and
     // meters lag one pool sync interval; a live-pool view stays silent.
@@ -215,9 +239,15 @@ fn live_view(view: &AdminPoolView, now: u64) -> View {
     } else {
         ""
     };
-    let note = format!(
+    format!(
         "Selection is sticky-session first, then round-robin skipping keys whose rolling or monthly meter is rate-limited. Cooldowns expire automatically.{propagation}"
-    );
+    )
+}
+
+fn live_view(view: &AdminPoolView, now: u64) -> View {
+    let kpis = kpi_cards(view);
+    let table = table_panel(pool_rows(view, now));
+    let note = pool_note(view);
     view! {
         div(
             id="pool-live",
@@ -226,24 +256,7 @@ fn live_view(view: &AdminPoolView, now: u64) -> View {
             "hx-swap"="outerHTML"
         ) {
             section(class="kpi-row", "aria-label"="Pool summary") { (kpis) }
-            section(class="panel table-panel") {
-                div(class="table-scroll") {
-                    table(class="data-table") {
-                        thead {
-                            tr {
-                                th { "Key" }
-                                th { "State" }
-                                th(class="num") { "Sticky" }
-                                th { "Rolling 5h" }
-                                th { "Weekly" }
-                                th { "Monthly" }
-                                th("aria-label"="Actions") {}
-                            }
-                        }
-                        tbody { (rows) }
-                    }
-                }
-            }
+            (table)
             p(class="table-note") { (note) }
         }
     }

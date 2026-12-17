@@ -1,6 +1,6 @@
-//! Boundary contract tests that must not depend on forwarding: the
-//! exchange error surface and response-side hop-by-hop stripping, driven
-//! through a hand-rolled handler.
+//! Boundary contract tests that must not depend on forwarding: response-side
+//! hop-by-hop stripping driven through a hand-rolled handler. Exchange stream
+//! error ordering is covered by the routes unit tests.
 
 use std::sync::Arc;
 
@@ -26,36 +26,22 @@ fn client() -> reqwest::Client {
     reqwest::Client::new()
 }
 
-/// A handler whose exchange head carries hop-by-hop headers and whose stream
-/// optionally fails mid-body, for boundary tests that must not depend on
-/// forwarding.
-struct BrokenHandler {
-    fail_mid_stream: bool,
-}
+/// A stateless handler whose response head carries hop-by-hop headers, for
+/// boundary tests that must not depend on forwarding.
+struct StubHandler;
 
-struct BrokenExchange {
+struct StubExchange {
     head: ocp_edge_api::InferenceResponseHead,
     chunks: std::collections::VecDeque<Vec<u8>>,
-    yielded_error: bool,
 }
 
-impl ocp_edge_api::InferenceExchange for BrokenExchange {
+impl ocp_edge_api::InferenceExchange for StubExchange {
     fn head(&self) -> &ocp_edge_api::InferenceResponseHead {
         &self.head
     }
 
     async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, ocp_edge_api::ProxyError> {
-        if let Some(chunk) = self.chunks.pop_front() {
-            return Ok(Some(chunk));
-        }
-        if self.yielded_error {
-            return Ok(None);
-        }
-        self.yielded_error = true;
-        Err(ocp_edge_api::ProxyError::new(
-            ocp_edge_api::ErrorCode::UpstreamUnreachableError,
-            "stream broke mid-body",
-        ))
+        Ok(self.chunks.pop_front())
     }
 
     async fn cancel(self) -> Result<(), ocp_edge_api::ProxyError> {
@@ -63,41 +49,13 @@ impl ocp_edge_api::InferenceExchange for BrokenExchange {
     }
 }
 
-impl ocp_edge_api::InferenceHandler for BrokenHandler {
-    type Exchange = BrokenExchange;
+impl ocp_edge_api::InferenceHandler for StubHandler {
+    type Exchange = StubExchange;
 
     async fn open(
         &self,
         _request: ocp_edge_api::InferenceRequest,
     ) -> Result<Self::Exchange, ocp_edge_api::ProxyError> {
-        if !self.fail_mid_stream {
-            let head = ocp_edge_api::InferenceResponseHead::new(
-                200,
-                vec![
-                    ocp_edge_api::DownstreamHeader::new(
-                        "content-type".to_owned(),
-                        "text/event-stream".to_owned(),
-                    ),
-                    ocp_edge_api::DownstreamHeader::new(
-                        "connection".to_owned(),
-                        "x-evil-hop".to_owned(),
-                    ),
-                    ocp_edge_api::DownstreamHeader::new(
-                        "x-evil-hop".to_owned(),
-                        "must-not-forward".to_owned(),
-                    ),
-                    ocp_edge_api::DownstreamHeader::new(
-                        "x-end-to-end".to_owned(),
-                        "visible".to_owned(),
-                    ),
-                ],
-            );
-            return Ok(BrokenExchange {
-                head,
-                chunks: vec![b"data: one\n\n".to_vec()].into(),
-                yielded_error: true,
-            });
-        }
         let head = ocp_edge_api::InferenceResponseHead::new(
             200,
             vec![
@@ -119,19 +77,16 @@ impl ocp_edge_api::InferenceHandler for BrokenHandler {
                 ),
             ],
         );
-        Ok(BrokenExchange {
+        Ok(StubExchange {
             head,
             chunks: vec![b"data: one\n\n".to_vec()].into(),
-            yielded_error: false,
         })
     }
 }
 
 #[tokio::test]
 async fn response_side_strips_connection_nominated_headers() {
-    let handler = Arc::new(BrokenHandler {
-        fail_mid_stream: false,
-    });
+    let handler = Arc::new(StubHandler);
     let url = spawn_server(inference_router(handler)).await;
     let response = client()
         .post(format!("{url}/openai/v1/chat/completions"))

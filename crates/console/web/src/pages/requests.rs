@@ -27,18 +27,20 @@ fn option(value: &str, label: &str, selected: bool) -> View {
     }
 }
 
-fn filter_bar(page: &HistoryPage, filters: &RequestFilters) -> View {
-    let token_options: Vec<View> =
-        std::iter::once(option("", "Token: all", filters.token.is_none()))
-            .chain(
-                page.tokens.iter().map(|(id, name)| {
-                    option(id, name, filters.token.as_deref() == Some(id.as_str()))
-                }),
-            )
-            .collect();
-    let mut model_options: Vec<View> = vec![option("", "Model: all", filters.model.is_none())];
+fn token_options(page: &HistoryPage, filters: &RequestFilters) -> Vec<View> {
+    std::iter::once(option("", "Token: all", filters.token.is_none()))
+        .chain(
+            page.tokens
+                .iter()
+                .map(|(id, name)| option(id, name, filters.token.as_deref() == Some(id.as_str()))),
+        )
+        .collect()
+}
+
+fn model_options(page: &HistoryPage, filters: &RequestFilters) -> Vec<View> {
+    let mut options: Vec<View> = vec![option("", "Model: all", filters.model.is_none())];
     for model in &page.models {
-        model_options.push(option(
+        options.push(option(
             model,
             model,
             filters.model.as_deref() == Some(model.as_str()),
@@ -50,30 +52,49 @@ fn filter_bar(page: &HistoryPage, filters: &RequestFilters) -> View {
     if let Some(active) = &filters.model
         && !page.models.contains(active)
     {
-        model_options.push(option(active, active, true));
+        options.push(option(active, active, true));
     }
-    let status_value = match filters.status {
+    options
+}
+
+fn status_value(status: Option<UsageStatus>) -> &'static str {
+    match status {
         Some(UsageStatus::Completed) => "200",
         Some(UsageStatus::Incomplete) => "incomplete",
         Some(UsageStatus::Failed) => "500",
         None => "",
-    };
-    let status_options = vec![
-        option("", "Status: all", status_value.is_empty()),
-        option("200", "200", status_value == "200"),
-        option("incomplete", "incomplete", status_value == "incomplete"),
-        option("500", "500", status_value == "500"),
-    ];
+    }
+}
+
+fn status_options(filters: &RequestFilters) -> Vec<View> {
+    let active = status_value(filters.status);
+    vec![
+        option("", "Status: all", active.is_empty()),
+        option("200", "200", active == "200"),
+        option("incomplete", "incomplete", active == "incomplete"),
+        option("500", "500", active == "500"),
+    ]
+}
+
+fn date_bounds(filters: &RequestFilters) -> (String, String) {
     // The `to` bound is stored exclusive one day past the picked date, so
     // the input renders the day before the stored midnight.
-    let from_value = filters
+    let from = filters
         .from_ms
         .map(fmt::date_input_value)
         .unwrap_or_default();
-    let to_value = filters
+    let to = filters
         .to_ms
         .map(|ms| fmt::date_input_value(ms.saturating_sub(86_400_000)))
         .unwrap_or_default();
+    (from, to)
+}
+
+fn filter_bar(page: &HistoryPage, filters: &RequestFilters) -> View {
+    let token_options = token_options(page, filters);
+    let model_options = model_options(page, filters);
+    let status_options = status_options(filters);
+    let (from_value, to_value) = date_bounds(filters);
     // One real form carries every filter control: a change anywhere submits
     // the full state, so filters combine instead of resetting each other.
     // htmx swaps `main` and pushes the URL; without JavaScript the same form
@@ -126,12 +147,7 @@ fn filter_query(filters: &RequestFilters) -> String {
         parts.push(format!("model={}", crate::url_encode(model)));
     }
     if let Some(status) = filters.status {
-        let value = match status {
-            UsageStatus::Completed => "200",
-            UsageStatus::Incomplete => "incomplete",
-            UsageStatus::Failed => "500",
-        };
-        parts.push(format!("status={value}"));
+        parts.push(format!("status={}", status_value(Some(status))));
     }
     if let Some(token) = &filters.token {
         parts.push(format!("token={}", crate::url_encode(token)));
@@ -200,15 +216,41 @@ fn detail_row(label: &'static str, value: String) -> View {
     }
 }
 
-fn drawer_view(row: &RequestRow) -> View {
-    let status = row.status;
-    let status_pill = view! { RequestStatusPill(status=status) };
-    let date = fmt::date_ms(row.timestamp_ms);
-    let id_text = row.id.clone();
-    let id_attr = row.id.clone();
-    let model = row.model.clone().unwrap_or_else(|| "—".to_owned());
-    let token_name = row.token_name.clone().unwrap_or_else(|| "—".to_owned());
-    let protocol = protocol_label(row);
+fn drawer_header() -> View {
+    let close_attrs = bare_marker("data-close-drawer");
+    view! {
+        header(class="drawer-header") {
+            h2(class="drawer-title") { "Request detail" }
+            button(
+                class="icon-btn",
+                r#type="button",
+                "aria-label"="Close request detail",
+                ..close_attrs
+            ) { "×" }
+        }
+    }
+}
+
+fn drawer_id_row(id: &str) -> View {
+    let id_text = id.to_owned();
+    let id_attr = id.to_owned();
+    view! {
+        div(class="detail-row") {
+            dt { "request id" }
+            dd(class="with-copy") {
+                span(class="mono") { (id_text) }
+                button(
+                    class="copy-btn",
+                    r#type="button",
+                    "data-copy"=id_attr,
+                    "aria-label"="Copy request id"
+                ) { "copy" }
+            }
+        }
+    }
+}
+
+fn drawer_metrics(row: &RequestRow) -> View {
     let latency = detail_row("latency total", fmt::latency(row.latency_ms));
     let ttft = detail_row(
         "time to first token",
@@ -230,7 +272,43 @@ fn drawer_view(row: &RequestRow) -> View {
             .map(|micro| format!("~{}", fmt::cost(micro)))
             .unwrap_or_else(|| "—".to_owned()),
     );
-    let close_attrs = bare_marker("data-close-drawer");
+    view! {
+        (latency)
+        (ttft)
+        (tokens)
+        (cost)
+    }
+}
+
+fn drawer_body(row: &RequestRow) -> View {
+    let status = row.status;
+    let status_pill = view! { RequestStatusPill(status=status) };
+    let date = fmt::date_ms(row.timestamp_ms);
+    let id_row = drawer_id_row(&row.id);
+    let model = row.model.clone().unwrap_or_else(|| "—".to_owned());
+    let token_name = row.token_name.clone().unwrap_or_else(|| "—".to_owned());
+    let protocol = protocol_label(row);
+    let metrics = drawer_metrics(row);
+    view! {
+        div(class="drawer-body") {
+            div(class="drawer-status") {
+                (status_pill)
+                span(class="mono tnum dim") { (date) }
+            }
+            dl(class="detail-list") {
+                (id_row)
+                div(class="detail-row") { dt { "model" } dd(class="mono") { (model) } }
+                div(class="detail-row") { dt { "token" } dd { (token_name) } }
+                div(class="detail-row") { dt { "protocol" } dd(class="mono") { (protocol) } }
+                (metrics)
+            }
+        }
+    }
+}
+
+fn drawer_view(row: &RequestRow) -> View {
+    let header = drawer_header();
+    let body = drawer_body(row);
     view! {
         div(class="drawer-backdrop", "aria-hidden"="true") {}
         aside(
@@ -238,42 +316,8 @@ fn drawer_view(row: &RequestRow) -> View {
             id="request-drawer",
             "aria-label"="Request detail drawer"
         ) {
-            header(class="drawer-header") {
-                h2(class="drawer-title") { "Request detail" }
-                button(
-                    class="icon-btn",
-                    r#type="button",
-                    "aria-label"="Close request detail",
-                    ..close_attrs
-                ) { "×" }
-            }
-            div(class="drawer-body") {
-                div(class="drawer-status") {
-                    (status_pill)
-                    span(class="mono tnum dim") { (date) }
-                }
-                dl(class="detail-list") {
-                    div(class="detail-row") {
-                        dt { "request id" }
-                        dd(class="with-copy") {
-                            span(class="mono") { (id_text) }
-                            button(
-                                class="copy-btn",
-                                r#type="button",
-                                "data-copy"=id_attr,
-                                "aria-label"="Copy request id"
-                            ) { "copy" }
-                        }
-                    }
-                    div(class="detail-row") { dt { "model" } dd(class="mono") { (model) } }
-                    div(class="detail-row") { dt { "token" } dd { (token_name) } }
-                    div(class="detail-row") { dt { "protocol" } dd(class="mono") { (protocol) } }
-                    (latency)
-                    (ttft)
-                    (tokens)
-                    (cost)
-                }
-            }
+            (header)
+            (body)
             footer(class="drawer-footer") { "Prompt and completion content is never stored." }
         }
     }

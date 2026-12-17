@@ -81,11 +81,12 @@ pub(crate) async fn create_team<B: ConsoleOperations>(
             ocp_console_usecases::ConsoleError::Conflict => {
                 (StatusCode::CONFLICT, "a team with this name already exists").into_response()
             }
-            _ => (
+            ocp_console_usecases::ConsoleError::InvalidInput => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "team names are 1–64 characters",
             )
                 .into_response(),
+            _ => internal_error(),
         })?;
     Ok(Redirect::to("/admin/teams").into_response())
 }

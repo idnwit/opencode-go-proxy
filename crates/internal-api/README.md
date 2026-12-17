@@ -12,7 +12,7 @@ This crate is the inter-service contract of the three-service split (`docs/specs
 | `POST /internal/usage/report` | [`UsageReportRequest`] | [`UsageReportResponse`] |
 | `POST /internal/pool/sync` | [`PoolSyncRequest`] | [`PoolSyncResponse`] |
 
-Console internal endpoint types under `/internal/console/` are deferred until the console/account split lands; they will live here once defined.
+Console-internal `/internal/console/` wire JSON is handled privately between `crates/account` and `crates/internal-client`; its types do not cross this crate's interface.
 
 ## Usage
 
