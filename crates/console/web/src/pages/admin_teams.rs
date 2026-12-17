@@ -37,11 +37,11 @@ fn burn_meter(row: &AdminTeamRow) -> View {
             }
         };
     };
-    let percent = if limit == 0 {
-        100
-    } else {
-        u8::try_from(((row.month_burn_tokens.saturating_mul(100)) / limit).min(100)).unwrap_or(100)
-    };
+    let percent = row
+        .month_burn_tokens
+        .saturating_mul(100)
+        .checked_div(limit)
+        .map_or(100, |value| u8::try_from(value.min(100)).unwrap_or(100));
     let percent_text = format!("{percent}%");
     let label = format!(
         "{} / {}",
@@ -61,44 +61,48 @@ fn burn_meter(row: &AdminTeamRow) -> View {
     }
 }
 
-/// Renders the teams list page with real rows.
-pub(crate) fn render_list(rows: &[AdminTeamRow]) -> View {
-    let body: View = if rows.is_empty() {
+fn team_row(row: &AdminTeamRow) -> View {
+    let name = row.name.clone();
+    let member_count = row.member_count.to_string();
+    let allocation = allocation_summary(&row.policy);
+    let burn = burn_meter(row);
+    let href = format!("/admin/teams/{}", row.team_id.as_str());
+    let hx_get = href.clone();
+    view! {
+        tr {
+            td {
+                strong(style="color:var(--text-strong);font-weight:500") { (name) }
+            }
+            td(class="mono tnum") { (member_count) }
+            td { (allocation) }
+            td { (burn) }
+            td {
+                a(href=href, "hx-get"=hx_get, "hx-target"="main") { "view" }
+            }
+        }
+    }
+}
+
+fn list_body(rows: &[AdminTeamRow]) -> View {
+    if rows.is_empty() {
         let empty = view! {
             EmptyState(
                 message="No teams yet. Create one to allocate one policy to a group of members at once."
             )
         };
-        view! {
+        return view! {
             tr {
                 td(colspan="5") { (empty) }
             }
-        }
-    } else {
-        let mut rendered = Vec::with_capacity(rows.len());
-        for row in rows {
-            let name = row.name.clone();
-            let member_count = row.member_count.to_string();
-            let allocation = allocation_summary(&row.policy);
-            let burn = burn_meter(row);
-            let href = format!("/admin/teams/{}", row.team_id.as_str());
-            let hx_get = href.clone();
-            rendered.push(view! {
-                tr {
-                    td {
-                        strong(style="color:var(--text-strong);font-weight:500") { (name) }
-                    }
-                    td(class="mono tnum") { (member_count) }
-                    td { (allocation) }
-                    td { (burn) }
-                    td {
-                        a(href=href, "hx-get"=hx_get, "hx-target"="main") { "view" }
-                    }
-                }
-            });
-        }
-        View::from(rendered)
-    };
+        };
+    }
+    let rendered: Vec<View> = rows.iter().map(team_row).collect();
+    View::from(rendered)
+}
+
+/// Renders the teams list page with real rows.
+pub(crate) fn render_list(rows: &[AdminTeamRow]) -> View {
+    let body = list_body(rows);
     let content = view! {
         header(class="title-row") {
             h1 { "Teams" }
@@ -222,18 +226,14 @@ fn member_rows(view: &AdminTeamView) -> View {
     View::from(rows)
 }
 
-/// Renders the team detail page with real member rows.
-pub(crate) fn render_detail(view: &AdminTeamView) -> View {
-    let team_id = view.team_id.as_str().to_owned();
+fn detail_header(view: &AdminTeamView) -> View {
     let name = view.name.clone();
     let subtitle = format!(
         "{} per member per month · {} members",
         allocation_summary(&view.policy),
         view.members.len()
     );
-    let members = member_rows(view);
-    let add_url = format!("/admin/teams/{team_id}/members");
-    let content = view! {
+    view! {
         header(class="title-row", style="align-items:flex-end") {
             div {
                 a(
@@ -246,6 +246,12 @@ pub(crate) fn render_detail(view: &AdminTeamView) -> View {
                 p(class="page-subtitle") { (subtitle) }
             }
         }
+    }
+}
+
+fn members_panel(view: &AdminTeamView) -> View {
+    let members = member_rows(view);
+    view! {
         section(class="panel table-panel") {
             div(class="panel-header") { h2(class="panel-title") { "Members" } }
             div(class="table-scroll") {
@@ -261,6 +267,11 @@ pub(crate) fn render_detail(view: &AdminTeamView) -> View {
                 }
             }
         }
+    }
+}
+
+fn add_member_panel(add_url: String) -> View {
+    view! {
         section(class="panel", style="margin-top:20px") {
             div(class="panel-body") {
                 form("hx-post"=add_url, "hx-target"="main") {
@@ -280,6 +291,11 @@ pub(crate) fn render_detail(view: &AdminTeamView) -> View {
                 }
             }
         }
+    }
+}
+
+fn about_panel() -> View {
+    view! {
         section(class="panel", style="margin-top:20px") {
             div(class="panel-header") { h2(class="panel-title") { "About team quota" } }
             div(class="panel-body") {
@@ -288,6 +304,21 @@ pub(crate) fn render_detail(view: &AdminTeamView) -> View {
                 }
             }
         }
+    }
+}
+
+/// Renders the team detail page with real member rows.
+pub(crate) fn render_detail(view: &AdminTeamView) -> View {
+    let add_url = format!("/admin/teams/{}/members", view.team_id.as_str());
+    let header = detail_header(view);
+    let members = members_panel(view);
+    let add_member = add_member_panel(add_url);
+    let about = about_panel();
+    let content = view! {
+        (header)
+        (members)
+        (add_member)
+        (about)
     };
     crate::shell::main_column(content)
 }

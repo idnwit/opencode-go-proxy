@@ -119,6 +119,7 @@ async fn add_key_flow_validates_and_propagates() {
     );
     let body = body_string(invalid).await;
     assert!(body.contains("alphanumeric body"), "case=shape error shown");
+    assert_no_hydration_artifacts(&body, "add-key error dialog");
 
     // Duplicate material conflicts.
     let duplicate = router
@@ -131,6 +132,7 @@ async fn add_key_flow_validates_and_propagates() {
         StatusCode::CONFLICT,
         "case=409 duplicate"
     );
+    assert_no_hydration_artifacts(&body_string(duplicate).await, "add-key conflict dialog");
 
     // A valid key is accepted, enters the runtime pool, and the response
     // raises the client event the live region listens for.
@@ -170,6 +172,7 @@ async fn add_key_flow_validates_and_propagates() {
         .to_owned();
     assert_eq!(reswap, "outerHTML", "case=reswap header");
     let body = body_string(created).await;
+    assert_no_hydration_artifacts(&body, "add-key response");
     assert!(
         body.contains(r#"id="pool-live""#),
         "case=refreshed live fragment in response"
@@ -196,6 +199,7 @@ async fn disable_enable_posts_return_row_fragments() {
         .expect("response");
     assert_eq!(disabled.status(), StatusCode::OK, "case=disable ok");
     let body = body_string(disabled).await;
+    assert_no_hydration_artifacts(&body, "disable response");
     assert!(body.starts_with("<tr"), "case=row fragment");
     assert!(body.contains("oc_sk_9f2a…yzaa"), "case=masked in fragment");
     assert_eq!(
@@ -210,6 +214,12 @@ async fn disable_enable_posts_return_row_fragments() {
         .await
         .expect("response");
     assert_eq!(enabled_response.status(), StatusCode::OK, "case=enable ok");
+    let enabled_body = body_string(enabled_response).await;
+    assert_no_hydration_artifacts(&enabled_body, "enable response");
+    assert!(
+        enabled_body.starts_with("<tr"),
+        "case=enable row fragment: {enabled_body}"
+    );
     assert_eq!(
         enabled.lock().expect("spy").as_slice(),
         &[(KeyId::new("k1"), false), (KeyId::new("k1"), true)],
@@ -297,6 +307,52 @@ fn absent_meter_renders_dash_never_zero_percent() {
     );
 }
 
+fn assert_no_hydration_artifacts(body: &str, case: &str) {
+    for marker in ["data-hk", "<!--t-->", "<!--/-->", "<!-->"] {
+        assert!(
+            !body.contains(marker),
+            "case={case} marker={marker}: {body}"
+        );
+    }
+}
+
+#[test]
+fn pool_fragments_escape_hostile_text_and_strip_hydration_markers() {
+    let row = ocp_console_usecases::PoolKeyRow {
+        key_id: KeyId::new("k1"),
+        masked: "</div><script>alert(1)</script>".to_owned(),
+        added_at_unix: crate::testsupport::NOW - 86_400,
+        lifecycle: KeyLifecycle::Active,
+        cooldown_remaining_secs: None,
+        disabled_reason: None,
+        sticky_sessions: 0,
+        rolling: None,
+        weekly: None,
+        monthly: None,
+        rate_limited_skip: false,
+    };
+    let html = crate::pages::admin_pool::row_html(&row, crate::testsupport::NOW);
+    assert_no_hydration_artifacts(&html, "row html");
+    assert!(
+        !html.contains("<script>alert(1)</script>"),
+        "case=no raw script in row: {html}"
+    );
+    assert!(
+        html.contains("&lt;/div&gt;&lt;script&gt;alert(1)&lt;/script&gt;"),
+        "case=masked escaped: {html}"
+    );
+    let dialog = crate::pages::admin_pool::add_key_dialog(Some("</p><script>alert(2)</script>"));
+    assert_no_hydration_artifacts(&dialog, "add-key dialog");
+    assert!(
+        !dialog.contains("<script>alert(2)</script>"),
+        "case=no raw script in dialog: {dialog}"
+    );
+    assert!(
+        dialog.contains("&lt;/p&gt;&lt;script&gt;alert(2)&lt;/script&gt;"),
+        "case=dialog error escaped: {dialog}"
+    );
+}
+
 #[tokio::test]
 async fn pool_responses_carry_no_hydration_markers() {
     let router = pool_router().await;
@@ -308,11 +364,6 @@ async fn pool_responses_carry_no_hydration_markers() {
             .expect("response");
         assert_eq!(response.status(), StatusCode::OK, "case={path}");
         let body = body_string(response).await;
-        for marker in ["data-hk", "<!--t-->", "<!--/-->", "<!-->"] {
-            assert!(
-                !body.contains(marker),
-                "case={path} marker={marker}: {body}"
-            );
-        }
+        assert_no_hydration_artifacts(&body, path);
     }
 }

@@ -7,7 +7,7 @@ Abstract: The console renders HTML on the server with sycamore 0.9.4 in native S
 
 ## Dependencies
 
-1. `crates/console/web` depends on `sycamore = "0.9.4"` only for `view!`, `#[component]`, and `render_to_string`.
+1. `crates/console/web` pins `sycamore = "=0.9.4"` only for `view!`, `#[component]`, and `render_to_string`.
 2. Builds target native server binaries; no wasm target or `hydrate` feature is enabled.
 3. htmx loads from the CDN once in the shell; interactions stay server-side.
 
@@ -29,11 +29,12 @@ flowchart LR
 ## Hydration artifact stripping
 
 1. Sycamore 0.9.4 always enables its hydration registry during SSR.
-2. Output carries `data-hk="suspense.element"` attributes and marker comments `<!--t-->`, `<!-->`, `<!--/-->`.
+2. Output carries numeric hydration keys `data-hk="{suspense}.{element}"` (for example `0.0`) and marker comments `<!--t-->`, `<!-->`, `<!--/-->`.
 3. `ssr::strip_hydration_artifacts` removes them in one linear, regex-free pass.
 4. The pass strips `data-hk` only inside start tags; text nodes and attribute values are copied unchanged.
-5. Escaping turns `<` and `>` into entities in text, so marker comments cannot occur in user data.
-6. Tests prove user text shaped like `data-hk="0.0"` survives stripping.
+5. Raw-text element bodies (`<script>`, `<style>`) are copied verbatim until their closing tag.
+6. Escaping turns `<` and `>` into entities in text, so marker comments cannot occur in user data.
+7. Tests prove user text shaped like `data-hk="0.0"` survives stripping and raw script bodies keep `<` and marker text.
 
 ## Escaping guarantee
 

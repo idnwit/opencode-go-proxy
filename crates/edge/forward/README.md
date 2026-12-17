@@ -41,8 +41,8 @@ The forwarding lifecycle of one request:
   bounded-channel selection messages, replacing lock acquisition with one
   send/await pair at exactly the same call sites.
 - The exchange itself is the single owner of upstream stream state: `&mut` on
-  `next_chunk`, consumed by `cancel`. No pump task exists, which also keeps the
-  crate free of `Send`-unprovable generic async-trait futures.
+  `next_chunk`, consumed by `cancel`. No pump task exists; port futures use
+  `+ Send` RPITIT contracts, not generic async-trait futures.
 - `pool_status` and `set_pool_enabled` are the narrow synchronous inspection
   surface used by the composition root for machine-admin pool wiring.
 
@@ -67,14 +67,24 @@ as a live exchange (final attempt), it does pass through byte-identical.
 
 ## Quick start
 
-Construct [`Forwarder`] with upstream, storage, key pool, rewrite config, clock,
-id generator, and usage sink supplied by the composition root:
+Construct [`Forwarder`] with upstream, validation port, key-material port, key
+pool, rewrite config, clock, id generator, and usage sink supplied by the
+composition root:
 
 ```rust,ignore
 let storage = Arc::new(InMemoryStorage::new());
+let validator = LocalValidate::new(Arc::clone(&storage));
+let key_material = StorageKeyMaterial::new(Arc::clone(&storage));
 let sink = ocp_edge_forward::spawn_usage_sink(&storage);
 let forwarder = Forwarder::new(
-    upstream_client, storage, keypool, rewrite_config, clock, ids, sink,
+    upstream_client,
+    validator,
+    key_material,
+    keypool,
+    rewrite_config,
+    clock,
+    ids,
+    sink,
 );
 ```
 
@@ -129,3 +139,4 @@ Timeouts, exhaustion, and response shape:
   downstream response head
 - synthesized failover failures carry a JSON `content-type` head
 - authoritative clear-invalid-credential sync operations remove only the invalid-credential latch, preserving manual disablement and cooldowns, and recovery is proven through runtime reports
+- an authoritative manual disable cause replaces a local invalid-credential latch reason on the runtime pool

@@ -1,10 +1,22 @@
 //! Page structure tests: key markup of the design system reproduced per page,
 //! populated with real store data.
 
+use std::collections::BTreeMap;
+
 use axum::http::{Request, StatusCode};
+use ocp_kernel_accounts::{DownstreamKeyId, Member, Role, Team, TeamId, TeamMembership, UserId};
+use ocp_kernel_keypool::{KeyId, SessionId};
+use ocp_kernel_metering::{
+    Attribution, RequestTiming, UsageRecord, UsageRecordId, UsageStatus, record_from_observation,
+};
+use ocp_kernel_quota::{Dimension, QuotaBound, QuotaPolicy};
+use ocp_pipeline_core::{ObservedCost, ObservedTokens, ProtocolFamily, UsageObservation};
+use ocp_storage_contract::{AccountStore, QuotaStore, UsageStore};
 use tower::ServiceExt;
 
-use crate::testsupport::{VerdictKind, authed, authed_post, body_string, get, harness};
+use crate::testsupport::{
+    NOW, VerdictKind, authed, authed_post, body_string, get, harness, harness_with_storage,
+};
 
 #[tokio::test]
 async fn dashboard_renders_shell_structure_for_member() {
@@ -315,6 +327,284 @@ async fn duplicate_team_name_conflicts() {
     assert_eq!(second.status(), StatusCode::CONFLICT, "case=duplicate 409");
 }
 
+fn usage_record(id: &str, user: &str, model: &str) -> UsageRecord {
+    let observation = UsageObservation::new(
+        ProtocolFamily::AnthropicMessages,
+        Some(model.to_owned()),
+        ObservedTokens::new(Some(1_000), Some(200), None, None, None),
+        Some(ObservedCost::from_decimal_lexeme("0.012100".to_owned())),
+        None,
+        None,
+    );
+    record_from_observation(
+        UsageRecordId::new(id),
+        &observation,
+        Attribution::new(
+            UserId::new(user),
+            DownstreamKeyId::new("key-1"),
+            KeyId::new("uk-1"),
+            SessionId::new("sess-1"),
+        ),
+        RequestTiming::new(NOW * 1_000 - 60_000, Some(120), 1_840),
+        UsageStatus::Completed,
+    )
+    .expect("valid record")
+}
+
+async fn seed_member(
+    storage: &ocp_storage_inmem::InMemoryStorage,
+    user: &str,
+    display_name: &str,
+    email: &str,
+) {
+    let member = Member::new(
+        UserId::new(user),
+        format!("sub-{user}"),
+        email.to_owned(),
+        display_name.to_owned(),
+        Role::Member,
+        true,
+        None,
+    )
+    .expect("valid member");
+    storage.upsert_member(&member).await.expect("member store");
+}
+
+async fn seed_team(storage: &ocp_storage_inmem::InMemoryStorage) {
+    let policy = QuotaPolicy::from_dimensions(BTreeMap::from([(
+        Dimension::TokensTotal,
+        QuotaBound::Finite(12_000_000),
+    )]));
+    let team = Team::new(
+        TeamId::new("team-1"),
+        "<script>alert(1)</script>".to_owned(),
+        policy,
+        NOW,
+    )
+    .expect("valid team");
+    storage.upsert_team(&team).await.expect("team store");
+    seed_member(
+        storage,
+        "user-2",
+        "<script>alert(2)</script>",
+        "evil<x>@example.com",
+    )
+    .await;
+    let membership = TeamMembership::new(TeamId::new("team-1"), UserId::new("user-2"), NOW);
+    storage
+        .upsert_membership(&membership)
+        .await
+        .expect("membership store");
+}
+
+#[tokio::test]
+async fn full_document_starts_with_lowercase_doctype() {
+    let member = harness(VerdictKind::Member);
+    let response = member.oneshot(authed("/")).await.expect("response");
+    let body = body_string(response).await;
+    assert!(
+        body.starts_with("<!doctype html>\n"),
+        "case=full page doctype: {body}"
+    );
+    let admin = harness(VerdictKind::Admin);
+    let response = admin
+        .oneshot(authed("/admin/members"))
+        .await
+        .expect("response");
+    let body = body_string(response).await;
+    assert!(
+        body.starts_with("<!doctype html>\n"),
+        "case=admin doctype: {body}"
+    );
+}
+
+#[tokio::test]
+async fn request_drawer_escapes_model_and_strips_hydration_markers() {
+    let (router, storage) = harness_with_storage(VerdictKind::Member);
+    let hostile = "</dd><script>alert(1)</script>";
+    storage
+        .append_usage(usage_record("req-drawer-1", "user-1", hostile))
+        .await
+        .expect("usage store");
+    let response = router
+        .oneshot(authed("/requests/req-drawer-1"))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK, "case=drawer status");
+    let body = body_string(response).await;
+    assert_no_hydration_artifacts(&body, "/requests/req-drawer-1");
+    assert!(body.contains("detail-drawer"), "case=drawer markup: {body}");
+    assert!(body.contains("Request detail"), "case=drawer title");
+    assert!(
+        !body.contains("<script>alert(1)</script>"),
+        "case=no raw script: {body}"
+    );
+    assert!(
+        body.contains("&lt;/dd&gt;&lt;script&gt;alert(1)&lt;/script&gt;"),
+        "case=escaped model: {body}"
+    );
+}
+
+#[tokio::test]
+async fn team_detail_and_create_form_escape_and_strip_hydration_markers() {
+    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    seed_team(&storage).await;
+    for path in ["/admin/teams/new", "/admin/teams/team-1", "/admin/teams"] {
+        let response = router
+            .clone()
+            .oneshot(authed(path))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK, "case={path} status");
+        assert_no_hydration_artifacts(&body_string(response).await, path);
+    }
+    let detail = body_string(
+        router
+            .oneshot(authed("/admin/teams/team-1"))
+            .await
+            .expect("response"),
+    )
+    .await;
+    assert!(
+        !detail.contains("<script>alert"),
+        "case=no raw script in detail: {detail}"
+    );
+    assert!(
+        detail.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+        "case=team name escaped: {detail}"
+    );
+    assert!(
+        detail.contains("&lt;script&gt;alert(2)&lt;/script&gt;"),
+        "case=member name escaped: {detail}"
+    );
+    assert!(
+        detail.contains("evil&lt;x&gt;@example.com"),
+        "case=email escaped: {detail}"
+    );
+}
+
+async fn authed_get_body(router: &axum::Router, path: &str) -> String {
+    action_body(router, authed(path)).await
+}
+
+async fn action_body(router: &axum::Router, request: Request<axum::body::Body>) -> String {
+    let response = router.clone().oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK, "case=request status");
+    body_string(response).await
+}
+
+#[tokio::test]
+async fn admin_member_pages_and_fleet_escape_and_strip_markers() {
+    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    seed_member(
+        &storage,
+        "user-2",
+        "<script>alert(2)</script>",
+        "evil<x>@example.com",
+    )
+    .await;
+    storage
+        .append_usage(usage_record(
+            "req-fleet-1",
+            "<script>alert(4)</script>",
+            "kimi-k3",
+        ))
+        .await
+        .expect("usage store");
+    for path in ["/admin/members", "/admin/members/user-2", "/admin/usage"] {
+        let body = authed_get_body(&router, path).await;
+        assert_no_hydration_artifacts(&body, path);
+    }
+    let list = authed_get_body(&router, "/admin/members").await;
+    assert!(
+        !list.contains("<script>alert(2)</script>"),
+        "case=no raw script in list: {list}"
+    );
+    assert!(
+        list.contains("&lt;script&gt;alert(2)&lt;/script&gt;"),
+        "case=member name escaped in list: {list}"
+    );
+    let detail = authed_get_body(&router, "/admin/members/user-2").await;
+    assert!(
+        detail.contains("evil&lt;x&gt;@example.com"),
+        "case=email escaped in detail: {detail}"
+    );
+    let fleet = authed_get_body(&router, "/admin/usage").await;
+    assert!(
+        !fleet.contains("<script>alert(4)</script>"),
+        "case=no raw script in fleet: {fleet}"
+    );
+    assert!(
+        fleet.contains("&lt;script&gt;alert(4)&lt;/script&gt;"),
+        "case=fleet user id escaped: {fleet}"
+    );
+}
+
+#[tokio::test]
+async fn admin_quota_edit_renders_bare_main_fragment() {
+    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    seed_member(&storage, "user-2", "User Two", "user2@example.com").await;
+    let quota_edit = Request::builder()
+        .method("POST")
+        .uri("/admin/members/user-2/quota")
+        .header("cookie", "__session=fake-test-token")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("hx-request", "true")
+        .body(axum::body::Body::from(
+            "tokens_total=2000000&cost_total_dollars=50",
+        ))
+        .expect("request");
+    let body = action_body(&router, quota_edit).await;
+    assert_no_hydration_artifacts(&body, "quota action");
+    assert!(body.contains("2M"), "case=quota edit updated: {body}");
+    assert!(
+        body.contains("<main class=\"content\">"),
+        "case=bare main fragment: {body}"
+    );
+}
+
+#[tokio::test]
+async fn admin_token_revoke_renders_escaped_fragment() {
+    let (router, _) = harness_with_storage(VerdictKind::Admin);
+    let created = router
+        .clone()
+        .oneshot(authed_post(
+            "/tokens",
+            "name=%3Cscript%3Ealert(3)%3C%2Fscript%3E",
+        ))
+        .await
+        .expect("create token");
+    assert_eq!(created.status(), StatusCode::OK, "case=token created");
+    let detail = authed_get_body(&router, "/admin/members/admin-1").await;
+    assert_no_hydration_artifacts(&detail, "admin member detail");
+    let token_id = first_revoke_token_id(&detail);
+    let revoke = Request::builder()
+        .method("DELETE")
+        .uri(format!("/admin/members/admin-1/tokens/{token_id}"))
+        .header("cookie", "__session=fake-test-token")
+        .header("hx-request", "true")
+        .body(axum::body::Body::empty())
+        .expect("request");
+    let body = action_body(&router, revoke).await;
+    assert_no_hydration_artifacts(&body, "revoke action");
+    assert!(body.contains("pill pill-dim"), "case=revoked pill");
+    assert!(
+        body.contains("&lt;script&gt;alert(3)&lt;/script&gt;"),
+        "case=token name escaped: {body}"
+    );
+    assert!(
+        !body.contains("<script>alert(3)</script>"),
+        "case=no raw token script: {body}"
+    );
+}
+
+fn first_revoke_token_id(detail: &str) -> String {
+    let marker = "hx-delete=\"/admin/members/admin-1/tokens/";
+    let start = detail.find(marker).expect("revoke action") + marker.len();
+    let end = detail[start..].find('"').expect("id end") + start;
+    detail[start..end].to_owned()
+}
+
 fn assert_no_hydration_artifacts(body: &str, case: &str) {
     for marker in ["data-hk", "<!--t-->", "<!--/-->", "<!-->"] {
         assert!(!body.contains(marker), "case={case} marker={marker}");
@@ -364,6 +654,7 @@ async fn rendered_pages_and_fragments_carry_no_hydration_markers() {
         "/admin/members",
         "/admin/members/admin-1",
         "/admin/teams",
+        "/admin/teams/new",
     ] {
         let response = admin.clone().oneshot(authed(path)).await.expect("response");
         assert_eq!(response.status(), StatusCode::OK, "case={path} status");

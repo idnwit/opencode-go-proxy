@@ -29,6 +29,7 @@ use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
 use ocp_upstream_contract::UpstreamClient;
 
 /// Console HTTP listener configuration.
+#[derive(Clone)]
 pub struct WebConfig {
     bind: String,
     public_base_url: String,

@@ -37,7 +37,8 @@ exchange errors surface as one terminal stream error.
 Admin routes are deliberately not wired here. Composition roots merge routers:
 
 ```rust,ignore
-let router = inference_router(forwarder).merge(admin_router(admin));
+let router = inference_router(Arc::new(forwarder))
+    .merge(admin_router(admin_service, &admin_keys));
 let server = HttpServer::new(config, router);
 server.serve().await?;
 ```
@@ -45,8 +46,7 @@ server.serve().await?;
 ## Quick start
 
 ```rust,ignore
-let forwarder = Arc::new(forwarder);
-let server = HttpServer::inference_only(config, forwarder);
+let server = HttpServer::inference_only(config, Arc::new(forwarder));
 server.serve().await?;
 ```
 

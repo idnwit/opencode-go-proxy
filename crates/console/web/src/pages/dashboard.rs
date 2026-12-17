@@ -95,9 +95,8 @@ pub(crate) fn dimension_label(dimension: &ocp_kernel_quota::Dimension) -> String
     }
 }
 
-/// Renders the full `<main>` fragment for the dashboard.
-pub(crate) fn render(view: &DashboardView) -> View {
-    let banner = if view.quota.blocked {
+fn quota_banner(view: &DashboardView) -> View {
+    if view.quota.blocked {
         view! {
             div(class="banner err") {
                 "Quota exhausted — requests reject until the month resets. Ask an admin to raise your allocation."
@@ -111,55 +110,28 @@ pub(crate) fn render(view: &DashboardView) -> View {
         }
     } else {
         View::new()
-    };
-    let models: Vec<(String, u8)> = view
-        .models
-        .iter()
-        .take(5)
-        .map(|row| (row.model.clone(), row.share_percent))
-        .collect();
-    let token_shares = view.token_shares.clone();
-    let model_names: Vec<String> = view.models.iter().map(|row| row.model.clone()).collect();
-    let chart = svg::stacked_bars(
-        &view.days,
-        &model_names,
-        "Token usage over the selected period",
-    );
-    let quota_card = quota_meter_card(view);
-    let breakdown = quota_breakdown(view);
-    let recent = view! {
-        section(class="panel table-panel") {
-            div(class="panel-header") {
-                h2(class="panel-title") { "Recent requests" }
-                a(class="view-all", href="/requests", "hx-get"="/requests", "hx-target"="main") {
-                    "View all →"
-                }
-            }
-            RequestTable(
-                rows=view.recent.clone(),
-                cost_heading="Est. cost",
-                empty_message="No requests yet — create a token and point your agent at the proxy."
-            )
-        }
-    };
-    let tokens_value = fmt::tokens(view.totals.input_tokens + view.totals.output_tokens);
-    let requests_value = view.totals.requests.to_string();
-    let cost_value = format!("~{}", fmt::cost(view.totals.cost_micro_usd));
-    let content = view! {
+    }
+}
+
+fn dashboard_header() -> View {
+    view! {
         header(class="title-row") {
             h1 { "Dashboard" }
             a(class="view-all", href="/tokens", "hx-get"="/tokens", "hx-target"="main") {
                 "Manage tokens →"
             }
         }
-        (banner)
-        PeriodPills(active=view.period, base="")
-        section(class="kpi-row", "aria-label"="Usage summary") {
-            StatCard(label="Tokens", value=tokens_value)
-            StatCard(label="Requests", value=requests_value)
-            StatCard(label="Est. cost", value=cost_value)
-            (quota_card)
-        }
+    }
+}
+
+fn chart_section(view: &DashboardView) -> View {
+    let model_names: Vec<String> = view.models.iter().map(|row| row.model.clone()).collect();
+    let chart = svg::stacked_bars(
+        &view.days,
+        &model_names,
+        "Token usage over the selected period",
+    );
+    view! {
         section(class="panel chart-wrap") {
             div(class="panel-header") {
                 h2(class="panel-title") { "Usage over time" }
@@ -167,6 +139,18 @@ pub(crate) fn render(view: &DashboardView) -> View {
             }
             div(class="panel-body") { (chart) }
         }
+    }
+}
+
+fn rank_grid(view: &DashboardView) -> View {
+    let models: Vec<(String, u8)> = view
+        .models
+        .iter()
+        .take(5)
+        .map(|row| (row.model.clone(), row.share_percent))
+        .collect();
+    let token_shares = view.token_shares.clone();
+    view! {
         section(class="rank-grid", "aria-label"="Usage breakdowns") {
             article(class="panel") {
                 div(class="panel-header") { h2(class="panel-title") { "By model" } }
@@ -181,6 +165,51 @@ pub(crate) fn render(view: &DashboardView) -> View {
                 }
             }
         }
+    }
+}
+
+fn recent_panel(view: &DashboardView) -> View {
+    view! {
+        section(class="panel table-panel") {
+            div(class="panel-header") {
+                h2(class="panel-title") { "Recent requests" }
+                a(class="view-all", href="/requests", "hx-get"="/requests", "hx-target"="main") {
+                    "View all →"
+                }
+            }
+            RequestTable(
+                rows=view.recent.clone(),
+                cost_heading="Est. cost",
+                empty_message="No requests yet — create a token and point your agent at the proxy."
+            )
+        }
+    }
+}
+
+/// Renders the full `<main>` fragment for the dashboard.
+pub(crate) fn render(view: &DashboardView) -> View {
+    let header = dashboard_header();
+    let banner = quota_banner(view);
+    let quota_card = quota_meter_card(view);
+    let breakdown = quota_breakdown(view);
+    let chart = chart_section(view);
+    let ranks = rank_grid(view);
+    let recent = recent_panel(view);
+    let tokens_value = fmt::tokens(view.totals.input_tokens + view.totals.output_tokens);
+    let requests_value = view.totals.requests.to_string();
+    let cost_value = format!("~{}", fmt::cost(view.totals.cost_micro_usd));
+    let content = view! {
+        (header)
+        (banner)
+        PeriodPills(active=view.period, base="")
+        section(class="kpi-row", "aria-label"="Usage summary") {
+            StatCard(label="Tokens", value=tokens_value)
+            StatCard(label="Requests", value=requests_value)
+            StatCard(label="Est. cost", value=cost_value)
+            (quota_card)
+        }
+        (chart)
+        (ranks)
         (breakdown)
         (recent)
     };

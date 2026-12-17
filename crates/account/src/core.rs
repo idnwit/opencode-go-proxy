@@ -118,7 +118,7 @@ where
     }
 }
 
-/// Erasure-target for the validate operation; resolved at concrete types.
+/// Shared validate operation helper for [`crate::AccountOperations`] implementations.
 pub async fn validate_now<S>(
     core: &AccountCore<S>,
     request: &ValidateRequest,
@@ -129,7 +129,7 @@ where
     validate::validate(&core.storage, request, (core.clock)()).await
 }
 
-/// Erasure-target for the report operation.
+/// Shared usage-report operation helper for [`crate::AccountOperations`] implementations.
 pub async fn report_record<S>(
     core: &AccountCore<S>,
     request: &UsageReportRequest,
@@ -140,7 +140,7 @@ where
     report::report(&core.storage, &core.dedupe, request.record()).await
 }
 
-/// Erasure-target for the pool-sync operation.
+/// Shared pool-sync operation helper for [`crate::AccountOperations`] implementations.
 pub async fn sync_round<S>(
     core: &AccountCore<S>,
     request: &PoolSyncRequest,
@@ -148,10 +148,10 @@ pub async fn sync_round<S>(
 where
     S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Clone + Send + Sync + 'static,
 {
-    sync::sync(&core.storage, &core.registry, request, (core.clock)()).await
+    sync::sync(&core.storage, &core.registry, request).await
 }
 
-/// Erasure-target for first-sign-in member provisioning.
+/// Shared first-sign-in provisioning helper for [`crate::AccountOperations`] implementations.
 ///
 /// Mirrors `ocp_console_usecases::provision_member` with server-side role
 /// resolution. A new member enters enabled with the admin role exactly when
@@ -233,7 +233,7 @@ where
         .map_err(|_| ConsoleError::Backend)
 }
 
-/// Erasure-target for console identity resolution.
+/// Shared console identity resolution helper for [`crate::AccountOperations`] implementations.
 ///
 /// The member must exist and be enabled; the role comes from the stored
 /// member record, never from the header, so a forged header cannot escalate

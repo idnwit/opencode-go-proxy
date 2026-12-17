@@ -171,8 +171,14 @@ pub(crate) fn internal_error() -> Response {
 
 /// Builds the axum router for the console over a concrete operations port.
 pub(crate) fn build<B: ConsoleOperations>(ops: B, config: WebConfig) -> axum::Router {
-    use axum::routing::{delete, get, post};
     let state = Arc::new(AppState { ops, config });
+    member_routes::<B>()
+        .merge(admin_routes::<B>())
+        .with_state(state)
+}
+
+fn member_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
+    use axum::routing::{delete, get, post};
     axum::Router::new()
         .route("/", get(handlers::dashboard::<B>))
         .route(
@@ -184,6 +190,15 @@ pub(crate) fn build<B: ConsoleOperations>(ops: B, config: WebConfig) -> axum::Ro
         .route("/requests", get(handlers::requests_page::<B>))
         .route("/requests/{id}", get(handlers::request_drawer::<B>))
         .route("/admin/usage", get(handlers::admin_usage::<B>))
+        .route("/sign-in", get(handlers::sign_in_page::<B>))
+        .route("/logout", post(handlers::logout::<B>))
+        .route("/static/tokens.css", get(static_tokens_css))
+        .route("/static/components.css", get(static_components_css))
+}
+
+fn admin_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
+    use axum::routing::{delete, get, post};
+    axum::Router::new()
         .route("/admin/members", get(handlers_admin::admin_members::<B>))
         .route(
             "/admin/members/{id}",
@@ -229,11 +244,6 @@ pub(crate) fn build<B: ConsoleOperations>(ops: B, config: WebConfig) -> axum::Ro
             "/admin/pool/keys/{id}/enable",
             post(handlers_pool::enable_key::<B>),
         )
-        .route("/sign-in", get(handlers::sign_in_page::<B>))
-        .route("/logout", post(handlers::logout::<B>))
-        .route("/static/tokens.css", get(static_tokens_css))
-        .route("/static/components.css", get(static_components_css))
-        .with_state(state)
 }
 
 async fn static_tokens_css() -> impl IntoResponse {
