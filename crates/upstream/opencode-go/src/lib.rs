@@ -1,11 +1,13 @@
 #![doc = include_str!("../README.md")]
 
+mod catalog;
 mod error;
 mod exchange;
 mod time;
 mod usage;
 mod wire;
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use ocp_upstream_contract::{
@@ -256,6 +258,14 @@ impl UpstreamClient for OpenCodeGoClient {
     async fn usage(&self, credential: &UpstreamCredential) -> Result<UpstreamUsage, UpstreamError> {
         let bytes = self.get_bytes("/v1/usage", credential).await?;
         usage::parse_usage_body(&bytes).map_err(|()| UpstreamError::MalformedResponse)
+    }
+
+    async fn free_models(
+        &self,
+        credential: &UpstreamCredential,
+    ) -> Result<HashSet<String>, UpstreamError> {
+        let catalog = self.model_catalog(credential).await?;
+        catalog::parse_free_models(catalog.as_bytes())
     }
 }
 

@@ -1,7 +1,6 @@
-# Multi-service build: produces one image per binary via --target.
-#   docker build --target proxy    -t ocp-proxy .
-#   docker build --target account  -t ocp-account .
-#   docker build --target console  -t ocp-console .
+# Two-service build: produces one image per binary via --target.
+#   docker build --target proxy   -t ocp-proxy .
+#   docker build --target console -t ocp-console .
 
 FROM --platform=$BUILDPLATFORM rust:1.95.0-bookworm AS chef
 WORKDIR /app
@@ -26,18 +25,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 USER ocp
 
 FROM base AS proxy
+# Containers must listen on all interfaces for `docker run -p` port publishing.
+ENV OCP_EDGE_BIND=0.0.0.0:8080
 COPY --from=builder /app/bin /usr/local/bin/opencode-go-proxy
 ENTRYPOINT ["opencode-go-proxy"]
 
-FROM base AS account
+FROM base AS console
 USER root
 RUN mkdir -p /data && chown 10001:10001 /data
 USER ocp
+ENV OCP_CONSOLE_BIND=0.0.0.0:8081
 ENV OCP_ACCOUNT_DB_PATH=/data/account.sqlite
 VOLUME ["/data"]
-COPY --from=builder /app/bin /usr/local/bin/opencode-go-account
-ENTRYPOINT ["opencode-go-account"]
-
-FROM base AS console
 COPY --from=builder /app/bin /usr/local/bin/opencode-go-console
 ENTRYPOINT ["opencode-go-console"]

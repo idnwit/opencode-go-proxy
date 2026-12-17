@@ -23,7 +23,7 @@ pub const OFFPATH_DEADLINE_SECS: u64 = 10;
 /// degenerate URLs without constraining legitimate deployments.
 const MAX_BASE_URL_LEN: usize = 2048;
 
-/// HTTP client for the account service internal API.
+/// HTTP client for the console service `/proxy/` API.
 ///
 /// One client serves every endpoint of the service pair; it is cheap to
 /// clone because `reqwest::Client` is internally shared.
@@ -44,12 +44,12 @@ impl std::fmt::Debug for InternalClient {
 }
 
 impl InternalClient {
-    /// Creates a client for one account service base URL and service token.
+    /// Creates a client for one console service base URL and service token.
     ///
     /// `base_url` is the service origin (for example
-    /// `http://127.0.0.1:8082`); endpoint paths append below it. TLS or
+    /// `http://127.0.0.1:8081`); endpoint paths append below it. TLS or
     /// loopback enforcement is a composition-root configuration concern
-    /// (`OCP_ACCOUNT_SERVICE_URL` validation), not repeated here.
+    /// (`OCP_CONSOLE_SERVICE_URL` validation), not repeated here.
     pub fn new(base_url: impl Into<String>, token: ServiceToken) -> Result<Self, ClientError> {
         let base_url = base_url.into();
         if base_url.is_empty() || base_url.len() > MAX_BASE_URL_LEN {
@@ -70,47 +70,34 @@ impl InternalClient {
         &self.base_url
     }
 
-    /// Returns the shared HTTP client for sibling endpoint surfaces.
-    ///
-    /// Exposed crate-internally for the console endpoint client; the token
-    /// is secret and never leaves this crate except into outbound wire auth.
-    pub(crate) fn http(&self) -> &reqwest::Client {
-        &self.http
-    }
-
-    /// Returns the raw service token for wire authentication headers.
-    pub(crate) fn token_expose(&self) -> &str {
-        self.token.expose()
-    }
-
-    /// `POST /internal/auth/validate` with the hot-path bounded deadline.
+    /// `POST /proxy/auth/validate` with the hot-path bounded deadline.
     pub async fn validate(
         &self,
         request: &ValidateRequest,
     ) -> Result<ValidateResponse, ClientError> {
-        self.post("/internal/auth/validate", request, VALIDATE_DEADLINE_SECS)
+        self.post("/proxy/auth/validate", request, VALIDATE_DEADLINE_SECS)
             .await
     }
 
-    /// `POST /internal/usage/report`; one attempt of the retry loop.
+    /// `POST /proxy/usage/report`; one attempt of the retry loop.
     pub async fn report(
         &self,
         request: &UsageReportRequest,
     ) -> Result<UsageReportResponse, ClientError> {
-        self.post("/internal/usage/report", request, OFFPATH_DEADLINE_SECS)
+        self.post("/proxy/usage/report", request, OFFPATH_DEADLINE_SECS)
             .await
     }
 
-    /// `POST /internal/pool/sync`: runtime status up, authoritative set down.
+    /// `POST /proxy/pool/sync`: runtime status up, authoritative set down.
     pub async fn pool_sync(
         &self,
         request: &PoolSyncRequest,
     ) -> Result<PoolSyncResponse, ClientError> {
-        self.post("/internal/pool/sync", request, OFFPATH_DEADLINE_SECS)
+        self.post("/proxy/pool/sync", request, OFFPATH_DEADLINE_SECS)
             .await
     }
 
-    /// Posts one JSON body to one internal endpoint with a bounded deadline.
+    /// Posts one JSON body to one `/proxy/` endpoint with a bounded deadline.
     ///
     /// Transport failure, timeout, non-success status, and malformed bodies
     /// each map to their own stable error kind; the service token never
@@ -143,7 +130,7 @@ impl InternalClient {
                 .map_err(|error| {
                     tracing::warn!(
                         code = ClientError::Unreachable.code(),
-                        "internal api call failed: {error}"
+                        "/proxy/ api call failed: {error}"
                     );
                     PostFailure::Transport
                 })?;
@@ -151,14 +138,14 @@ impl InternalClient {
                 tracing::warn!(
                     code = ClientError::UnexpectedStatus.code(),
                     status = response.status().as_u16(),
-                    "internal api answered non-success"
+                    "/proxy/ api answered non-success"
                 );
                 return Err(PostFailure::UnexpectedStatus);
             }
             response.json::<Res>().await.map_err(|_| {
                 tracing::warn!(
                     code = ClientError::MalformedResponse.code(),
-                    "internal api response did not match the wire contract"
+                    "/proxy/ api response did not match the wire contract"
                 );
                 PostFailure::Malformed
             })
@@ -172,7 +159,7 @@ impl InternalClient {
                 tracing::warn!(
                     code = ClientError::Unreachable.code(),
                     deadline_secs,
-                    "internal api call timed out or failed"
+                    "/proxy/ api call timed out or failed"
                 );
                 Err(ClientError::Unreachable)
             }

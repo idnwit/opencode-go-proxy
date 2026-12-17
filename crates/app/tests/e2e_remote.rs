@@ -1,7 +1,6 @@
-//! Remote-mode end-to-end proof: the full app composition booted with
-//! `OCP_ACCOUNT_SERVICE_URL` validates callers, syncs the pool, and reports
-//! usage entirely through the account service internal API — the forwarder
-//! never touches storage.
+//! Remote-mode end-to-end proof: the real proxy binary composition validates
+//! callers, syncs the pool, and reports usage entirely through the console
+//! service `/proxy/*` API — the forwarder never touches storage.
 
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +9,7 @@ use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use axum::routing::{Router, post};
 use axum::{Json, body::Bytes};
-use ocp_app::{AppConfig, build};
+use ocp_app::{ProxyBinConfig, build_proxy};
 use ocp_internal_api::{
     AuthoritativeKeyWire, KeyMaterial, PoolSyncRequest, PoolSyncResponse, QuotaVerdict,
     ValidateResponse,
@@ -27,10 +26,8 @@ use e2e::fake::{Behavior, FakeUpstream};
 
 const SERVICE_TOKEN: &str = "0123456789abcdef0123456789abcdef";
 const UPSTREAM_SECRET: &str = "oc_sk_remotekeymaterial1";
-const ADMIN_KEY: &str = "admin-e2e-static-key";
-const DEV_EMAIL: &str = "dev@example.com";
 
-/// Fake account service: validates every well-formed hash as known+allow,
+/// Fake console service: validates every well-formed hash as known+allow,
 /// serves one authoritative upstream key, collects usage reports.
 #[derive(Clone)]
 struct FakeAccount {
@@ -71,9 +68,9 @@ impl FakeAccount {
 
     async fn spawn(self) -> String {
         let app = Router::new()
-            .route("/internal/auth/validate", post(validate))
-            .route("/internal/usage/report", post(report))
-            .route("/internal/pool/sync", post(sync))
+            .route("/proxy/auth/validate", post(validate))
+            .route("/proxy/usage/report", post(report))
+            .route("/proxy/pool/sync", post(sync))
             .with_state(self);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -152,31 +149,18 @@ async fn sync(
     Json(PoolSyncResponse::new(keys)).into_response()
 }
 
-/// Boots the full app composition in remote mode against the given fake
-/// upstream and account service, returning the edge base URL.
-async fn boot_remote(upstream_url: &str, account_url: &str) -> String {
-    let pairs: Vec<(String, String)> = [
+/// Boots the proxy composition against the given fake upstream and console
+/// service, returning the edge base URL.
+async fn boot_remote(upstream_url: &str, console_url: &str) -> String {
+    let pairs = [
         ("OCP_EDGE_BIND", "127.0.0.1:0"),
-        ("OCP_CONSOLE_BIND", "127.0.0.1:0"),
-        ("OCP_PUBLIC_BASE_URL", "http://127.0.0.1:8081"),
         ("OCP_UPSTREAM_BASE_URL", upstream_url),
-        ("OCP_ADMIN_KEYS", ADMIN_KEY),
-        ("OCP_BOOTSTRAP_ADMIN_EMAILS", DEV_EMAIL),
-        ("OCP_DEV_AUTH_EMAIL", DEV_EMAIL),
-        ("OCP_ACCOUNT_SERVICE_URL", account_url),
-        ("OCP_SERVICE_TOKEN", SERVICE_TOKEN),
+        ("OCP_CONSOLE_SERVICE_URL", console_url),
+        ("OCP_SERVICE_TOKEN_PROXY", SERVICE_TOKEN),
         ("OCP_POOL_SYNC_INTERVAL_SECS", "1"),
-    ]
-    .iter()
-    .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
-    .collect();
-    let config = AppConfig::from_pairs(
-        pairs
-            .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str())),
-    )
-    .expect("valid remote config");
-    let services = build(&config).await.expect("composition builds");
+    ];
+    let config = ProxyBinConfig::from_pairs(pairs).expect("valid remote config");
+    let services = build_proxy(&config).await.expect("proxy builds");
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -241,7 +225,7 @@ async fn remote_mode_validates_serves_syncs_and_reports() {
     let edge = boot_remote(fake_upstream.url(), account_url.as_str()).await;
 
     let client = reqwest::Client::new();
-    // Any well-formed downstream token: the fake account service validates
+    // Any well-formed downstream token: the fake console service validates
     // every hash as known+allow, and the proxy never sees local storage.
     let token = "ocp_remotevalidatetoken00000000001";
     let body = inference_until_served(&edge, token, &client).await;
@@ -297,39 +281,10 @@ async fn remote_mode_validates_serves_syncs_and_reports() {
 }
 
 #[tokio::test]
-async fn remote_mode_rejects_when_account_service_unreachable() {
-    // Validation fails closed: boot against a dead account service and every
-    // inference request rejects 503 AccountServiceUnreachableError.
-    let pairs: Vec<(String, String)> = [
-        ("OCP_EDGE_BIND", "127.0.0.1:0"),
-        ("OCP_CONSOLE_BIND", "127.0.0.1:0"),
-        ("OCP_PUBLIC_BASE_URL", "http://127.0.0.1:8081"),
-        ("OCP_UPSTREAM_BASE_URL", "http://127.0.0.1:1"),
-        ("OCP_ADMIN_KEYS", ADMIN_KEY),
-        ("OCP_BOOTSTRAP_ADMIN_EMAILS", DEV_EMAIL),
-        ("OCP_DEV_AUTH_EMAIL", DEV_EMAIL),
-        ("OCP_ACCOUNT_SERVICE_URL", "http://127.0.0.1:1"),
-        ("OCP_SERVICE_TOKEN", SERVICE_TOKEN),
-    ]
-    .iter()
-    .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
-    .collect();
-    let config = AppConfig::from_pairs(
-        pairs
-            .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str())),
-    )
-    .expect("valid remote config");
-    let services = build(&config).await.expect("composition builds");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind edge");
-    let addr = listener.local_addr().expect("addr");
-    let router = services.edge().router();
-    tokio::spawn(async move {
-        axum::serve(listener, router).await.expect("serve edge");
-    });
-    let edge = format!("http://{addr}");
+async fn remote_mode_rejects_when_console_service_unreachable() {
+    // Validation fails closed: boot against a dead console service and every
+    // inference request rejects 503 ConsoleServiceUnreachableError.
+    let edge = boot_remote("http://127.0.0.1:1", "http://127.0.0.1:1").await;
 
     let response = reqwest::Client::new()
         .post(format!("{edge}/openai/v1/chat/completions"))
@@ -342,7 +297,7 @@ async fn remote_mode_rejects_when_account_service_unreachable() {
     assert_eq!(response.status(), 503, "case=fail-closed-503");
     let body = response.text().await.expect("error body");
     assert!(
-        body.contains("AccountServiceUnreachableError"),
+        body.contains("ConsoleServiceUnreachableError"),
         "case=envelope-type got={body}"
     );
 }

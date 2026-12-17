@@ -49,9 +49,9 @@ async fn pool_page_renders_design_structure() {
     assert_eq!(response.status(), StatusCode::OK, "case=renders");
     let body = body_string(response).await;
     let cases = [
-        ("<h1>Key pool</h1>", "title"),
+        ("<h1 class=\"fe-pagehead__title\">Key pool</h1>", "title"),
         (
-            "class=\"nav-item active\" href=\"/admin/pool\"",
+            "class=\"fe-nav__item\" href=\"/admin/pool\" aria-current=\"page\"",
             "pool nav active",
         ),
         ("Active keys", "kpi active"),
@@ -63,19 +63,24 @@ async fn pool_page_renders_design_structure() {
         ("<th>Rolling 5h</th>", "rolling column"),
         ("<th>Weekly</th>", "weekly column"),
         ("<th>Monthly</th>", "monthly column"),
+        ("<th>Free models</th>", "free models column"),
+        (
+            "hx-post=\"/admin/pool/keys/k1/free-models/disable\"",
+            "free models toggle",
+        ),
         ("oc_sk_9f2a…yzaa", "masked key form"),
         ("added", "added date line"),
-        ("pill pill-ok", "active pill"),
+        ("fe-badge fe-badge--ok", "active pill"),
         ("cooldown 3m12s", "cooldown countdown pill"),
         ("invalid credential", "disabled reason"),
-        ("mini-meter", "meter gauges"),
+        ("fe-meter", "meter gauges"),
         ("32%", "rolling percent"),
-        ("rst 3d", "weekly reset hint"),
+        ("resets in 3d", "weekly reset hint"),
         ("rate-limited", "monthly meter limited"),
         ("hx-get=\"/admin/pool/keys/new\"", "add key modal action"),
         ("hx-trigger=\"every 30s", "htmx poll refresh"),
         ("Selection is sticky-session first", "table note"),
-        ("class=\"dimmed\"", "disabled row dimmed"),
+        ("class=\"fe-muted\"", "disabled row dimmed"),
         ("hx-confirm=\"Disable this key?", "disable confirmation"),
     ];
     for (needle, case) in cases {
@@ -97,8 +102,8 @@ async fn pool_live_fragment_is_bare_live_region() {
     let body = body_string(response).await;
     assert!(body.contains("id=\"pool-live\""), "case=self-perpetuating");
     assert!(!body.contains("<!doctype"), "case=fragment not document");
-    assert!(body.contains("kpi-row"), "case=kpis inside");
-    assert!(body.contains("data-table"), "case=table inside");
+    assert!(body.contains("fe-stats"), "case=kpis inside");
+    assert!(body.contains("fe-table"), "case=table inside");
 }
 
 #[tokio::test]
@@ -188,7 +193,7 @@ async fn add_key_flow_validates_and_propagates() {
 }
 
 #[tokio::test]
-async fn disable_enable_posts_return_row_fragments() {
+async fn disable_enable_posts_return_live_fragments() {
     let statuses = vec![status("k1", KeyLifecycle::Active, 1)];
     let (router, _, enabled) = harness_pool(&[("k1", KEY_A)], statuses).await;
 
@@ -198,10 +203,37 @@ async fn disable_enable_posts_return_row_fragments() {
         .await
         .expect("response");
     assert_eq!(disabled.status(), StatusCode::OK, "case=disable ok");
+    assert_eq!(
+        disabled
+            .headers()
+            .get("hx-retarget")
+            .and_then(|value| value.to_str().ok()),
+        Some("#pool-live"),
+        "case=disable retargets live region"
+    );
+    assert_eq!(
+        disabled
+            .headers()
+            .get("hx-reswap")
+            .and_then(|value| value.to_str().ok()),
+        Some("outerHTML"),
+        "case=disable swaps outerHTML"
+    );
     let body = body_string(disabled).await;
     assert_no_hydration_artifacts(&body, "disable response");
-    assert!(body.starts_with("<tr"), "case=row fragment");
+    assert!(
+        body.contains("id=\"pool-live\""),
+        "case=disable returns live fragment"
+    );
+    assert!(
+        body.contains(r#"id="key-dialog" hx-swap-oob="true""#),
+        "case=disable closes modal out-of-band"
+    );
     assert!(body.contains("oc_sk_9f2a…yzaa"), "case=masked in fragment");
+    assert!(
+        body.contains("class=\"fe-muted\""),
+        "case=disabled row rendered in live fragment"
+    );
     assert_eq!(
         enabled.lock().expect("spy").as_slice(),
         &[(KeyId::new("k1"), false)],
@@ -214,11 +246,23 @@ async fn disable_enable_posts_return_row_fragments() {
         .await
         .expect("response");
     assert_eq!(enabled_response.status(), StatusCode::OK, "case=enable ok");
+    assert_eq!(
+        enabled_response
+            .headers()
+            .get("hx-retarget")
+            .and_then(|value| value.to_str().ok()),
+        Some("#pool-live"),
+        "case=enable retargets live region"
+    );
     let enabled_body = body_string(enabled_response).await;
     assert_no_hydration_artifacts(&enabled_body, "enable response");
     assert!(
-        enabled_body.starts_with("<tr"),
-        "case=enable row fragment: {enabled_body}"
+        enabled_body.contains("id=\"pool-live\""),
+        "case=enable returns live fragment: {enabled_body}"
+    );
+    assert!(
+        !enabled_body.contains("class=\"fe-muted\""),
+        "case=enabled row no longer dimmed"
     );
     assert_eq!(
         enabled.lock().expect("spy").as_slice(),
@@ -228,6 +272,86 @@ async fn disable_enable_posts_return_row_fragments() {
 
     let missing = router
         .oneshot(authed_post("/admin/pool/keys/unknown/disable", ""))
+        .await
+        .expect("response");
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND, "case=unknown key");
+}
+
+#[tokio::test]
+async fn free_models_toggle_posts_flip_state_and_persist() {
+    let statuses = vec![status("k1", KeyLifecycle::Active, 2)];
+    let (router, _, _) = harness_pool(&[("k1", KEY_A)], statuses).await;
+
+    let disabled = router
+        .clone()
+        .oneshot(authed_post("/admin/pool/keys/k1/free-models/disable", ""))
+        .await
+        .expect("response");
+    assert_eq!(
+        disabled.status(),
+        StatusCode::OK,
+        "case=disable free models"
+    );
+    assert_eq!(
+        disabled
+            .headers()
+            .get("hx-retarget")
+            .and_then(|v| v.to_str().ok()),
+        Some("#pool-live"),
+        "case=disable retargets live region"
+    );
+    let disabled_body = body_string(disabled).await;
+    assert_no_hydration_artifacts(&disabled_body, "free-models disable response");
+    assert!(
+        disabled_body.contains("hx-post=\"/admin/pool/keys/k1/free-models/enable\""),
+        "case=flipped to enable url: {disabled_body}"
+    );
+    assert!(
+        disabled_body.contains("aria-pressed=\"false\""),
+        "case=aria-pressed false: {disabled_body}"
+    );
+    assert!(
+        disabled_body.contains(">off</button>"),
+        "case=off label: {disabled_body}"
+    );
+
+    // Persists across subsequent live-fragment loads.
+    let live = router
+        .clone()
+        .oneshot(authed("/admin/pool/live"))
+        .await
+        .expect("response");
+    assert_eq!(live.status(), StatusCode::OK);
+    let live_body = body_string(live).await;
+    assert!(
+        live_body.contains("hx-post=\"/admin/pool/keys/k1/free-models/enable\"")
+            && live_body.contains("aria-pressed=\"false\""),
+        "case=persisted across reload: {live_body}"
+    );
+
+    // Re-enabling flips back to on.
+    let enabled = router
+        .clone()
+        .oneshot(authed_post("/admin/pool/keys/k1/free-models/enable", ""))
+        .await
+        .expect("response");
+    assert_eq!(enabled.status(), StatusCode::OK, "case=enable free models");
+    let enabled_body = body_string(enabled).await;
+    assert_no_hydration_artifacts(&enabled_body, "free-models enable response");
+    assert!(
+        enabled_body.contains("hx-post=\"/admin/pool/keys/k1/free-models/disable\""),
+        "case=flipped back to disable url: {enabled_body}"
+    );
+    assert!(
+        enabled_body.contains("aria-pressed=\"true\"") && enabled_body.contains(">on</button>"),
+        "case=on label and aria-pressed true: {enabled_body}"
+    );
+
+    let missing = router
+        .oneshot(authed_post(
+            "/admin/pool/keys/unknown/free-models/disable",
+            "",
+        ))
         .await
         .expect("response");
     assert_eq!(missing.status(), StatusCode::NOT_FOUND, "case=unknown key");
@@ -266,7 +390,12 @@ async fn pool_routes_require_admin() {
     // Members never toggle keys either: enable/disable posts are guarded
     // like every `/admin` mutation (`docs/specs/console/06-key-pool.md`
     // actions rule 3).
-    for path in ["/admin/pool/keys/k1/disable", "/admin/pool/keys/k1/enable"] {
+    for path in [
+        "/admin/pool/keys/k1/disable",
+        "/admin/pool/keys/k1/enable",
+        "/admin/pool/keys/k1/free-models/disable",
+        "/admin/pool/keys/k1/free-models/enable",
+    ] {
         let response = router
             .clone()
             .oneshot(authed_post(path, ""))
@@ -297,12 +426,13 @@ fn absent_meter_renders_dash_never_zero_percent() {
         weekly: None,
         monthly: None,
         rate_limited_skip: false,
+        free_models_enabled: true,
     };
     let html = crate::pages::admin_pool::row_html(&row, crate::testsupport::NOW);
-    let dash_count = html.matches("month-percent\">—").count();
+    let dash_count = html.matches("<span>—</span>").count();
     assert_eq!(dash_count, 3, "case=three tier dashes: {html}");
     assert!(
-        !html.contains("month-percent\">0%"),
+        !html.contains("<span>0%</span>"),
         "case=never a fabricated zero percent: {html}"
     );
 }
@@ -330,6 +460,7 @@ fn pool_fragments_escape_hostile_text_and_strip_hydration_markers() {
         weekly: None,
         monthly: None,
         rate_limited_skip: false,
+        free_models_enabled: true,
     };
     let html = crate::pages::admin_pool::row_html(&row, crate::testsupport::NOW);
     assert_no_hydration_artifacts(&html, "row html");

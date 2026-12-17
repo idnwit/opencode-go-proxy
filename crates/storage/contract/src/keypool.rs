@@ -34,6 +34,7 @@ pub struct StoredUpstreamKey {
     id: KeyId,
     secret: UpstreamKeySecret,
     enabled: bool,
+    free_models_enabled: bool,
     created_at_unix: u64,
     last_enabled_at_unix: u64,
     disable_cause: Option<DisableReason>,
@@ -50,6 +51,7 @@ impl StoredUpstreamKey {
             id,
             secret,
             enabled,
+            free_models_enabled: true,
             created_at_unix,
             last_enabled_at_unix: if enabled { created_at_unix } else { 0 },
             disable_cause: if enabled {
@@ -58,6 +60,12 @@ impl StoredUpstreamKey {
                 Some(DisableReason::Manual)
             },
         }
+    }
+
+    /// Overrides whether the key may be used for free-tier models.
+    pub fn with_free_models_enabled(mut self, enabled: bool) -> Self {
+        self.free_models_enabled = enabled;
+        self
     }
 
     /// Overrides the last-enablement instant when copying an existing record.
@@ -90,6 +98,10 @@ impl StoredUpstreamKey {
     /// Returns operator enablement.
     pub fn enabled(&self) -> bool {
         self.enabled
+    }
+    /// Returns whether the key may be used for free-tier models.
+    pub fn free_models_enabled(&self) -> bool {
+        self.free_models_enabled
     }
     /// Returns creation time.
     pub fn created_at_unix(&self) -> u64 {
@@ -149,6 +161,14 @@ pub trait KeyPoolStore {
         id: &KeyId,
         enabled: bool,
         now_unix: u64,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+    /// Sets whether the key may be used for free-tier models.
+    ///
+    /// The absent key fails with [`StorageError::NotFound`].
+    fn set_upstream_key_free_models_enabled(
+        &self,
+        id: &KeyId,
+        enabled: bool,
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
     /// Latches an invalid-credential disable for one key.
     ///

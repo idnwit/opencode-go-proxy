@@ -12,6 +12,18 @@ use sycamore::prelude::*;
 /// This is trusted static script text; it is the only raw inner HTML injected
 /// into a template, because script content must not be HTML-escaped.
 pub(crate) const GLOBAL_SCRIPT: &str = r#"
+document.addEventListener('DOMContentLoaded', () => promoteModals());
+document.addEventListener('htmx:afterSwap', () => promoteModals());
+function promoteModals() {
+  document.querySelectorAll('dialog.fe-dialog[open]:not([data-shown]), dialog.fe-drawer[open]:not([data-shown])').forEach((dialog) => {
+    if (dialog.classList.contains('static-demo')) return;
+    dialog.removeAttribute('open');
+    try { dialog.showModal(); } catch (_) { dialog.setAttribute('open', ''); }
+    dialog.setAttribute('data-shown', '1');
+    const field = dialog.querySelector('input:not([type=hidden]), select, textarea, button');
+    if (field) field.focus();
+  });
+}
 document.addEventListener('click', async (event) => {
   const copyButton = event.target.closest('[data-copy]');
   if (copyButton) {
@@ -21,24 +33,22 @@ document.addEventListener('click', async (event) => {
       input.value = text; document.body.appendChild(input); input.select();
       document.execCommand('copy'); input.remove();
     }
-    copyButton.classList.add('copied');
+    copyButton.setAttribute('data-state', 'copied');
     const old = copyButton.textContent;
     copyButton.textContent = 'copied';
-    setTimeout(() => { copyButton.classList.remove('copied'); copyButton.textContent = old; }, 1200);
+    setTimeout(() => { copyButton.removeAttribute('data-state'); copyButton.textContent = old; }, 1200);
   }
-  const dialogClose = event.target.closest('[data-close-dialog]');
-  if (dialogClose) dialogClose.closest('dialog').close();
+  const dialogClose = event.target.closest('[data-close-dialog], [data-close-drawer]');
+  if (dialogClose) {
+    const dialog = dialogClose.closest('dialog');
+    if (dialog) dialog.close();
+    else dialogClose.closest('.fe-drawer')?.remove();
+  }
   if (event.target.matches('dialog')) event.target.close();
-  if (event.target.closest('[data-close-drawer]') || event.target.classList.contains('drawer-backdrop')) {
-    document.querySelector('.detail-drawer')?.remove();
-    document.querySelector('.drawer-backdrop')?.remove();
-  }
 });
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
   document.querySelector('dialog[open]')?.close();
-  document.querySelector('.detail-drawer')?.remove();
-  document.querySelector('.drawer-backdrop')?.remove();
 });
 "#;
 
@@ -56,13 +66,10 @@ pub(crate) enum Nav {
 
 #[component(inline_props)]
 fn NavItem(active: bool, href: &'static str, label: &'static str) -> View {
-    let class = if active {
-        "nav-item active"
+    if active {
+        view! { a(class="fe-nav__item", href=href, "aria-current"="page") { (label) } }
     } else {
-        "nav-item"
-    };
-    view! {
-        a(class=class, href=href) { (label) }
+        view! { a(class="fe-nav__item", href=href) { (label) } }
     }
 }
 
@@ -82,8 +89,8 @@ pub(crate) fn Sidebar(props: SidebarProps) -> View {
     let admin = props.admin;
     let admin_section = if admin {
         view! {
-            div(class="nav-section") {
-                div(class="nav-label") { "Admin" }
+            div(class="fe-nav__group") {
+                div(class="fe-nav__section") { "Admin" }
                 NavItem(active=active == Nav::AdminUsage, href="/admin/usage", label="Usage")
                 NavItem(active=active == Nav::AdminMembers, href="/admin/members", label="Members")
                 NavItem(active=active == Nav::AdminTeams, href="/admin/teams", label="Teams")
@@ -94,20 +101,20 @@ pub(crate) fn Sidebar(props: SidebarProps) -> View {
         View::new()
     };
     view! {
-        aside(class="sidebar", "aria-label"="Console navigation") {
-            div(class="wordmark") { "opencode-go-proxy" }
-            nav(class="nav") {
-                div(class="nav-section") {
-                    div(class="nav-label") { "Personal" }
-                    NavItem(active=active == Nav::Dashboard, href="/", label="Dashboard")
-                    NavItem(active=active == Nav::Tokens, href="/tokens", label="Tokens")
-                    NavItem(active=active == Nav::Requests, href="/requests", label="Requests")
-                }
-                (admin_section)
+        aside(class="fe-nav", "aria-label"="Console navigation") {
+            div(class="fe-nav__brand") { "opencode-go-proxy" }
+            nav(class="fe-nav__group") {
+                div(class="fe-nav__section") { "Personal" }
+                NavItem(active=active == Nav::Dashboard, href="/", label="Dashboard")
+                NavItem(active=active == Nav::Tokens, href="/tokens", label="Tokens")
+                NavItem(active=active == Nav::Requests, href="/requests", label="Requests")
             }
-            div(class="sidebar-user") {
-                div(class="email") { (email) }
-                a(href="#", "hx-post"="/logout", "hx-target"="body") { "Sign out" }
+            (admin_section)
+            div(class="fe-nav__foot") {
+                div(class="fe-muted fe-mono") { (email) }
+                form(method="post", action="/logout") {
+                    button(class="fe-btn fe-btn--ghost fe-btn--sm", r#type="submit") { "Sign out" }
+                }
             }
         }
     }
@@ -137,6 +144,7 @@ pub(crate) fn DocumentShell(props: DocumentShellProps) -> View {
             head {
                 meta(charset="utf-8")
                 meta(name="viewport", content="width=device-width, initial-scale=1")
+                meta(name="color-scheme", content="dark")
                 title { (page_title) }
                 link(rel="preconnect", href="https://fonts.googleapis.com")
                 link(rel="preconnect", href="https://fonts.gstatic.com", crossorigin="anonymous")
@@ -145,8 +153,8 @@ pub(crate) fn DocumentShell(props: DocumentShellProps) -> View {
                 link(rel="stylesheet", href="/static/components.css")
                 script(src="https://unpkg.com/htmx.org@2.0.4", integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+", crossorigin="anonymous")
             }
-            body {
-                div(class="app-shell") {
+            body(class="fe-root") {
+                div(class="fe-app") {
                     Sidebar(active=active, email=email, admin=admin)
                     (main)
                 }
@@ -184,8 +192,8 @@ pub(crate) struct MainColumnProps {
 pub(crate) fn MainColumn(props: MainColumnProps) -> View {
     let content = props.children.call();
     view! {
-        main(class="content") {
-            div(class="page") { (content) }
+        main(class="fe-main") {
+            (content)
         }
     }
 }
@@ -203,26 +211,41 @@ pub(crate) fn main_column(content: View) -> View {
 #[derive(Props)]
 struct SignInSplashProps {
     sign_in_url: String,
+    action_label: &'static str,
+    dev_auth: bool,
 }
 
 /// The `L6 auth` splash: centered sign-in link, no sidebar.
 #[component]
 fn SignInSplash(props: SignInSplashProps) -> View {
     let sign_in_url = props.sign_in_url;
+    let action_label = props.action_label;
+    let dev_auth = props.dev_auth;
+    let note = if dev_auth {
+        "Dev auth is enabled — every request signs in as the configured dev member."
+    } else {
+        "Sign in with your organization account to use the console."
+    };
     view! {
         html(lang="en") {
             head {
                 meta(charset="utf-8")
                 meta(name="viewport", content="width=device-width, initial-scale=1")
+                meta(name="color-scheme", content="dark")
                 title { "Sign in · opencode-go-proxy" }
                 link(rel="stylesheet", href="/static/tokens.css")
                 link(rel="stylesheet", href="/static/components.css")
             }
-            body {
-                div(class="auth-splash") {
-                    div(class="wordmark") { "opencode-go-proxy" }
-                    p(class="chart-note") { "Sign in with your organization account to use the console." }
-                    a(class="btn btn-primary", href=sign_in_url) { "Sign in" }
+            body(class="fe-root") {
+                div(class="fe-auth") {
+                    div(class="fe-auth__card") {
+                        div(class="fe-auth__brand") {
+                            span(class="fe-mark") {}
+                            "opencode-go-proxy"
+                        }
+                        p(class="fe-muted") { (note) }
+                        a(class="fe-btn fe-btn--primary", href=sign_in_url) { (action_label) }
+                    }
                 }
             }
         }
@@ -230,11 +253,16 @@ fn SignInSplash(props: SignInSplashProps) -> View {
 }
 
 /// Renders the L6 sign-in document.
-pub(crate) fn sign_in_page(sign_in_url: &str) -> String {
-    let sign_in_url = sign_in_url.to_owned();
+pub(crate) fn sign_in_page(sign_in_url: &str, dev_auth: bool) -> String {
+    let sign_in_url = if dev_auth {
+        "/".to_owned()
+    } else {
+        sign_in_url.to_owned()
+    };
+    let action_label = if dev_auth { "Open console" } else { "Sign in" };
     crate::ssr::render_document(move || {
         view! {
-            SignInSplash(sign_in_url=sign_in_url)
+            SignInSplash(sign_in_url=sign_in_url, action_label=action_label, dev_auth=dev_auth)
         }
     })
 }

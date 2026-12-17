@@ -50,9 +50,8 @@ fn nominations(headers: &HeaderMap) -> Vec<String> {
 
 /// Builds the inference router over a concrete forwarding handler.
 ///
-/// The router merges cleanly: composition roots add admin routes with
-/// `Router::merge` before serving, keeping admin wiring out of this crate
-/// while the ownership of the admin service lands elsewhere. The handler
+/// The router serves inference routes only; admin actions live in the
+/// console htmx UI and `/proxy/*` lives with the account core. The handler
 /// stays concrete through routing; axum erases only its own state type.
 pub fn inference_router<H>(handler: Arc<H>) -> Router
 where
@@ -208,8 +207,8 @@ fn proxy_error_response(error: ProxyError) -> Response<Body> {
         ErrorCode::QuotaExceededError => StatusCode::TOO_MANY_REQUESTS,
         ErrorCode::PoolExhaustedError => StatusCode::SERVICE_UNAVAILABLE,
         // docs/specs/core/06-account-service.md auth-validate rule 5:
-        // validation fails closed as 503 when the account service is unreachable.
-        ErrorCode::AccountServiceUnreachableError => StatusCode::SERVICE_UNAVAILABLE,
+        // validation fails closed as 503 when the console service is unreachable.
+        ErrorCode::ConsoleServiceUnreachableError => StatusCode::SERVICE_UNAVAILABLE,
         ErrorCode::UpstreamUnreachableError => StatusCode::BAD_GATEWAY,
         ErrorCode::ValidationError => StatusCode::BAD_REQUEST,
     };

@@ -74,6 +74,15 @@ impl QuotaStore for InMemoryStorage {
         state.teams.values().map(rebuild::team).collect()
     }
 
+    async fn delete_team(&self, id: &TeamId) -> Result<(), StorageError> {
+        let mut state = self.write()?;
+        if state.teams.remove(id).is_none() {
+            return Err(StorageError::NotFound);
+        }
+        state.memberships.retain(|(team, _), _| team != id);
+        Ok(())
+    }
+
     async fn upsert_membership(&self, membership: &TeamMembership) -> Result<(), StorageError> {
         self.write()?.memberships.insert(
             (membership.team_id().clone(), membership.user_id().clone()),

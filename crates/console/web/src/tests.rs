@@ -2,9 +2,13 @@
 //! handshake redirect condition, and the admin guard.
 
 use axum::http::{Request, StatusCode};
+use ocp_kernel_accounts::{Member, Role, UserId};
+use ocp_storage_contract::AccountStore;
 use tower::ServiceExt;
 
-use crate::testsupport::{VerdictKind, authed, body_string, get, harness, harness_dev};
+use crate::testsupport::{
+    VerdictKind, authed, authed_post, body_string, get, harness, harness_dev, harness_with_storage,
+};
 
 #[tokio::test]
 async fn missing_session_redirects_to_sign_in() {
@@ -153,6 +157,116 @@ async fn admin_pages_render_for_admins() {
 }
 
 #[tokio::test]
+async fn disabled_member_is_rejected_before_page_or_action() {
+    let (router, storage) = harness_with_storage(VerdictKind::Member);
+    let disabled = Member::new(
+        UserId::new("user-1"),
+        "clerk-user-1".to_owned(),
+        "an@example.com".to_owned(),
+        "An Nguyen".to_owned(),
+        Role::Member,
+        false,
+        None,
+    )
+    .expect("valid disabled member");
+    storage
+        .upsert_member(&disabled)
+        .await
+        .expect("seed disabled member");
+
+    for path in ["/", "/tokens", "/requests", "/admin/pool"] {
+        let response = router
+            .clone()
+            .oneshot(authed(path))
+            .await
+            .expect("response");
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "case=disabled member rejected on {path}"
+        );
+    }
+    let action = router
+        .oneshot(authed_post("/tokens", "name=blocked"))
+        .await
+        .expect("response");
+    assert_eq!(
+        action.status(),
+        StatusCode::UNAUTHORIZED,
+        "case=disabled member rejected on mutation"
+    );
+}
+
+#[tokio::test]
+async fn route_authorization_uses_refreshed_stored_role() {
+    // A verified admin claim refreshes a stale stored member role before the
+    // admin guard runs.
+    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let stale_member = Member::new(
+        UserId::new("admin-1"),
+        "clerk-admin-1".to_owned(),
+        "admin@example.com".to_owned(),
+        "Admin".to_owned(),
+        Role::Member,
+        true,
+        None,
+    )
+    .expect("valid member");
+    storage
+        .upsert_member(&stale_member)
+        .await
+        .expect("seed stale role");
+    let response = router
+        .oneshot(authed("/admin/pool"))
+        .await
+        .expect("response");
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "case=promoted stored admin renders admin page"
+    );
+    let promoted = storage
+        .find_member(&UserId::new("admin-1"))
+        .await
+        .expect("member lookup")
+        .expect("member");
+    assert_eq!(promoted.role(), Role::Admin, "case=stored role refreshed");
+
+    // A demoted verified claim refreshes stored admin state and the guard
+    // denies the admin page from the resulting stored role.
+    let (router, storage) = harness_with_storage(VerdictKind::Member);
+    let stale_admin = Member::new(
+        UserId::new("user-1"),
+        "clerk-user-1".to_owned(),
+        "an@example.com".to_owned(),
+        "An Nguyen".to_owned(),
+        Role::Admin,
+        true,
+        None,
+    )
+    .expect("valid admin");
+    storage
+        .upsert_member(&stale_admin)
+        .await
+        .expect("seed stale admin");
+    let response = router
+        .oneshot(authed("/admin/pool"))
+        .await
+        .expect("response");
+    assert_eq!(
+        response.status(),
+        StatusCode::FORBIDDEN,
+        "case=demoted stored role forbidden"
+    );
+    let demoted = storage
+        .find_member(&UserId::new("user-1"))
+        .await
+        .expect("member lookup")
+        .expect("member");
+    assert_eq!(demoted.role(), Role::Member, "case=stored role demoted");
+}
+
+#[tokio::test]
 async fn hx_request_returns_fragment_without_shell() {
     let router = harness(VerdictKind::Member);
     let request = Request::builder()
@@ -164,7 +278,7 @@ async fn hx_request_returns_fragment_without_shell() {
     let response = router.oneshot(request).await.expect("response");
     let body = body_string(response).await;
     assert!(
-        body.contains("<main class=\"content\">"),
+        body.contains("<main class=\"fe-main\">"),
         "case=main fragment"
     );
     assert!(
@@ -172,7 +286,7 @@ async fn hx_request_returns_fragment_without_shell() {
         "case=no shell in fragment"
     );
     assert!(
-        !body.contains("class=\"sidebar\""),
+        !body.contains("class=\"fe-nav\""),
         "case=no sidebar in fragment"
     );
 }
@@ -209,11 +323,11 @@ async fn sidebar_shows_verified_email_not_user_id() {
     let response = router.oneshot(authed("/")).await.expect("response");
     let body = body_string(response).await;
     assert!(
-        body.contains(r#"<div class="email">an@example.com</div>"#),
+        body.contains(r#"<div class="fe-muted fe-mono">an@example.com</div>"#),
         "case=email in sidebar"
     );
     assert!(
-        !body.contains(r#"<div class="email">user-1</div>"#),
+        !body.contains(r#"<div class="fe-muted fe-mono">user-1</div>"#),
         "case=no raw user id in sidebar"
     );
 }

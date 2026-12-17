@@ -1,14 +1,14 @@
-//! End-to-end HTTP tests of the account-service router over in-memory storage.
+//! HTTP tests of the console-service `/proxy/` router over in-memory storage.
 //!
 //! Exercises the real axum stack through `tower::ServiceExt::oneshot`:
-//! service-token authentication, the internal endpoints, the machine admin
-//! surface, and the console endpoints with trusted-header identity.
+//! service-token authentication, validate, usage report, pool sync, and the
+//! absence of the removed internal console and machine-admin surfaces.
 
 use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
 use axum::http::{Request, StatusCode};
-use ocp_account::{AccountCore, AccountServiceConfig, ServiceToken, account_router};
+use ocp_account::{AccountCore, ServiceToken, proxy_router};
 use ocp_kernel_accounts::{Member, Role, UserId};
 use ocp_storage_contract::{AccountStore, KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
 use ocp_storage_inmem::InMemoryStorage;
@@ -17,17 +17,12 @@ use tower::ServiceExt;
 
 const NOW: u64 = 1_700_100_000;
 const TOKEN: &str = "test-service-token-of-32-characters-or-more!";
-const ADMIN_KEY: &str = "test-machine-admin-key";
 
 fn test_router(storage: InMemoryStorage) -> axum::Router {
-    let config = AccountServiceConfig::new(
-        ServiceToken::new(TOKEN).unwrap(),
-        vec![ADMIN_KEY.to_owned()],
-    );
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| NOW);
     let randomness: Arc<dyn Fn() -> [u8; 32] + Send + Sync> = Arc::new(|| [7u8; 32]);
     let core = Arc::new(AccountCore::new(storage, randomness, clock));
-    account_router(&config, core)
+    proxy_router(ServiceToken::new(TOKEN).unwrap(), core)
 }
 
 async fn call(router: &axum::Router, request: Request<Body>) -> (StatusCode, Bytes) {
@@ -76,19 +71,19 @@ async fn seed_member(storage: &InMemoryStorage, id: &str, role: Role) {
 // --- service-token authentication ---
 
 #[tokio::test]
-async fn internal_endpoints_reject_missing_service_token() {
+async fn proxy_endpoints_reject_missing_service_token() {
     let router = test_router(InMemoryStorage::new());
     let body = json!({"key_hash": "0".repeat(64), "model": "muse-large"});
-    let (status, _) = call(&router, post("/internal/auth/validate", body)).await;
+    let (status, _) = call(&router, post("/proxy/auth/validate", body)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "case=no-token");
 }
 
 #[tokio::test]
-async fn internal_endpoints_reject_wrong_service_token() {
+async fn proxy_endpoints_reject_wrong_service_token() {
     let router = test_router(InMemoryStorage::new());
     let body = json!({"key_hash": "0".repeat(64), "model": "muse-large"});
     let request = authed(
-        post("/internal/auth/validate", body),
+        post("/proxy/auth/validate", body),
         "wrong-but-long-enough-service-token-value",
     );
     let (status, _) = call(&router, request).await;
@@ -96,18 +91,27 @@ async fn internal_endpoints_reject_wrong_service_token() {
 }
 
 #[tokio::test]
-async fn service_token_never_authenticates_machine_admin() {
+async fn removed_internal_console_and_admin_surfaces_are_absent() {
     let router = test_router(InMemoryStorage::new());
-    let request = authed(
-        Request::builder()
-            .method("GET")
-            .uri("/admin/pool/keys")
-            .body(Body::empty())
-            .unwrap(),
-        TOKEN,
-    );
-    let (status, _) = call(&router, request).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "case=service-not-machine");
+    let cases = [
+        ("GET", "/internal/console/dashboard"),
+        ("GET", "/admin/pool"),
+        ("GET", "/admin/pool/keys"),
+        ("POST", "/internal/auth/validate"),
+        ("POST", "/internal/usage/report"),
+        ("POST", "/internal/pool/sync"),
+    ];
+    for (method, path) in cases {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+        let (status, _) = call(&router, request).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "case={method} {path}");
+    }
 }
 
 // --- validate ---
@@ -116,7 +120,7 @@ async fn service_token_never_authenticates_machine_admin() {
 async fn validate_unknown_key_roundtrip() {
     let router = test_router(InMemoryStorage::new());
     let body = json!({"key_hash": "0".repeat(64), "model": "muse-large"});
-    let request = authed(post("/internal/auth/validate", body), TOKEN);
+    let request = authed(post("/proxy/auth/validate", body), TOKEN);
     let (status, body) = call(&router, request).await;
     assert_eq!(status, StatusCode::OK, "case=status");
     let parsed: Value = serde_json::from_slice(&body).unwrap();
@@ -181,7 +185,7 @@ async fn report_then_validate_enforces_month_usage() {
                 "output_tokens": 0,
             }
         });
-        let request = authed(post("/internal/usage/report", record), TOKEN);
+        let request = authed(post("/proxy/usage/report", record), TOKEN);
         let (status, _) = call(&router, request).await;
         assert_eq!(status, StatusCode::OK, "case=report-{index}");
     }
@@ -202,14 +206,14 @@ async fn report_then_validate_enforces_month_usage() {
             "output_tokens": 0,
         }
     });
-    let request = authed(post("/internal/usage/report", duplicate), TOKEN);
+    let request = authed(post("/proxy/usage/report", duplicate), TOKEN);
     let (status, _) = call(&router, request).await;
     assert_eq!(status, StatusCode::OK, "case=duplicate-accepted");
 
     // Validate now: usage is 120 (not 180 — the duplicate deduped), limit 100.
     let hash_hex = hex_of(hash.as_bytes());
     let body = json!({"key_hash": hash_hex, "model": "muse-large"});
-    let request = authed(post("/internal/auth/validate", body), TOKEN);
+    let request = authed(post("/proxy/auth/validate", body), TOKEN);
     let (status, body) = call(&router, request).await;
     assert_eq!(status, StatusCode::OK, "case=validate-status");
     let parsed: Value = serde_json::from_slice(&body).unwrap();
@@ -247,7 +251,7 @@ async fn pool_sync_returns_authoritative_keys_and_latches() {
             "invalid_credential_observed_at_unix": 100,
         }]
     });
-    let request = authed(post("/internal/pool/sync", report), TOKEN);
+    let request = authed(post("/proxy/pool/sync", report), TOKEN);
     let (status, body) = call(&router, request).await;
     assert_eq!(status, StatusCode::OK, "case=sync-status");
     let parsed: Value = serde_json::from_slice(&body).unwrap();
@@ -260,201 +264,5 @@ async fn pool_sync_returns_authoritative_keys_and_latches() {
     assert_eq!(
         parsed["keys"][0]["material"], "oc_sk_secretmaterial000000",
         "case=material-crosses-channel"
-    );
-}
-
-#[tokio::test]
-async fn machine_pool_status_reads_last_known_sync_state_and_meters() {
-    let storage = InMemoryStorage::new();
-    let record = StoredUpstreamKey::new(
-        ocp_kernel_keypool::KeyId::new("uk-1"),
-        UpstreamKeySecret::new("oc_sk_secretmaterial000000".to_owned()),
-        true,
-        1,
-    );
-    storage.upsert_upstream_key(&record).await.unwrap();
-    let router = test_router(storage);
-
-    let report = json!({
-        "keys": [{
-            "key_id": "uk-1",
-            "sticky_sessions": 3,
-            "cooldown_until_unix": NOW + 300,
-            "meters": {
-                "rolling": {
-                    "status": "rate_limited",
-                    "percent": 91,
-                    "resets_at_unix": NOW + 600,
-                    "observed_at_unix": NOW - 10
-                },
-                "monthly": {
-                    "status": "ok",
-                    "percent": 42,
-                    "resets_at_unix": NOW + 86_400,
-                    "observed_at_unix": NOW - 10
-                }
-            }
-        }]
-    });
-    let request = authed(post("/internal/pool/sync", report), TOKEN);
-    let (status, _) = call(&router, request).await;
-    assert_eq!(status, StatusCode::OK, "case=sync-status");
-
-    let request = authed(
-        Request::builder()
-            .method("GET")
-            .uri("/admin/pool")
-            .body(Body::empty())
-            .unwrap(),
-        ADMIN_KEY,
-    );
-    let (status, body) = call(&router, request).await;
-    assert_eq!(status, StatusCode::OK, "case=pool-status");
-    let parsed: Value = serde_json::from_slice(&body).unwrap();
-    let key = &parsed["keys"][0];
-    assert_eq!(key["id"], "uk-1", "case=key-present");
-    assert_eq!(key["state"], "cooldown", "case=runtime-state");
-    assert_eq!(key["sticky_sessions"], 3, "case=sticky-count");
-    assert_eq!(
-        key["meters"]["rolling"]["percent"], 91,
-        "case=rolling-meter"
-    );
-    assert_eq!(
-        key["meters"]["monthly"]["status"], "ok",
-        "case=monthly-meter"
-    );
-}
-
-// --- machine admin ---
-
-#[tokio::test]
-async fn machine_admin_roundtrip_with_machine_key() {
-    let router = test_router(InMemoryStorage::new());
-    let request = authed(
-        Request::builder()
-            .method("GET")
-            .uri("/admin/pool/keys")
-            .body(Body::empty())
-            .unwrap(),
-        ADMIN_KEY,
-    );
-    let (status, _) = call(&router, request).await;
-    assert_eq!(status, StatusCode::OK, "case=machine-admin-ok");
-}
-
-// --- console endpoints ---
-
-#[tokio::test]
-async fn console_dashboard_requires_member_header() {
-    let router = test_router(InMemoryStorage::new());
-    let request = authed(
-        Request::builder()
-            .method("GET")
-            .uri("/internal/console/dashboard")
-            .body(Body::empty())
-            .unwrap(),
-        TOKEN,
-    );
-    let (status, _) = call(&router, request).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "case=no-member-header");
-}
-
-#[tokio::test]
-async fn console_token_flow_end_to_end() {
-    let storage = InMemoryStorage::new();
-    seed_member(&storage, "user-1", Role::Member).await;
-    let router = test_router(storage);
-
-    // Create a token through the console endpoint.
-    let mut request = authed(
-        post("/internal/console/tokens", json!({"name": "laptop"})),
-        TOKEN,
-    );
-    request
-        .headers_mut()
-        .insert("x-ocp-member", "user-1".parse().unwrap());
-    let (status, body) = call(&router, request).await;
-    assert_eq!(status, StatusCode::OK, "case=create-status");
-    let parsed: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(parsed["name"], "laptop", "case=create-name");
-    let plaintext = parsed["plaintext"].as_str().unwrap().to_owned();
-    assert!(plaintext.starts_with("ocp_"), "case=plaintext-reveal");
-    let id = parsed["id"].as_str().unwrap().to_owned();
-
-    // List shows the token without plaintext.
-    let mut request = authed(
-        Request::builder()
-            .method("GET")
-            .uri("/internal/console/tokens")
-            .body(Body::empty())
-            .unwrap(),
-        TOKEN,
-    );
-    request
-        .headers_mut()
-        .insert("x-ocp-member", "user-1".parse().unwrap());
-    let (status, body) = call(&router, request).await;
-    assert_eq!(status, StatusCode::OK, "case=list-status");
-    let parsed: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(
-        parsed["tokens"].as_array().unwrap().len(),
-        1,
-        "case=one-token"
-    );
-    assert!(
-        !body
-            .iter()
-            .map(|b| *b as char)
-            .collect::<String>()
-            .contains(&plaintext),
-        "case=no-plaintext-in-list"
-    );
-
-    // Revoke it.
-    let mut request = authed(
-        Request::builder()
-            .method("DELETE")
-            .uri(format!("/internal/console/tokens/{id}"))
-            .body(Body::empty())
-            .unwrap(),
-        TOKEN,
-    );
-    request
-        .headers_mut()
-        .insert("x-ocp-member", "user-1".parse().unwrap());
-    let (status, _) = call(&router, request).await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "case=revoke-status");
-}
-
-#[tokio::test]
-async fn console_admin_endpoints_enforce_role() {
-    let storage = InMemoryStorage::new();
-    seed_member(&storage, "user-member", Role::Member).await;
-    seed_member(&storage, "user-admin", Role::Admin).await;
-    let router = test_router(storage);
-
-    let for_user = |user: &str| {
-        let mut request = authed(
-            Request::builder()
-                .method("GET")
-                .uri("/internal/console/admin/members")
-                .body(Body::empty())
-                .unwrap(),
-            TOKEN,
-        );
-        request
-            .headers_mut()
-            .insert("x-ocp-member", user.parse().unwrap());
-        request
-    };
-    let (status, _) = call(&router, for_user("user-member")).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "case=member-forbidden");
-    let (status, body) = call(&router, for_user("user-admin")).await;
-    assert_eq!(status, StatusCode::OK, "case=admin-ok");
-    let parsed: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(
-        parsed["members"].as_array().unwrap().len(),
-        2,
-        "case=two-members"
     );
 }

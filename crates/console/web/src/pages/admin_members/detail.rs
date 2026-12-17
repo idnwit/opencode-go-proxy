@@ -1,22 +1,20 @@
 //! Member drill-down page and its section helpers.
 
 use ocp_console_usecases::{AdminMemberView, RequestRow, TokenRow};
-use ocp_kernel_quota::QuotaBound;
+use ocp_kernel_quota::{Dimension, QuotaBound, QuotaPolicy};
 use sycamore::prelude::*;
 
 use crate::components::{EmptyState, PillTone, RequestTable, StatCard, StatusPill};
 use crate::fmt;
+use crate::pages::admin_teams::{cost_cap_input, tokens_cap_input};
 use crate::pages::dashboard::dimension_label;
 
 fn dimension_entries<'a>(
-    entries: impl IntoIterator<Item = (&'a ocp_kernel_quota::Dimension, &'a QuotaBound)>,
+    entries: impl IntoIterator<Item = (&'a Dimension, &'a QuotaBound)>,
 ) -> Vec<String> {
     let mut parts = Vec::new();
     for (dimension, bound) in entries {
-        let amount = match bound {
-            QuotaBound::Finite(amount) => fmt::tokens(*amount),
-            QuotaBound::Unlimited => "unlimited".to_owned(),
-        };
+        let amount = fmt::quota_bound(dimension, bound);
         parts.push(format!("{} {}", dimension_label(dimension), amount));
     }
     parts
@@ -38,19 +36,25 @@ fn source_rows(view: &AdminMemberView) -> View {
         };
         return view! {
             tr {
-                td(colspan="3") { (empty) }
+                td(class="fe-table__empty", colspan="3") { (empty) }
             }
         };
     }
     let mut rows = Vec::with_capacity(view.sources.len());
     for (label, policy) in &view.sources {
-        let summary = dimension_entries(policy.iter()).join(" · ");
+        let entries = dimension_entries(policy.iter());
+        let summary_cell = if entries.is_empty() {
+            view! { td(class="fe-mono fe-muted") { "none" } }
+        } else {
+            let summary = entries.join(" · ");
+            view! { td(class="fe-mono") { (summary) } }
+        };
         let label = label.clone();
         rows.push(view! {
             tr {
-                td(class="member-cell") { strong { (label) } }
-                td(class="mono") { (summary) }
-                td(class="dim", style="font-size:var(--text-sm)") { "face-value allocation" }
+                td { strong { (label) } }
+                (summary_cell)
+                td(class="fe-muted") { "face-value allocation" }
             }
         });
     }
@@ -59,7 +63,7 @@ fn source_rows(view: &AdminMemberView) -> View {
 
 fn token_action(view: &AdminMemberView, token: &TokenRow) -> View {
     if !token.active {
-        return view! { span(class="mono dim") { "—" } };
+        return view! { span(class="fe-mono fe-muted") { "—" } };
     }
     let url = format!(
         "/admin/members/{}/tokens/{}",
@@ -67,13 +71,17 @@ fn token_action(view: &AdminMemberView, token: &TokenRow) -> View {
         token.id.as_str()
     );
     let confirm = format!("Revoke token {}?", token.name);
+    let aria = format!("Revoke token {}", token.name);
     view! {
         button(
-            class="btn btn-ghost",
+            class="fe-btn fe-btn--ghost fe-btn--sm",
             r#type="button",
             "hx-delete"=url,
             "hx-target"="main",
-            "hx-confirm"=confirm
+            "hx-swap"="outerHTML",
+            "hx-confirm"=confirm,
+            "hx-disabled-elt"="this",
+            "aria-label"=aria
         ) { "revoke" }
     }
 }
@@ -85,12 +93,13 @@ fn token_rows(view: &AdminMemberView) -> View {
         };
         return view! {
             tr {
-                td(colspan="4") { (empty) }
+                td(class="fe-table__empty", colspan="4") { (empty) }
             }
         };
     }
     let mut rows = Vec::with_capacity(view.tokens.len());
     for token in &view.tokens {
+        let row_class = if token.active { None } else { Some("fe-muted") };
         let name = token.name.clone();
         let masked = token.masked.clone();
         let status = if token.active {
@@ -100,11 +109,11 @@ fn token_rows(view: &AdminMemberView) -> View {
         };
         let action = token_action(view, token);
         rows.push(view! {
-            tr {
+            tr(class=row_class) {
                 td { (name) }
-                td(class="mono") { (masked) }
+                td(class="fe-mono") { (masked) }
                 td { (status) }
-                td { (action) }
+                td(class="fe-table__actions fe-table__actions--visible") { (action) }
             }
         });
     }
@@ -114,55 +123,81 @@ fn token_rows(view: &AdminMemberView) -> View {
 fn detail_header(view: &AdminMemberView) -> View {
     let display = view.display_name.clone();
     let email = view.email.clone();
+    let email_view = if email.is_empty() {
+        View::new()
+    } else {
+        view! { div(class="fe-muted") { (email) } }
+    };
+    let user_id = view.user_id.as_str().to_owned();
     view! {
-        header(class="title-row", style="align-items:flex-end") {
+        header(class="fe-pagehead") {
             div {
-                a(
-                    class="back-link",
-                    href="/admin/members",
-                    "hx-get"="/admin/members",
-                    "hx-target"="main"
-                ) { "← Members" }
-                h1 { (display) }
-                p(class="page-subtitle") { (email) }
+                div(class="fe-pagehead__crumb") {
+                    a(
+                        class="fe-link",
+                        href="/admin/members",
+                        "hx-get"="/admin/members",
+                        "hx-target"="main",
+                        "hx-push-url"="true"
+                    ) { "← Members" }
+                }
+                h1(class="fe-pagehead__title") { (display) }
+                (email_view)
             }
+            span(class="fe-panel__meta") { (user_id) }
         }
     }
 }
 
 fn summary_section(view: &AdminMemberView) -> View {
-    let percent = view.total.percent;
+    let cost_primary = view.cost.limit.is_some();
+    let percent = if cost_primary {
+        view.cost.percent
+    } else {
+        view.total.percent
+    };
     let percent_text = format!("{percent}%");
-    let limit = view
-        .total
-        .limit
-        .map(fmt::tokens)
-        .unwrap_or_else(|| "unlimited".to_owned());
+    let limit = if cost_primary {
+        view.cost
+            .limit
+            .map(fmt::quota_cost)
+            .unwrap_or_else(|| "unlimited".to_owned())
+    } else {
+        view.total
+            .limit
+            .map(fmt::tokens)
+            .unwrap_or_else(|| "unlimited".to_owned())
+    };
+    let (used_value, used_sub) = if cost_primary {
+        (
+            fmt::quota_cost(view.cost.used),
+            format!("est. cost · {} tokens", fmt::tokens(view.total.used)),
+        )
+    } else {
+        (fmt::tokens(view.total.used), "tokens".to_owned())
+    };
     let summary = policy_summary(view);
-    let used_tokens = fmt::tokens(view.total.used);
     view! {
         section(
-            class="kpi-row",
-            style="grid-template-columns:repeat(3,minmax(0,1fr))",
+            class="fe-stats",
             "aria-label"="Member summary"
         ) {
             StatCard(
                 label="This month",
-                value=used_tokens,
-                sub="tokens"
+                value=used_value,
+                sub=used_sub
             )
             StatCard(
                 label="Effective quota now",
                 value=percent_text,
                 meter=percent,
+                warn=percent >= 100,
                 sub="private + teams"
             )
             StatCard(
                 label="Limit",
                 value=limit,
-                sub=summary,
-                sub_mono=true,
-                sub_style="font-size:var(--text-xs)"
+                sub=summary
             )
         }
     }
@@ -170,66 +205,160 @@ fn summary_section(view: &AdminMemberView) -> View {
 
 fn sources_section(view: &AdminMemberView) -> View {
     let sources = source_rows(view);
+    let source_count = match view.sources.len() {
+        1 => "1 source".to_owned(),
+        n => format!("{n} sources"),
+    };
     view! {
-        section(class="panel table-panel", style="margin-bottom:20px") {
-            div(class="panel-header") { h2(class="panel-title") { "Quota sources" } }
-            div(class="table-scroll") {
-                table(class="data-table") {
-                    thead {
-                        tr {
-                            th { "Source" }
-                            th { "Allocation per month" }
-                            th { "Note" }
+        section(class="fe-panel") {
+            div(class="fe-panel__head") {
+                h2(class="fe-panel__title") { "Quota sources" }
+                span(class="fe-panel__meta") { (source_count) }
+            }
+            div(class="fe-panel__body fe-panel__body--flush") {
+                div(class="fe-table-wrap") {
+                    table(class="fe-table") {
+                        thead {
+                            tr {
+                                th { "Source" }
+                                th { "Allocation per month" }
+                                th { "Note" }
+                            }
                         }
+                        tbody { (sources) }
                     }
-                    tbody { (sources) }
                 }
             }
-            div(
-                class="panel-body",
-                style="padding-top:12px;border-top:1px solid var(--border)"
-            ) {
-                p(class="chart-note", style="margin:0") {
-                    "Effective limit = private + face value of every team allocation. Usage is metered in aggregate against the effective limit — allocations are never consumed per source."
-                }
+            div(class="fe-panel__foot") {
+                "Effective limit = private + face value of every team allocation. Usage is metered in aggregate against the effective limit — allocations are never consumed per source."
             }
         }
     }
 }
 
-fn policy_editor_section(quota_url: String) -> View {
+/// State carried into the private policy editor for inline feedback and
+/// preserved submitted values after a validation error.
+#[derive(Clone, Default)]
+pub(crate) struct MemberDetailState {
+    /// Success banner text after a saved edit.
+    pub notice: Option<String>,
+    /// Inline error banner text after a rejected edit.
+    pub error: Option<String>,
+    /// Submitted cost cap text when re-rendering an invalid form.
+    pub cost_dollars: Option<String>,
+    /// Submitted token cap text when re-rendering an invalid form.
+    pub tokens: Option<String>,
+}
+
+fn policy_editor_section(
+    quota_url: String,
+    view: &AdminMemberView,
+    state: &MemberDetailState,
+) -> View {
+    let empty_policy = QuotaPolicy::empty();
+    let private = view.private_policy.as_ref().unwrap_or(&empty_policy);
+    let cost_value = state
+        .cost_dollars
+        .clone()
+        .unwrap_or_else(|| cost_cap_input(private));
+    let tokens_value = state
+        .tokens
+        .clone()
+        .unwrap_or_else(|| tokens_cap_input(private));
+    let banner: View = if let Some(error) = &state.error {
+        let text = error.clone();
+        view! {
+            div(class="fe-alert fe-alert--err", role="alert") {
+                span(class="fe-alert__tag") { "ERROR" }
+                div { (text) }
+            }
+        }
+    } else if let Some(notice) = &state.notice {
+        let text = notice.clone();
+        view! {
+            div(class="fe-alert fe-alert--ok", role="status") {
+                span(class="fe-alert__tag") { "OK" }
+                div { (text) }
+            }
+        }
+    } else {
+        View::new()
+    };
+    let policy_meta = match view.private_policy.as_ref() {
+        Some(policy) => super::compact_policy(policy),
+        None => "unset".to_owned(),
+    };
     view! {
-        section(class="panel") {
-            div(class="panel-header") { h2(class="panel-title") { "Edit private policy" } }
-            div(class="panel-body") {
-                form("hx-post"=quota_url, "hx-target"="main") {
-                    div(class="form-row") {
-                        label(class="dim", "for"="tokens-total") { "tokens total / month" }
-                        input(
-                            class="inline-input",
-                            id="tokens-total",
-                            name="tokens_total",
-                            inputmode="numeric",
-                            placeholder="e.g. 2000000 — empty removes the cap",
-                            "aria-label"="Tokens total per month"
-                        )
+        section(class="fe-panel") {
+            div(class="fe-panel__head") {
+                h2(class="fe-panel__title") { "Edit private policy" }
+                span(class="fe-panel__meta") { (policy_meta) }
+            }
+            div(class="fe-panel__body fe-stack") {
+                (banner)
+                form("hx-post"=quota_url, "hx-target"="main", "hx-swap"="outerHTML") {
+                    div(class="fe-form-row") {
+                        div(class="fe-form-row__label") {
+                            label("for"="cost-total") {
+                                "Monthly cost cap"
+                            }
+                            div(class="fe-help", id="cost-total-help") {
+                                "Preferred primary quota: weights input, output, and cached tokens by price."
+                            }
+                        }
+                        div(class="fe-form-row__control") {
+                            div(class="fe-input-group") {
+                                span(class="fe-addon") { "$" }
+                                input(
+                                    class="fe-input fe-input--mono",
+                                    id="cost-total",
+                                    name="cost_total_dollars",
+                                    inputmode="decimal",
+                                    value=cost_value,
+                                    placeholder="e.g. 50 — blank leaves the cost dimension unset",
+                                    "aria-describedby"="cost-total-help"
+                                )
+                            }
+                        }
                     }
-                    div(class="form-row") {
-                        label(class="dim", "for"="cost-total") { "cost cap / month" }
-                        span(class="dim mono") { "$" }
-                        input(
-                            class="inline-input policy-cost-input",
-                            id="cost-total",
-                            name="cost_total_dollars",
-                            inputmode="decimal",
-                            placeholder="e.g. 50",
-                            "aria-label"="Cost cap in dollars per month"
-                        )
+                    div(class="fe-form-row") {
+                        div(class="fe-form-row__label") {
+                            label("for"="tokens-total") {
+                                "Monthly token cap (optional)"
+                            }
+                            div(class="fe-help", id="tokens-total-help") {
+                                "Hard ceiling on total tokens. Leave both blank to remove the private policy."
+                            }
+                        }
+                        div(class="fe-form-row__control") {
+                            div(class="fe-input-group") {
+                                input(
+                                    class="fe-input fe-input--mono",
+                                    id="tokens-total",
+                                    name="tokens_total",
+                                    inputmode="numeric",
+                                    value=tokens_value,
+                                    placeholder="e.g. 2000000 — blank leaves the token dimension unset",
+                                    "aria-describedby"="tokens-total-help"
+                                )
+                                span(class="fe-addon fe-addon--suffix") { "tokens" }
+                            }
+                        }
                     }
-                    div(class="form-row") {
-                        button(class="btn btn-primary", r#type="submit") { "Save private policy" }
-                        span(class="form-note") {
-                            "applies within seconds — enforcement recomputes on every request"
+                    div(class="fe-form-row") {
+                        div(class="fe-form-row__label") {
+                            span(class="fe-help") {
+                                "Applies at the next request — enforcement recomputes from sources."
+                            }
+                        }
+                        div(class="fe-form-row__control") {
+                            div(class="fe-row") {
+                                button(
+                                    class="fe-btn fe-btn--primary",
+                                    r#type="submit",
+                                    "hx-disabled-elt"="this"
+                                ) { "Save private policy" }
+                            }
                         }
                     }
                 }
@@ -240,20 +369,27 @@ fn policy_editor_section(quota_url: String) -> View {
 
 fn tokens_section(view: &AdminMemberView) -> View {
     let tokens = token_rows(view);
+    let active_count = view.tokens.iter().filter(|t| t.active).count();
+    let tokens_meta = format!("{active_count} active · {} total", view.tokens.len());
     view! {
-        section(class="panel table-panel", style="margin-top:20px") {
-            div(class="panel-header") { h2(class="panel-title") { "Tokens" } }
-            div(class="table-scroll") {
-                table(class="data-table") {
-                    thead {
-                        tr {
-                            th { "Name" }
-                            th { "Prefix" }
-                            th { "Status" }
-                            th { "Actions" }
+        section(class="fe-panel") {
+            div(class="fe-panel__head") {
+                h2(class="fe-panel__title") { "Tokens" }
+                span(class="fe-panel__meta") { (tokens_meta) }
+            }
+            div(class="fe-panel__body fe-panel__body--flush") {
+                div(class="fe-table-wrap") {
+                    table(class="fe-table") {
+                        thead {
+                            tr {
+                                th { "Name" }
+                                th { "Prefix" }
+                                th { "Status" }
+                                th(class="num") { "Actions" }
+                            }
                         }
+                        tbody { (tokens) }
                     }
-                    tbody { (tokens) }
                 }
             }
         }
@@ -261,26 +397,40 @@ fn tokens_section(view: &AdminMemberView) -> View {
 }
 
 fn history_section(recent: &[RequestRow]) -> View {
+    let history_meta = match recent.len() {
+        1 => "1 request".to_owned(),
+        n => format!("{n} requests"),
+    };
     view! {
-        section(class="panel table-panel", style="margin-top:20px") {
-            div(class="panel-header") { h2(class="panel-title") { "Request history" } }
-            RequestTable(
-                rows=recent.to_vec(),
-                cost_heading="Cost",
-                empty_message="No requests this month."
-            )
+        section(class="fe-panel") {
+            div(class="fe-panel__head") {
+                h2(class="fe-panel__title") { "Request history" }
+                span(class="fe-panel__meta") { (history_meta) }
+            }
+            div(class="fe-panel__body fe-panel__body--flush") {
+                RequestTable(
+                    rows=recent.to_vec(),
+                    cost_heading="Cost",
+                    empty_message="No requests this month."
+                )
+            }
         }
     }
 }
 
 /// Renders the member drill-down (`L4 detail` layout).
-pub(crate) fn render_detail(view: &AdminMemberView, recent: &[RequestRow], now_unix: u64) -> View {
+pub(crate) fn render_detail(
+    view: &AdminMemberView,
+    recent: &[RequestRow],
+    now_unix: u64,
+    state: &MemberDetailState,
+) -> View {
     let _ = now_unix;
     let quota_url = format!("/admin/members/{}/quota", view.user_id.as_str());
     let header = detail_header(view);
     let summary = summary_section(view);
     let sources = sources_section(view);
-    let editor = policy_editor_section(quota_url);
+    let editor = policy_editor_section(quota_url, view, state);
     let tokens = tokens_section(view);
     let history = history_section(recent);
     let content = view! {
@@ -290,6 +440,7 @@ pub(crate) fn render_detail(view: &AdminMemberView, recent: &[RequestRow], now_u
         (editor)
         (tokens)
         (history)
+        div(id="request-drawer") {}
     };
     crate::shell::main_column(content)
 }

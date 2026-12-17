@@ -63,6 +63,18 @@ pub enum MeterStatus {
     RateLimited,
 }
 
+/// How key selection treats fresh upstream `rate-limited` meters.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum MeterPolicy {
+    /// Skips keys whose fresh rolling or monthly meter reports `rate-limited`.
+    #[default]
+    Strict,
+    /// Prefers non-rate-limited `Active` keys first, falling back to `Active`
+    /// keys whose meters report `rate-limited` when no non-rate-limited key is
+    /// available (still excluding `Disabled` and `Cooldown` keys).
+    AllowRateLimitedFallback,
+}
+
 /// One upstream quota meter observation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MeterSnapshot {
@@ -197,6 +209,7 @@ pub struct KeyStatus {
     cooldown_until_unix: Option<UnixSeconds>,
     disabled_reason: Option<DisableReason>,
     invalid_credential_observed_at_unix: Option<UnixSeconds>,
+    free_models_enabled: bool,
 }
 
 impl KeyStatus {
@@ -215,6 +228,7 @@ impl KeyStatus {
             cooldown_until_unix: None,
             disabled_reason: None,
             invalid_credential_observed_at_unix: None,
+            free_models_enabled: true,
         }
     }
 
@@ -233,6 +247,12 @@ impl KeyStatus {
     /// Attaches when the invalid-credential failure was observed.
     pub fn with_invalid_credential_observed_at(mut self, instant: Option<UnixSeconds>) -> Self {
         self.invalid_credential_observed_at_unix = instant;
+        self
+    }
+
+    /// Attaches whether the key is eligible for free-model fallback selection.
+    pub fn with_free_models_enabled(mut self, enabled: bool) -> Self {
+        self.free_models_enabled = enabled;
         self
     }
 
@@ -267,6 +287,10 @@ impl KeyStatus {
     /// Returns the latest upstream meters.
     pub fn meters(&self) -> &UpstreamMeters {
         &self.meters
+    }
+    /// Returns whether the key is eligible for free-model fallback selection.
+    pub fn free_models_enabled(&self) -> bool {
+        self.free_models_enabled
     }
 }
 

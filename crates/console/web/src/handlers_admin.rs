@@ -2,23 +2,26 @@
 
 use axum::extract::{Form, Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 
-use ocp_console_usecases::{ConsoleIdentity, RequestFilters};
+use ocp_console_usecases::{ConsoleIdentity, RequestFilters, RequestRow};
 use ocp_kernel_accounts::{DownstreamKeyId, Role, UserId};
-use ocp_kernel_quota::{Dimension, QuotaBound, QuotaPolicy};
 
 use crate::handlers::identity_clone;
+use crate::handlers_teams::policy_from_fields;
 use crate::ops::ConsoleOperations;
 use crate::pages;
-use crate::routes::{Shared, authenticate, internal_error, require_admin, respond};
+use crate::pages::admin_members::MemberDetailState;
+use crate::routes::{
+    Shared, authenticate, error_document, internal_error, is_htmx, require_admin, respond,
+};
 use crate::shell;
 
 pub(crate) async fn admin_members<B: ConsoleOperations>(
     State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
-) -> Result<Html<String>, Response> {
+) -> Result<Response, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
     let rows = state
@@ -40,28 +43,53 @@ pub(crate) async fn admin_member_detail<B: ConsoleOperations>(
     headers: HeaderMap,
     uri: Uri,
     Path(id): Path<String>,
-) -> Result<Html<String>, Response> {
+) -> Result<Response, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
-    let user = UserId::new(id);
-    let view = state
-        .ops
-        .member_detail(identity_clone(&identity), user.clone())
-        .await
-        .map_err(|_| internal_error())?;
-    let as_member = ConsoleIdentity::new(user, Role::Member, identity.session_id().to_owned());
-    let recent = state
+    render_member_detail(
+        &state,
+        &headers,
+        &identity,
+        UserId::new(id),
+        MemberDetailState::default(),
+    )
+    .await
+}
+
+async fn recent_history<B: ConsoleOperations>(
+    state: &Shared<B>,
+    identity: &ConsoleIdentity,
+    user: &UserId,
+) -> Vec<RequestRow> {
+    let as_member =
+        ConsoleIdentity::new(user.clone(), Role::Member, identity.session_id().to_owned());
+    state
         .ops
         .history(as_member, RequestFilters::default(), None, 10)
         .await
         .map(|page| page.rows)
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+async fn render_member_detail<B: ConsoleOperations>(
+    state: &Shared<B>,
+    headers: &HeaderMap,
+    identity: &ConsoleIdentity,
+    user: UserId,
+    detail_state: MemberDetailState,
+) -> Result<Response, Response> {
+    let view = state
+        .ops
+        .member_detail(identity_clone(identity), user.clone())
+        .await
+        .map_err(|_| internal_error())?;
+    let recent = recent_history(state, identity, &user).await;
     Ok(respond(
-        &headers,
-        &identity,
+        headers,
+        identity,
         "Member",
         shell::Nav::AdminMembers,
-        || pages::admin_members::render_detail(&view, &recent, state.ops.now_unix()),
+        || pages::admin_members::render_detail(&view, &recent, state.ops.now_unix(), &detail_state),
     ))
 }
 
@@ -86,75 +114,22 @@ pub(crate) async fn admin_revoke_token<B: ConsoleOperations>(
             ocp_console_usecases::ConsoleError::NotFound => StatusCode::NOT_FOUND.into_response(),
             _ => internal_error(),
         })?;
-    // htmx targets `main`: re-render the drill-down so the revoked state
-    // shows immediately, mirroring the quota-edit roundtrip.
-    let view = state
-        .ops
-        .member_detail(identity_clone(&identity), user)
-        .await
-        .map_err(|_| internal_error())?;
-    Ok(respond(
+    // htmx targets `main` and swaps outerHTML: re-render the drill-down so
+    // the revoked state shows immediately without dropping request history.
+    render_member_detail(
+        &state,
         &headers,
         &identity,
-        "Member",
-        shell::Nav::AdminMembers,
-        || pages::admin_members::render_detail(&view, &[], state.ops.now_unix()),
+        user,
+        MemberDetailState::default(),
     )
-    .into_response())
+    .await
 }
 
 #[derive(serde::Deserialize)]
 pub(crate) struct QuotaForm {
     tokens_total: Option<String>,
     cost_total_dollars: Option<String>,
-}
-
-fn policy_from_form(form: &QuotaForm) -> Result<Option<QuotaPolicy>, Response> {
-    let mut dimensions = std::collections::BTreeMap::new();
-    if let Some(tokens) = form
-        .tokens_total
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-    {
-        let amount: u64 = tokens.parse().map_err(|_| {
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "tokens must be a whole number",
-            )
-                .into_response()
-        })?;
-        dimensions.insert(Dimension::TokensTotal, QuotaBound::Finite(amount));
-    }
-    if let Some(dollars) = form
-        .cost_total_dollars
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-    {
-        let parsed: f64 = dollars.parse().map_err(|_| {
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "cost must be a dollar amount",
-            )
-                .into_response()
-        })?;
-        if !(parsed.is_finite() && parsed >= 0.0) {
-            return Err((StatusCode::UNPROCESSABLE_ENTITY, "cost must be positive").into_response());
-        }
-        #[allow(
-            clippy::cast_sign_loss,
-            clippy::cast_possible_truncation,
-            reason = "sign and magnitude validated above; micro-USD fits u64 for any sane budget"
-        )]
-        let micro = (parsed * 1_000_000.0).round() as u64;
-        dimensions.insert(Dimension::CostTotal, QuotaBound::Finite(micro));
-    }
-    Ok(if dimensions.is_empty() {
-        None
-    } else {
-        Some(QuotaPolicy::from_dimensions(dimensions))
-    })
 }
 
 pub(crate) async fn edit_quota<B: ConsoleOperations>(
@@ -167,23 +142,39 @@ pub(crate) async fn edit_quota<B: ConsoleOperations>(
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
     let user = UserId::new(id);
-    let policy = policy_from_form(&form)?;
+    let tokens_raw = form.tokens_total.unwrap_or_default();
+    let cost_raw = form.cost_total_dollars.unwrap_or_default();
+    let mut detail_state = MemberDetailState {
+        tokens: Some(tokens_raw.clone()),
+        cost_dollars: Some(cost_raw.clone()),
+        ..Default::default()
+    };
+    let both_blank = tokens_raw.trim().is_empty() && cost_raw.trim().is_empty();
+    let policy = if both_blank {
+        None
+    } else {
+        match policy_from_fields(Some(&tokens_raw), Some(&cost_raw)) {
+            Ok(policy) => Some(policy),
+            Err(message) => {
+                if !is_htmx(&headers) {
+                    return Ok(error_document(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "Quota not saved",
+                        message,
+                    ));
+                }
+                detail_state.error = Some(message.to_owned());
+                return render_member_detail(&state, &headers, &identity, user, detail_state).await;
+            }
+        }
+    };
     state
         .ops
         .set_private_policy(identity_clone(&identity), user.clone(), policy)
         .await
         .map_err(|_| internal_error())?;
-    let view = state
-        .ops
-        .member_detail(identity_clone(&identity), user)
-        .await
-        .map_err(|_| internal_error())?;
-    Ok(respond(
-        &headers,
-        &identity,
-        "Member",
-        shell::Nav::AdminMembers,
-        || pages::admin_members::render_detail(&view, &[], state.ops.now_unix()),
-    )
-    .into_response())
+    detail_state.notice = Some("Private quota saved.".to_owned());
+    detail_state.tokens = None;
+    detail_state.cost_dollars = None;
+    render_member_detail(&state, &headers, &identity, user, detail_state).await
 }

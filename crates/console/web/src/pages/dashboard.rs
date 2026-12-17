@@ -1,7 +1,6 @@
 //! The member dashboard page (`L2 dashboard` layout), copying `index.html`.
 
 use ocp_console_usecases::DashboardView;
-use ocp_kernel_quota::QuotaBound;
 use sycamore::prelude::*;
 
 use crate::components::{PeriodPills, RankList, RequestTable, StatCard};
@@ -21,18 +20,41 @@ fn quota_meter_card(view: &DashboardView) -> View {
             )
         };
     }
+    let reset_days = quota.resets_at_unix.saturating_sub(view.to_ms / 1_000) / 86_400;
+    if let Some(limit) = quota.cost.limit {
+        let percent = quota.cost.percent;
+        let value = format!("{percent}%");
+        let mut sub = format!(
+            "{} / {} cost · resets in {reset_days}d",
+            fmt::quota_cost(quota.cost.used),
+            fmt::quota_cost(limit),
+        );
+        if let Some(token_limit) = quota.total.limit {
+            sub = format!(
+                "{} / {} cost · {} / {} tokens · resets in {reset_days}d",
+                fmt::quota_cost(quota.cost.used),
+                fmt::quota_cost(limit),
+                fmt::tokens(quota.total.used),
+                fmt::tokens(token_limit),
+            );
+        }
+        let is_warn = view.quota.blocked;
+        return view! {
+            StatCard(label="Quota", value=value, meter=percent, warn=is_warn, sub=sub)
+        };
+    }
     match quota.total.limit {
         Some(limit) => {
             let percent = quota.total.percent;
-            let reset_days = quota.resets_at_unix.saturating_sub(view.to_ms / 1_000) / 86_400;
             let value = format!("{percent}%");
+            let is_warn = view.quota.blocked;
             let sub = format!(
                 "{} / {} tokens · resets in {reset_days}d",
                 fmt::tokens(quota.total.used),
                 fmt::tokens(limit),
             );
             view! {
-                StatCard(label="Quota", value=value, meter=percent, sub=sub)
+                StatCard(label="Quota", value=value, meter=percent, warn=is_warn, sub=sub)
             }
         }
         None => view! {
@@ -46,10 +68,7 @@ fn quota_breakdown(view: &DashboardView) -> View {
     for source in &view.quota.sources {
         let mut parts = Vec::new();
         for (dimension, bound) in source.policy.iter() {
-            let amount = match bound {
-                QuotaBound::Finite(amount) => fmt::tokens(*amount),
-                QuotaBound::Unlimited => "unlimited".to_owned(),
-            };
+            let amount = fmt::quota_bound(dimension, bound);
             parts.push(format!("{} {}", dimension_label(dimension), amount));
         }
         let summary = if parts.is_empty() {
@@ -60,24 +79,34 @@ fn quota_breakdown(view: &DashboardView) -> View {
         let label = source.label.clone();
         rows.push(view! {
             tr {
-                td(class="member-cell") { strong { (label) } }
-                td(class="mono") { (summary) }
+                td { strong { (label) } }
+                td(class="fe-mono") { (summary) }
             }
         });
     }
     if rows.is_empty() {
         return View::new();
     }
+    let count_meta = if rows.len() == 1 {
+        "1 source".to_owned()
+    } else {
+        format!("{} sources", rows.len())
+    };
     view! {
-        section(class="panel table-panel") {
-            div(class="panel-header") { h2(class="panel-title") { "Quota sources" } }
-            div(class="table-scroll") {
-                table(class="data-table") {
-                    thead { tr {
-                        th { "Source" }
-                        th { "Allocation per month" }
-                    } }
-                    tbody { (rows) }
+        section(class="fe-panel") {
+            div(class="fe-panel__head") {
+                h2(class="fe-panel__title") { "Quota sources" }
+                span(class="fe-panel__meta") { (count_meta) }
+            }
+            div(class="fe-panel__body fe-panel__body--flush") {
+                div(class="fe-table-wrap") {
+                    table(class="fe-table") {
+                        thead { tr {
+                            th { "Source" }
+                            th { "Allocation per month" }
+                        } }
+                        tbody { (rows) }
+                    }
                 }
             }
         }
@@ -96,16 +125,31 @@ pub(crate) fn dimension_label(dimension: &ocp_kernel_quota::Dimension) -> String
 }
 
 fn quota_banner(view: &DashboardView) -> View {
-    if view.quota.blocked {
+    if !view.quota.quota.has_sources() {
         view! {
-            div(class="banner err") {
-                "Quota exhausted — requests reject until the month resets. Ask an admin to raise your allocation."
+            div(class="fe-alert fe-alert--err", role="alert") {
+                span(class="fe-alert__tag") { "ERROR" }
+                div {
+                    div(class="fe-alert__title") { "No quota sources — requests reject until an admin assigns your quota." }
+                }
+            }
+        }
+    } else if view.quota.blocked {
+        view! {
+            div(class="fe-alert fe-alert--err", role="alert") {
+                span(class="fe-alert__tag") { "ERROR" }
+                div {
+                    div(class="fe-alert__title") { "Quota exhausted — requests reject until the month resets. Ask an admin to raise your allocation." }
+                }
             }
         }
     } else if view.quota.warn {
         view! {
-            div(class="banner warn") {
-                "Quota above 80% — pace your usage or ask an admin for more."
+            div(class="fe-alert fe-alert--warn", role="status") {
+                span(class="fe-alert__tag") { "WARN" }
+                div {
+                    div(class="fe-alert__title") { "Quota above 80% — pace your usage or ask an admin for more." }
+                }
             }
         }
     } else {
@@ -115,10 +159,18 @@ fn quota_banner(view: &DashboardView) -> View {
 
 fn dashboard_header() -> View {
     view! {
-        header(class="title-row") {
-            h1 { "Dashboard" }
-            a(class="view-all", href="/tokens", "hx-get"="/tokens", "hx-target"="main") {
-                "Manage tokens →"
+        header(class="fe-pagehead") {
+            h1(class="fe-pagehead__title") { "Dashboard" }
+            div(class="fe-toolbar") {
+                a(
+                    class="fe-link",
+                    href="/tokens",
+                    "hx-get"="/tokens",
+                    "hx-target"="main",
+                    "hx-push-url"="true"
+                ) {
+                    "Manage tokens →"
+                }
             }
         }
     }
@@ -132,12 +184,14 @@ fn chart_section(view: &DashboardView) -> View {
         "Token usage over the selected period",
     );
     view! {
-        section(class="panel chart-wrap") {
-            div(class="panel-header") {
-                h2(class="panel-title") { "Usage over time" }
-                span(class="chart-note mono") { "tokens · data may lag a few seconds" }
+        section(class="fe-panel") {
+            div(class="fe-panel__head") {
+                h2(class="fe-panel__title") { "Usage over time" }
+                span(class="fe-panel__meta") { "tokens · data may lag a few seconds" }
             }
-            div(class="panel-body") { (chart) }
+            div(class="fe-panel__body") {
+                div(class="fe-chart") { (chart) }
+            }
         }
     }
 }
@@ -151,16 +205,22 @@ fn rank_grid(view: &DashboardView) -> View {
         .collect();
     let token_shares = view.token_shares.clone();
     view! {
-        section(class="rank-grid", "aria-label"="Usage breakdowns") {
-            article(class="panel") {
-                div(class="panel-header") { h2(class="panel-title") { "By model" } }
-                div(class="panel-body") {
+        section(class="fe-grid fe-grid--2", "aria-label"="Usage breakdowns") {
+            article(class="fe-panel") {
+                div(class="fe-panel__head") {
+                    h2(class="fe-panel__title") { "By model" }
+                    span(class="fe-panel__meta") { "top 5 · share" }
+                }
+                div(class="fe-panel__body") {
                     RankList(rows=models, empty_message="No usage in this period yet.")
                 }
             }
-            article(class="panel") {
-                div(class="panel-header") { h2(class="panel-title") { "By token" } }
-                div(class="panel-body") {
+            article(class="fe-panel") {
+                div(class="fe-panel__head") {
+                    h2(class="fe-panel__title") { "By token" }
+                    span(class="fe-panel__meta") { "share" }
+                }
+                div(class="fe-panel__body") {
                     RankList(rows=token_shares, empty_message="No usage in this period yet.")
                 }
             }
@@ -170,18 +230,26 @@ fn rank_grid(view: &DashboardView) -> View {
 
 fn recent_panel(view: &DashboardView) -> View {
     view! {
-        section(class="panel table-panel") {
-            div(class="panel-header") {
-                h2(class="panel-title") { "Recent requests" }
-                a(class="view-all", href="/requests", "hx-get"="/requests", "hx-target"="main") {
+        section(class="fe-panel") {
+            div(class="fe-panel__head") {
+                h2(class="fe-panel__title") { "Recent requests" }
+                a(
+                    class="fe-link",
+                    href="/requests",
+                    "hx-get"="/requests",
+                    "hx-target"="main",
+                    "hx-push-url"="true"
+                ) {
                     "View all →"
                 }
             }
-            RequestTable(
-                rows=view.recent.clone(),
-                cost_heading="Est. cost",
-                empty_message="No requests yet — create a token and point your agent at the proxy."
-            )
+            div(class="fe-panel__body fe-panel__body--flush") {
+                RequestTable(
+                    rows=view.recent.clone(),
+                    cost_heading="Est. cost",
+                    empty_message="No requests yet — create a token and point your agent at the proxy."
+                )
+            }
         }
     }
 }
@@ -202,7 +270,7 @@ pub(crate) fn render(view: &DashboardView) -> View {
         (header)
         (banner)
         PeriodPills(active=view.period, base="")
-        section(class="kpi-row", "aria-label"="Usage summary") {
+        section(class="fe-stats", "aria-label"="Usage summary") {
             StatCard(label="Tokens", value=tokens_value)
             StatCard(label="Requests", value=requests_value)
             StatCard(label="Est. cost", value=cost_value)
@@ -212,6 +280,7 @@ pub(crate) fn render(view: &DashboardView) -> View {
         (ranks)
         (breakdown)
         (recent)
+        div(id="request-drawer") {}
     };
     crate::shell::main_column(content)
 }

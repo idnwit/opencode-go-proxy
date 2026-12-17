@@ -50,7 +50,7 @@ flowchart TD
 ```
 
 1. Every finite dimension is checked — token and cost, total and per-model — at request start only; in-flight requests and streams finish.
-2. The verdict is computed by the account service inside auth validation (`../core/06-account-service.md`); the proxy edge only enforces it.
+2. The verdict is computed by the console service inside auth validation (`../core/06-account-service.md`); the proxy edge only enforces it.
 3. Rejection returns `429` with the error envelope from `../core/01-downstream-api.md`, type `QuotaExceededError`, naming the exhausted dimension and the reset date.
 4. Concurrent requests may cross a limit slightly; no compensation logic. Usage not yet reported back also evades enforcement — see `../core/04-metering.md`.
 5. Cache-read tokens count toward every dimension at face value. `TBD: confirm — they cost less upstream`
@@ -58,14 +58,15 @@ flowchart TD
 ## Member-facing behavior
 
 1. The dashboard shows total progress as one bar; per-model caps appear as separate bars only for models that have them.
-2. At 80% of any dimension the console shows a warning state; at 100% a blocked state naming that dimension.
+2. At 80% of any dimension the console shows a warning state; at 100% a blocked state naming that dimension. A member with zero quota sources sees a blocked state naming missing quota sources rather than an exhausted-until-reset message.
 3. `QuotaExceededError` in the agent and the console state explain the same cause.
 
 ## Admin management
 
-1. Admins edit the private policy on the member view and per-membership policies on the team detail view.
+1. Admins edit the private policy on the member view and the uniform per-member team policy on the team detail view (`05-teams.md`); the editor offers a dollar cost cap first and an optional token cap, matching the cost-primary policy model.
 2. Changes apply to enforcement at the next request validation and are audit-logged with admin id, old and new value.
 3. Model ids offered in the editor come from the upstream catalog, never hardcoded.
+4. Quota displays format cost dimensions as dollars and token dimensions as compact tokens; the two dimensions are never formatted through each other's unit.
 
 ## Invariants
 

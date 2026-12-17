@@ -7,7 +7,7 @@
 // still live test utilities for the others.
 #![allow(dead_code)]
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use ocp_kernel_accounts::PlaintextToken;
@@ -104,6 +104,7 @@ pub(crate) struct FakeUpstream {
     attempts: Mutex<Vec<(String, String, Vec<u8>)>>,
     exchange_states: Mutex<Vec<Arc<Mutex<ExchangeObservations>>>>,
     usage_meter: Mutex<Option<(bool, u8, u64)>>,
+    free_models_result: Mutex<Result<HashSet<String>, UpstreamError>>,
 }
 
 impl FakeUpstream {
@@ -113,6 +114,7 @@ impl FakeUpstream {
             attempts: Mutex::new(Vec::new()),
             exchange_states: Mutex::new(Vec::new()),
             usage_meter: Mutex::new(None),
+            free_models_result: Mutex::new(Ok(HashSet::new())),
         }
     }
 
@@ -155,6 +157,11 @@ impl FakeUpstream {
     pub(crate) fn set_usage_meter(&self, rate_limited: bool, percent: u8, resets_at_unix: u64) {
         *self.usage_meter.lock().expect("meter lock") =
             Some((rate_limited, percent, resets_at_unix));
+    }
+
+    /// Scripts the response `free_models` polls observe.
+    pub(crate) fn set_free_models(&self, result: Result<HashSet<String>, UpstreamError>) {
+        *self.free_models_result.lock().expect("free_models lock") = result;
     }
 
     /// Observation handle of the most recent exchange.
@@ -276,6 +283,16 @@ impl UpstreamClient for FakeUpstream {
             ocp_upstream_contract::UpstreamMeter::new(rate_limited, percent, resets)
         });
         Ok(UpstreamUsage::new(None, None, monthly))
+    }
+
+    async fn free_models(
+        &self,
+        _credential: &UpstreamCredential,
+    ) -> Result<HashSet<String>, UpstreamError> {
+        self.free_models_result
+            .lock()
+            .expect("free_models lock")
+            .clone()
     }
 }
 

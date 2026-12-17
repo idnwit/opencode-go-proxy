@@ -4,7 +4,7 @@
 mod detail;
 mod list;
 
-pub(crate) use detail::render_detail;
+pub(crate) use detail::{MemberDetailState, render_detail};
 pub(crate) use list::render_list;
 
 use ocp_kernel_quota::QuotaBound;
@@ -18,7 +18,7 @@ pub(crate) fn compact_policy(policy: &ocp_kernel_quota::QuotaPolicy) -> String {
     let mut model_caps = 0usize;
     for (dimension, bound) in policy.iter() {
         let format_amount = |micro_cost: bool, amount: &QuotaBound| match amount {
-            QuotaBound::Finite(amount) if micro_cost => fmt::cost(*amount),
+            QuotaBound::Finite(amount) if micro_cost => fmt::quota_cost(*amount),
             QuotaBound::Finite(amount) => fmt::tokens(*amount),
             QuotaBound::Unlimited => "unlimited".to_owned(),
         };

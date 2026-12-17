@@ -1,33 +1,51 @@
-//! Composition root of the console binary: the thin server-rendered client.
+//! Composition root of the combined console-service binary.
 //!
-//! `docs/architecture/04-three-service.md` process topology rule 4: the
-//! console holds no storage adapter; its ports are HTTP client adapters
-//! against the account service. Identity verification stays local — Clerk
-//! JWT verification and dev-mode are provider adapter concerns, not business
-//! state — while every business read and mutation crosses
-//! `/internal/console/` with the service token and the trusted member
-//! header.
+//! The console service owns the htmx UI, the account core, durable SQLite
+//! storage, and the proxy-facing `/proxy/*` API on one listener
+//! (`docs/architecture/03-two-binary.md`). UI handlers call account core use
+//! cases in process through [`LocalConsole`]; no internal console HTTP API or
+//! trusted member header exists. Identity verification stays local because
+//! Clerk JWTs and dev-mode are provider adapter concerns.
 
-use std::collections::HashMap;
+use std::fmt;
+use std::sync::Arc;
 
 use axum::Router;
-use ocp_console_clerk::{ClerkClient, ClerkConfig, ClerkSecret, DevAuth, DevAuthConfig};
+use ocp_account::{AccountCore, ClockSource, SharedRandomness, proxy_router};
+use ocp_console_clerk::{ClerkClient, DevAuth};
 use ocp_console_web::{WebConfig, console_router as build_console_router};
+use ocp_internal_api::ServiceToken;
+use ocp_storage_sqlite::SqliteStorage;
 
-use crate::env::{optional, required};
-use crate::thin_ops::ThinConsole;
-use crate::{AppError, ConsoleAuth};
+use crate::AppError;
+use crate::config::{
+    ConsoleAuth, collect, copy_clerk_config, copy_dev_config, copy_web_config, parse_console_auth,
+    parse_db_path, parse_optional_upstream_keys, parse_service_token,
+};
+use crate::env::optional;
+use crate::local_ops::LocalConsole;
+use crate::seeding::seed_boot_keys;
+use crate::system::{now_unix_seconds, secure_random_bytes};
 
-/// Wired console pieces before serving.
+/// Wired console-service pieces before serving.
 pub struct ConsoleServices {
     router: Router,
+    storage: SqliteStorage,
     bind: String,
 }
 
 impl ConsoleServices {
-    /// Returns the console router.
+    /// Returns the combined router serving htmx UI routes and `/proxy/*`.
     pub fn router(&self) -> Router {
         self.router.clone()
+    }
+
+    /// Returns the storage handle.
+    ///
+    /// Exposed for composition tests that seed members and inspect persisted
+    /// state; the binary itself never touches it past boot seeding.
+    pub fn storage(&self) -> &SqliteStorage {
+        &self.storage
     }
 
     /// Returns the configured bind address.
@@ -36,12 +54,22 @@ impl ConsoleServices {
     }
 }
 
-/// Static configuration of the console binary.
+/// Static configuration of the console-service binary.
 pub struct ConsoleBinConfig {
     web: WebConfig,
     auth: ConsoleAuth,
-    account_url: String,
-    service_token: ocp_internal_api::ServiceToken,
+    db_path: String,
+    proxy_token: ServiceToken,
+    upstream_keys: Vec<String>,
+}
+
+impl fmt::Debug for ConsoleBinConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConsoleBinConfig")
+            .field("bind", &self.web.bind())
+            .field("db_path", &self.db_path)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ConsoleBinConfig {
@@ -52,15 +80,16 @@ impl ConsoleBinConfig {
         K: AsRef<str>,
         V: AsRef<str>,
     {
-        let vars: HashMap<String, String> = pairs
-            .into_iter()
-            .map(|(key, value)| (key.as_ref().to_owned(), value.as_ref().to_owned()))
-            .collect();
-        let bind = optional(&vars, crate::config::ENV_CONSOLE_BIND, "127.0.0.1:8081");
+        let vars = collect(pairs);
+        let bind = optional(
+            &vars,
+            crate::config::ENV_CONSOLE_BIND,
+            crate::config::DEFAULT_CONSOLE_BIND,
+        );
         let public_base = optional(
             &vars,
             crate::config::ENV_PUBLIC_BASE_URL,
-            "http://127.0.0.1:8081",
+            crate::config::DEFAULT_PUBLIC_BASE_URL,
         );
         if !crate::validate::valid_bind(&bind) {
             return Err(AppError::Config("invalid console bind address"));
@@ -68,108 +97,18 @@ impl ConsoleBinConfig {
         if !crate::validate::valid_public_url(&public_base) {
             return Err(AppError::Config("invalid public base url"));
         }
-        let account_url = required(
-            &vars,
-            crate::config::ENV_ACCOUNT_SERVICE_URL,
-            "missing account service url",
-        )?;
-        if !crate::validate::valid_service_url(&account_url) {
-            return Err(AppError::Config("invalid account service url"));
-        }
-        let token_raw =
-            crate::config::service_token_input(&vars, crate::config::ENV_SERVICE_TOKEN_CONSOLE)
-                .ok_or(AppError::Config("missing service token"))?;
-        let service_token = ocp_internal_api::ServiceToken::new(token_raw)
-            .map_err(|_| AppError::Config("service token too short"))?;
         let base_web = WebConfig::new(bind, public_base)
             .map_err(|_| AppError::Config("invalid console configuration"))?;
-
-        // Identity mode selection mirrors the single-process rules of
-        // `config.rs`: dev auth never combines with real Clerk config.
-        let dev_email = vars
-            .get(crate::config::ENV_DEV_AUTH_EMAIL)
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty());
-        let clerk_present = [
-            crate::config::ENV_CLERK_FRONTEND_API,
-            crate::config::ENV_CLERK_BACKEND_API,
-            crate::config::ENV_CLERK_SECRET_KEY,
-            crate::config::ENV_CLERK_SIGN_IN_URL,
-        ]
-        .iter()
-        .any(|key| vars.get(*key).is_some_and(|value| !value.trim().is_empty()));
-        let admin_emails = vars
-            .get(crate::config::ENV_BOOTSTRAP_ADMIN_EMAILS)
-            .map(|raw| {
-                raw.split(',')
-                    .map(|part| part.trim().to_owned())
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-
-        let (web, auth) = match (dev_email, clerk_present) {
-            (Some(_), true) => {
-                return Err(AppError::Config("dev auth conflicts with clerk config"));
-            }
-            (Some(email), false) => {
-                let dev = DevAuthConfig::new(email, admin_emails).map_err(|error| match error {
-                    ocp_console_clerk::DevAuthConfigError::InvalidEmail => {
-                        AppError::Config("invalid dev auth email")
-                    }
-                    ocp_console_clerk::DevAuthConfigError::MissingBootstrapAdmin => {
-                        AppError::Config("missing bootstrap admin emails")
-                    }
-                })?;
-                (base_web.with_dev_auth(), ConsoleAuth::Dev(dev))
-            }
-            (None, _) => {
-                let frontend_api = required(
-                    &vars,
-                    crate::config::ENV_CLERK_FRONTEND_API,
-                    "missing clerk frontend api",
-                )?;
-                let backend_api = required(
-                    &vars,
-                    crate::config::ENV_CLERK_BACKEND_API,
-                    "missing clerk backend api",
-                )?;
-                let clerk_secret = required(
-                    &vars,
-                    crate::config::ENV_CLERK_SECRET_KEY,
-                    "missing clerk secret",
-                )?;
-                let sign_in_url = required(
-                    &vars,
-                    crate::config::ENV_CLERK_SIGN_IN_URL,
-                    "missing clerk sign-in url",
-                )?;
-                if !crate::validate::valid_service_url(&frontend_api)
-                    || !crate::validate::valid_service_url(&backend_api)
-                {
-                    return Err(AppError::Config("invalid clerk api url"));
-                }
-                if !crate::validate::valid_sign_in_url(&sign_in_url) {
-                    return Err(AppError::Config("invalid clerk sign-in url"));
-                }
-                let clerk = ClerkConfig::new(
-                    frontend_api.clone(),
-                    backend_api,
-                    ClerkSecret::new(clerk_secret),
-                    admin_emails,
-                )
-                .map_err(|_| AppError::Config("invalid clerk configuration"))?;
-                (
-                    base_web.with_clerk(&frontend_api, &sign_in_url),
-                    ConsoleAuth::Clerk(clerk),
-                )
-            }
-        };
+        let proxy_token = parse_service_token(&vars)?;
+        let db_path = parse_db_path(&vars)?;
+        let upstream_keys = parse_optional_upstream_keys(&vars)?;
+        let (web, auth) = parse_console_auth(&vars, base_web)?;
         Ok(Self {
             web,
             auth,
-            account_url,
-            service_token,
+            db_path,
+            proxy_token,
+            upstream_keys,
         })
     }
 
@@ -184,21 +123,30 @@ impl ConsoleBinConfig {
     pub fn bind(&self) -> &str {
         self.web.bind()
     }
+
+    /// Returns the selected SQLite database path.
+    pub fn db_path(&self) -> &str {
+        &self.db_path
+    }
 }
 
-/// Builds the thin console composition without serving it.
+/// Builds the combined console-service composition without serving it.
 pub async fn build_console(config: &ConsoleBinConfig) -> Result<ConsoleServices, AppError> {
-    let client = ocp_internal_client::InternalClient::new(
-        config.account_url.clone(),
-        config.service_token.clone(),
-    )
-    .map_err(|_| AppError::Config("invalid account service configuration"))?;
-    let client = ocp_internal_client::ConsoleClient::new(client);
-    let web_config = copy_web_config_pub(&config.web)?;
-    let router = match &config.auth {
+    let storage = SqliteStorage::open(&config.db_path)
+        .await
+        .map_err(|_| AppError::Adapter("account storage initialization failed"))?;
+    seed_boot_keys(&config.upstream_keys, &storage).await?;
+    let randomness: SharedRandomness = Arc::new(secure_random_bytes);
+    let clock: ClockSource = Arc::new(now_unix_seconds);
+    let core = Arc::new(
+        AccountCore::new(storage.clone(), randomness, clock)
+            .with_bootstrap_admins(config.auth.bootstrap_admin_emails().to_vec()),
+    );
+    let web_config = copy_web_config(&config.web)?;
+    let console = match &config.auth {
         ConsoleAuth::Clerk(clerk_config) => {
-            let verifier = ClerkClient::new(copy_clerk_config_pub(clerk_config)?);
-            build_console_router(ThinConsole::new(client, verifier), web_config)
+            let verifier = ClerkClient::new(copy_clerk_config(clerk_config)?);
+            build_console_router(LocalConsole::new(Arc::clone(&core), verifier), web_config)
         }
         ConsoleAuth::Dev(dev) => {
             // `docs/specs/console/01-identity.md` dev-mode rule 2: boot
@@ -207,48 +155,16 @@ pub async fn build_console(config: &ConsoleBinConfig) -> Result<ConsoleServices,
                 email = dev.email(),
                 "DEV AUTH ACTIVE: console skips Clerk verification; every request is the dev member; never use in production"
             );
-            let verifier = DevAuth::new(copy_dev_config_pub(dev)?);
-            build_console_router(ThinConsole::new(client, verifier), web_config)
+            let verifier = DevAuth::new(copy_dev_config(dev)?);
+            build_console_router(LocalConsole::new(Arc::clone(&core), verifier), web_config)
         }
     };
+    let proxy = proxy_router(config.proxy_token.clone(), Arc::clone(&core));
     Ok(ConsoleServices {
-        router,
+        router: console.merge(proxy),
+        storage,
         bind: config.web.bind().to_owned(),
     })
-}
-
-fn copy_web_config_pub(source: &WebConfig) -> Result<WebConfig, AppError> {
-    WebConfig::new(
-        source.bind().to_owned(),
-        source.public_base_url().to_owned(),
-    )
-    .map_err(|_| AppError::Config("invalid console configuration"))
-    .map(|config| {
-        let config = config.with_clerk(source.clerk_frontend_api(), source.sign_in_url());
-        if source.dev_auth() {
-            config.with_dev_auth()
-        } else {
-            config
-        }
-    })
-}
-
-fn copy_dev_config_pub(source: &DevAuthConfig) -> Result<DevAuthConfig, AppError> {
-    DevAuthConfig::new(
-        source.email().to_owned(),
-        source.bootstrap_admin_emails().to_vec(),
-    )
-    .map_err(|_| AppError::Config("invalid dev auth configuration"))
-}
-
-fn copy_clerk_config_pub(source: &ClerkConfig) -> Result<ClerkConfig, AppError> {
-    ClerkConfig::new(
-        source.frontend_api().to_owned(),
-        source.backend_api().to_owned(),
-        ClerkSecret::new(source.secret().expose().to_owned()),
-        source.bootstrap_admin_emails().to_vec(),
-    )
-    .map_err(|_| AppError::Config("invalid clerk configuration"))
 }
 
 /// Runs the console binary until ctrl-c.

@@ -10,9 +10,9 @@ use crate::types::{HttpConfig, HttpError};
 
 /// HTTP server for inference endpoints.
 ///
-/// Construction takes the inference router; composition roots that also wire
-/// admin routes merge them into one `Router` first, so this server never
-/// needs to know the admin contract.
+/// Construction takes the inference router; composition roots merge any
+/// extra routes into one `Router` first, so this server never needs to know
+/// other surfaces.
 pub struct HttpServer {
     config: HttpConfig,
     router: Router,

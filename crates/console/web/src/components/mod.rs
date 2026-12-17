@@ -11,7 +11,7 @@ mod requests;
 
 pub(crate) use data::{MeterTone, MiniMeter, RankList};
 pub(crate) use modal::Modal;
-pub(crate) use primitives::{EmptyState, PeriodPills, PillTone, StatCard, StatusPill, dim_note};
+pub(crate) use primitives::{EmptyState, PeriodPills, PillTone, StatCard, StatusPill};
 pub(crate) use requests::{RequestRowView, RequestStatusPill, RequestTable};
 
 use sycamore::prelude::*;

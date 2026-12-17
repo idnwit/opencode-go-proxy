@@ -76,6 +76,8 @@ pub struct QuotaSummary {
     pub usage: UsageTotals,
     /// Total-tokens headline progress.
     pub total: DimensionProgress,
+    /// Total-cost headline progress.
+    pub cost: DimensionProgress,
     /// Per-model progresses for models carrying finite caps.
     pub models: Vec<(String, DimensionProgress)>,
     /// Per-source breakdown rows.
@@ -199,24 +201,25 @@ fn build_quota_summary(
     resets_at_unix: u64,
 ) -> QuotaSummary {
     let total = DimensionProgress::derive(&quota, &usage, &Dimension::TokensTotal);
+    let cost = DimensionProgress::derive(&quota, &usage, &Dimension::CostTotal);
     let mut models = Vec::new();
-    let mut blocked = total.limit.is_some() && total.percent >= 100;
-    let mut warn = total.limit.is_some() && total.percent >= 80;
+    let mut blocked = false;
+    let mut warn = false;
     for (dimension, bound) in quota.iter() {
         let QuotaBound::Finite(_) = bound else {
             continue;
         };
+        let progress = DimensionProgress::derive(&quota, &usage, dimension);
+        if progress.percent >= 100 {
+            blocked = true;
+        }
+        if progress.percent >= 80 {
+            warn = true;
+        }
         let model = match dimension {
             Dimension::TokensModel(model) | Dimension::CostModel(model) => model.clone(),
             Dimension::TokensTotal | Dimension::CostTotal => continue,
         };
-        let progress = DimensionProgress::derive(&quota, &usage, dimension);
-        if progress.limit.is_some() && progress.percent >= 100 {
-            blocked = true;
-        }
-        if progress.limit.is_some() && progress.percent >= 80 {
-            warn = true;
-        }
         let label = model.as_str().to_owned();
         if !models
             .iter()
@@ -239,6 +242,7 @@ fn build_quota_summary(
         quota,
         usage,
         total,
+        cost,
         models,
         sources,
         resets_at_unix,

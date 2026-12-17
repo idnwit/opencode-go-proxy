@@ -166,6 +166,31 @@ impl QuotaStore for SqliteStorage {
         rows.into_iter().map(team_from_row).collect()
     }
 
+    async fn delete_team(&self, id: &TeamId) -> Result<(), StorageError> {
+        let mut db = self.db();
+        let mut tx = db.transaction().await.map_err(map_error)?;
+        let existing = TeamRow::filter_by_id(id.as_str())
+            .first()
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        if existing.is_none() {
+            return Err(StorageError::NotFound);
+        }
+        MembershipRow::filter_by_team_id(id.as_str())
+            .delete()
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        TeamRow::filter_by_id(id.as_str())
+            .delete()
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        tx.commit().await.map_err(map_error)?;
+        Ok(())
+    }
+
     async fn upsert_membership(&self, membership: &TeamMembership) -> Result<(), StorageError> {
         let mut db = self.db();
         let mut tx = db.transaction().await.map_err(map_error)?;

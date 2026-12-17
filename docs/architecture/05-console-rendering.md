@@ -68,12 +68,18 @@ Rules:
 2. Component output preserves design-system classes, IDs, aria labels, forms, and htmx attributes.
 3. Page-specific dialogs, drawers, and fragments compose these components through `view!`.
 4. `bare_marker` spreads valueless marker attributes such as `data-close-dialog` and `open`.
+5. Server-rendered `dialog.modal[open]` is promoted to a native modal with `showModal()` by the shell's small global script, giving focus trapping and an inert background; `autofocus` focuses the first form field.
+6. Form validation failures return a `200` htmx fragment with an inline error note so htmx swaps it visibly; non-htmx requests keep an error status and a styled error document. Successful form mutations redirect via `HX-Redirect` (or `303` without htmx) rather than swapping a full page into a modal target.
+7. Main-content htmx swaps use `HX-Reswap: outerHTML` so response fragments replace the existing `<main>` instead of nesting it; page navigation links opt into URL updates with `hx-push-url="true"`.
 
 ## Interaction boundary
 
-1. htmx owns filter swaps, inline edits, drawer fragments, modal morph, and cursor pagination.
-2. One handler serves a full page or bare fragment based on `HX-Request`.
-3. No client WASM bundle, hydration script, or client router exists.
+1. Console UI handlers call account core use cases in process; no HTTP API sits between web and account core.
+2. All member and admin pages, including `/admin/*`, render through this htmx boundary; no JSON REST admin API exists.
+3. htmx owns filter swaps, inline edits, drawer fragments, modal morph, and cursor pagination.
+4. One handler serves a full page or bare fragment based on `HX-Request`; fragment responses for `main` targets carry `HX-Reswap: outerHTML`.
+5. No client WASM bundle, hydration script, or client router exists. The shell ships only trusted static global script text for copy, native modal promotion, drawer dismissal, and initial focus; all data interactions remain server-rendered htmx.
+6. Responsive CSS collapses dense layouts and tables at narrow viewports and keeps all controls usable without horizontal page scrolling.
 
 ## Open questions
 

@@ -90,6 +90,7 @@ pub(crate) struct UpstreamKeyRow {
     #[unique]
     pub(crate) secret: String,
     pub(crate) enabled: bool,
+    pub(crate) free_models_enabled: bool,
     pub(crate) created_at_unix: u64,
     pub(crate) last_enabled_at_unix: u64,
     pub(crate) disable_cause: Option<String>,

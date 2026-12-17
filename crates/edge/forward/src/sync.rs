@@ -5,7 +5,7 @@
 //! given the current runtime statuses and one authoritative sync response it
 //! computes the add, remove, and enablement operations that converge the
 //! pool. The forwarder applies them under its single pool lock. Cooldown is
-//! never touched — it is purely proxy runtime state the account service
+//! never touched — it is purely proxy runtime state the console service
 //! never overrides (pool-sync rule 5).
 
 use ocp_internal_api::{
@@ -29,6 +29,8 @@ pub enum ReconcileOp {
     Remove(KeyId),
     /// Operator or latched-cause enablement applies to a pooled key.
     SetEnabled(KeyId, bool),
+    /// Operator free-model eligibility applies to a pooled key.
+    SetFreeModelsEnabled(KeyId, bool),
     /// Clears only the runtime invalid-credential latch of a pooled key.
     ClearInvalidCredential(KeyId),
 }
@@ -69,7 +71,10 @@ pub fn reconcile_ops(
             None => {
                 ops.push(ReconcileOp::Add(id.clone()));
                 if disabled {
-                    ops.push(ReconcileOp::SetEnabled(id, false));
+                    ops.push(ReconcileOp::SetEnabled(id.clone(), false));
+                }
+                if !key.free_models_enabled() {
+                    ops.push(ReconcileOp::SetFreeModelsEnabled(id, false));
                 }
             }
             Some(status) => {
@@ -77,13 +82,19 @@ pub fn reconcile_ops(
                 let invalid_latched =
                     status.disabled_reason() == Some(DisableReason::InvalidCredential);
                 if key.enabled() && key.clear_invalid_credential() && invalid_latched {
-                    ops.push(ReconcileOp::ClearInvalidCredential(id));
+                    ops.push(ReconcileOp::ClearInvalidCredential(id.clone()));
                 } else if disabled && (!currently_disabled || (manual_cause && invalid_latched)) {
                     // A manual disable replaces a local invalid-credential
                     // latch so the operator sees the authoritative cause.
-                    ops.push(ReconcileOp::SetEnabled(id, false));
+                    ops.push(ReconcileOp::SetEnabled(id.clone(), false));
                 } else if !disabled && currently_disabled {
-                    ops.push(ReconcileOp::SetEnabled(id, true));
+                    ops.push(ReconcileOp::SetEnabled(id.clone(), true));
+                }
+                if status.free_models_enabled() != key.free_models_enabled() {
+                    ops.push(ReconcileOp::SetFreeModelsEnabled(
+                        id,
+                        key.free_models_enabled(),
+                    ));
                 }
             }
         }
@@ -102,6 +113,9 @@ pub(crate) fn apply_ops(pool: &mut KeyPool, ops: &[ReconcileOp]) {
             ReconcileOp::Add(id) => pool.add_key(id.clone()),
             ReconcileOp::Remove(id) => pool.remove_key(id),
             ReconcileOp::SetEnabled(id, enabled) => pool.set_enabled(id, *enabled),
+            ReconcileOp::SetFreeModelsEnabled(id, enabled) => {
+                pool.set_free_models_enabled(id, *enabled)
+            }
             ReconcileOp::ClearInvalidCredential(id) => pool.clear_invalid_credential(id),
         };
         if let Err(error) = result {
@@ -140,11 +154,12 @@ where
     }
 
     /// Polls upstream `/v1/usage` for every pool key and pushes the meter
-    /// snapshots into the selection state machine.
+    /// snapshots into the selection state machine, and refreshes the cached
+    /// `free_models` set from the provider catalog.
     ///
     /// `docs/specs/core/06-account-service.md` pool-sync rule 6 moves meter
-    /// polling ownership to the proxy in the three-service composition: the
-    /// account service never holds key material, so only the proxy can
+    /// polling ownership to the proxy in the two-service composition: the
+    /// console service never holds the live pool, so only the proxy can
     /// observe upstream meters. Polling is sequential in v1 — the upstream
     /// adapter enforces its own per-call timeout, so a hung provider cannot
     /// stall the loop — and failed polls simply skip the key, leaving the
@@ -152,10 +167,15 @@ where
     /// meters were updated.
     pub async fn poll_upstream_meters(&self) -> usize {
         let now = (self.clock)() / 1000;
-        let ids: Vec<KeyId> = self
+        let ids: Vec<(KeyId, bool)> = self
             .pool_statuses(now)
             .iter()
-            .map(|status| status.key_id().clone())
+            .map(|status| {
+                (
+                    status.key_id().clone(),
+                    status.lifecycle() != KeyLifecycle::Disabled,
+                )
+            })
             .collect();
         let secrets = match self.key_material().secrets().await {
             Ok(secrets) => secrets,
@@ -168,7 +188,8 @@ where
             }
         };
         let mut updated = 0;
-        for id in ids {
+        let mut free_models_refreshed = false;
+        for (id, enabled_for_catalog) in ids {
             let Some(secret) = secrets.get(id.as_str()) else {
                 continue;
             };
@@ -183,6 +204,21 @@ where
                         code = error.code(),
                         "meter poll failed for one key; keeping last snapshot"
                     );
+                }
+            }
+            if !free_models_refreshed && enabled_for_catalog {
+                match self.upstream.free_models(&credential).await {
+                    Ok(models) => {
+                        tracing::info!(count = models.len(), "free_models refreshed");
+                        self.update_free_models(models);
+                        free_models_refreshed = true;
+                    }
+                    Err(error) => {
+                        tracing::info!(
+                            code = error.code(),
+                            "free_models poll failed; keeping last snapshot"
+                        );
+                    }
                 }
             }
         }

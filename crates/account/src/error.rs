@@ -27,7 +27,7 @@ impl From<StorageError> for AccountError {
     fn from(error: StorageError) -> Self {
         tracing::warn!(
             code = error.code(),
-            "storage port failed in account service"
+            "storage port failed in console service"
         );
         Self::Storage
     }

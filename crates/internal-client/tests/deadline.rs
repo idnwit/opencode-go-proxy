@@ -1,12 +1,11 @@
 //! Deadline integration tests: one endpoint deadline covers connect, headers,
 //! and the response body. A peer that stalls mid-body must not pin the
-//! validate hot path or a console page render open indefinitely.
+//! validate hot path open indefinitely.
 
 use std::time::Duration;
 
 use ocp_internal_api::{PoolSyncRequest, ServiceToken};
-use ocp_internal_client::{ClientError, ConsoleClient, InternalClient};
-use ocp_kernel_accounts::UserId;
+use ocp_internal_client::{ClientError, InternalClient};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -51,7 +50,7 @@ fn client(base: &str) -> InternalClient {
 }
 
 #[tokio::test(start_paused = true)]
-async fn internal_endpoint_deadline_covers_response_body() {
+async fn proxy_endpoint_deadline_covers_response_body() {
     let (base, body_started) = spawn_stalled_body_server().await;
     let client = client(&base);
     let call = tokio::spawn(async move { client.pool_sync(&PoolSyncRequest::default()).await });
@@ -63,25 +62,5 @@ async fn internal_endpoint_deadline_covers_response_body() {
         result.err(),
         Some(ClientError::Unreachable),
         "case=mid-body-stall-is-unreachable"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn console_endpoint_deadline_covers_response_body() {
-    let (base, body_started) = spawn_stalled_body_server().await;
-    let client = ConsoleClient::new(client(&base));
-    let member = UserId::new("user-1");
-    let call = tokio::spawn(async move {
-        client
-            .provision(&member, "user-1", "user@example.com", "User", None)
-            .await
-    });
-    body_started.await.expect("response body started");
-
-    tokio::time::advance(Duration::from_secs(11)).await;
-    let result = call.await.expect("client task");
-    assert!(
-        matches!(result, Err(ocp_console_usecases::ConsoleError::Backend)),
-        "case=console-mid-body-stall-is-backend"
     );
 }

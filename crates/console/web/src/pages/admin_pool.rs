@@ -21,15 +21,16 @@ fn cooldown_clock(secs: u64) -> String {
     }
 }
 
-/// Formats a meter reset hint compactly: `rst 12d`, `rst 2h`, `rst 9m`.
+/// Formats a meter reset hint compactly: `resets in 12d`, `resets in 2h`,
+/// `resets in 9m`.
 fn reset_hint(snapshot: &MeterSnapshot, now: u64) -> String {
     let remaining = snapshot.resets_at_unix().saturating_sub(now);
     if remaining >= 86_400 {
-        format!("rst {}d", remaining.div_ceil(86_400))
+        format!("resets in {}d", remaining.div_ceil(86_400))
     } else if remaining >= 3_600 {
-        format!("rst {}h", remaining.div_ceil(3_600))
+        format!("resets in {}h", remaining.div_ceil(3_600))
     } else {
-        format!("rst {}m", remaining.div_ceil(60))
+        format!("resets in {}m", remaining.div_ceil(60))
     }
 }
 
@@ -46,7 +47,7 @@ fn meter_cell(snapshot: Option<&MeterSnapshot>, now: u64) -> View {
                 MeterTone::pool(percent),
             )
         }
-        None => (0, "—".to_owned(), "rst —".to_owned(), MeterTone::Plain),
+        None => (0, "—".to_owned(), "resets —".to_owned(), MeterTone::Plain),
     };
     view! {
         MiniMeter(
@@ -54,7 +55,7 @@ fn meter_cell(snapshot: Option<&MeterSnapshot>, now: u64) -> View {
             percent_text=percent_text,
             label=hint,
             tone=tone,
-            width_style="width:90px"
+            width_style="width:132px"
         )
     }
 }
@@ -63,9 +64,12 @@ fn state_cell(row: &PoolKeyRow) -> View {
     match row.lifecycle {
         KeyLifecycle::Active if row.rate_limited_skip => {
             let active = view! { StatusPill(tone=PillTone::Ok, label="active") };
-            let limited = view! { StatusPill(tone=PillTone::Dim, label="rate-limited skip") };
+            let limited = view! { StatusPill(tone=PillTone::Dim, label="rate-limited") };
             view! {
-                (active) " " (limited)
+                div(class="fe-row") {
+                    (active)
+                    (limited)
+                }
             }
         }
         KeyLifecycle::Active => view! {
@@ -84,10 +88,46 @@ fn state_cell(row: &PoolKeyRow) -> View {
                 _ => (PillTone::Dim, "manual"),
             };
             view! {
-                StatusPill(tone=tone, label="disabled")
-                div(class="month-tokens") { (reason) }
+                div(style="display:grid;gap:var(--space-1)") {
+                    StatusPill(tone=tone, label="disabled")
+                    div(class="fe-help") { (reason) }
+                }
             }
         }
+    }
+}
+
+fn free_models_cell(row: &PoolKeyRow) -> View {
+    let id = row.key_id.as_str().to_owned();
+    let masked = row.masked.clone();
+    let (action, label, pressed, aria, class) = if row.free_models_enabled {
+        (
+            "disable",
+            "on",
+            "true",
+            format!("Disable free models for key {masked}"),
+            "fe-btn fe-btn--sm",
+        )
+    } else {
+        (
+            "enable",
+            "off",
+            "false",
+            format!("Enable free models for key {masked}"),
+            "fe-btn fe-btn--ghost fe-btn--sm",
+        )
+    };
+    let url = format!("/admin/pool/keys/{id}/free-models/{action}");
+    view! {
+        button(
+            class=class,
+            r#type="button",
+            "hx-post"=url,
+            "hx-target"="#pool-live",
+            "hx-swap"="outerHTML",
+            "aria-pressed"=pressed,
+            "aria-label"=aria
+        ) { (label) }
     }
 }
 
@@ -100,10 +140,11 @@ fn action_cell(row: &PoolKeyRow) -> View {
             let aria = format!("Enable key {masked}");
             view! {
                 button(
-                    class="btn-text",
+                    class="fe-btn fe-btn--ghost fe-btn--sm",
                     r#type="button",
                     "hx-post"=url,
-                    "hx-target"="closest tr",
+                    "hx-target"="#pool-live",
+                    "hx-swap"="outerHTML",
                     "aria-label"=aria
                 ) { "enable" }
             }
@@ -113,10 +154,11 @@ fn action_cell(row: &PoolKeyRow) -> View {
             let aria = format!("Disable key {masked}");
             view! {
                 button(
-                    class="btn-text",
+                    class="fe-btn fe-btn--ghost fe-btn--sm",
                     r#type="button",
                     "hx-post"=url,
-                    "hx-target"="closest tr",
+                    "hx-target"="#pool-live",
+                    "hx-swap"="outerHTML",
                     "hx-confirm"="Disable this key? Sticky sessions will be re-bound.",
                     "aria-label"=aria
                 ) { "disable" }
@@ -127,7 +169,7 @@ fn action_cell(row: &PoolKeyRow) -> View {
 
 fn row_view(row: &PoolKeyRow, now: u64) -> View {
     let class = if row.lifecycle == KeyLifecycle::Disabled {
-        Some("dimmed")
+        Some("fe-muted")
     } else {
         None
     };
@@ -138,25 +180,29 @@ fn row_view(row: &PoolKeyRow, now: u64) -> View {
     let rolling = meter_cell(row.rolling.as_ref(), now);
     let weekly = meter_cell(row.weekly.as_ref(), now);
     let monthly = meter_cell(row.monthly.as_ref(), now);
+    let free_models = free_models_cell(row);
     let action = action_cell(row);
     view! {
         tr(class=class) {
             td {
-                div(class="mono") { (masked) }
-                div(class="month-tokens") { (added) }
+                div(style="display:grid;gap:2px;padding:var(--space-2) 0") {
+                    div(class="fe-mono") { (masked) }
+                    div(class="fe-help") { (added) }
+                }
             }
             td { (state) }
             td(class="num") { (sticky) }
             td { (rolling) }
             td { (weekly) }
             td { (monthly) }
-            td { (action) }
+            td { (free_models) }
+            td(class="fe-table__actions fe-table__actions--visible") { (action) }
         }
     }
 }
 
-/// Renders one pool table row; also the htmx fragment returned after
-/// enable/disable mutations (`hx-target="closest tr"`).
+/// Renders one pool table row for row-level tests.
+#[cfg(test)]
 pub(crate) fn row_html(row: &PoolKeyRow, now: u64) -> String {
     ssr::render(move || row_view(row, now))
 }
@@ -194,12 +240,25 @@ fn kpi_cards(view: &AdminPoolView) -> View {
 
 fn pool_rows(view: &AdminPoolView, now: u64) -> View {
     if view.rows.is_empty() {
+        let action = view! {
+            button(
+                class="fe-btn fe-btn--primary",
+                r#type="button",
+                "hx-get"="/admin/pool/keys/new",
+                "hx-target"="#key-dialog",
+                "hx-swap"="innerHTML",
+                "aria-label"="Add upstream key"
+            ) { "Add key" }
+        };
         let empty = view! {
-            EmptyState(message="No upstream keys in the pool yet.")
+            EmptyState(
+                message="No upstream keys in the pool yet. Add an upstream key to start routing inference.",
+                action=action
+            )
         };
         return view! {
             tr {
-                td(colspan="7") { (empty) }
+                td(class="fe-table__empty", colspan="8") { (empty) }
             }
         };
     }
@@ -207,25 +266,29 @@ fn pool_rows(view: &AdminPoolView, now: u64) -> View {
     View::from(rendered)
 }
 
-fn table_panel(rows: View) -> View {
+fn table_panel(rows: View, note: String) -> View {
     view! {
-        section(class="panel table-panel") {
-            div(class="table-scroll") {
-                table(class="data-table") {
-                    thead {
-                        tr {
-                            th { "Key" }
-                            th { "State" }
-                            th(class="num") { "Sticky" }
-                            th { "Rolling 5h" }
-                            th { "Weekly" }
-                            th { "Monthly" }
-                            th("aria-label"="Actions") {}
+        section(class="fe-panel") {
+            div(class="fe-panel__body fe-panel__body--flush") {
+                div(class="fe-table-wrap", style="border:0;border-radius:var(--radius-lg) var(--radius-lg) 0 0") {
+                    table(class="fe-table") {
+                        thead {
+                            tr {
+                                th { "Key" }
+                                th { "State" }
+                                th(class="num") { "Sticky" }
+                                th { "Rolling 5h" }
+                                th { "Weekly" }
+                                th { "Monthly" }
+                                th { "Free models" }
+                                th(class="fe-table__actions", "aria-label"="Actions") {}
+                            }
                         }
+                        tbody { (rows) }
                     }
-                    tbody { (rows) }
                 }
             }
+            div(class="fe-panel__foot") { (note) }
         }
     }
 }
@@ -246,18 +309,17 @@ fn pool_note(view: &AdminPoolView) -> String {
 
 fn live_view(view: &AdminPoolView, now: u64) -> View {
     let kpis = kpi_cards(view);
-    let table = table_panel(pool_rows(view, now));
-    let note = pool_note(view);
+    let table = table_panel(pool_rows(view, now), pool_note(view));
     view! {
         div(
+            class="fe-stack",
             id="pool-live",
             "hx-get"="/admin/pool/live",
             "hx-trigger"="every 30s, poolkeyschanged from:body",
             "hx-swap"="outerHTML"
         ) {
-            section(class="kpi-row", "aria-label"="Pool summary") { (kpis) }
+            section(class="fe-stats", "aria-label"="Pool summary") { (kpis) }
             (table)
-            p(class="table-note") { (note) }
         }
     }
 }
@@ -275,13 +337,14 @@ pub(crate) fn live_html(view: &AdminPoolView, now: u64) -> String {
 pub(crate) fn render_page(view: &AdminPoolView, now: u64) -> View {
     let live = live_view(view, now);
     let content = view! {
-        header(class="title-row") {
-            h1 { "Key pool" }
+        header(class="fe-pagehead") {
+            h1(class="fe-pagehead__title") { "Key pool" }
             button(
-                class="btn btn-primary",
+                class="fe-btn fe-btn--primary",
                 r#type="button",
                 "hx-get"="/admin/pool/keys/new",
                 "hx-target"="#key-dialog",
+                "hx-swap"="innerHTML",
                 "aria-label"="Add upstream key"
             ) { "Add key" }
         }
@@ -291,9 +354,10 @@ pub(crate) fn render_page(view: &AdminPoolView, now: u64) -> View {
     crate::shell::main_column(content)
 }
 
-/// Renders the add-key success response: refreshed live fragment plus the
-/// out-of-band modal close.
-pub(crate) fn add_key_response(view: &AdminPoolView, now: u64) -> String {
+/// Renders a pool mutation success response: refreshed `#pool-live` fragment
+/// plus the out-of-band modal close
+/// (`docs/specs/console/06-key-pool.md` rule 6).
+pub(crate) fn mutation_response(view: &AdminPoolView, now: u64) -> String {
     ssr::render(move || {
         let live = live_view(view, now);
         view! {
@@ -308,39 +372,51 @@ pub(crate) fn add_key_response(view: &AdminPoolView, now: u64) -> String {
 pub(crate) fn add_key_dialog(error: Option<&str>) -> String {
     let error_message = error.map(str::to_owned);
     ssr::render(move || {
+        let has_error = error_message.is_some();
         let error_view = match error_message {
             Some(message) => view! {
-                p(
-                    class="modal-help",
-                    style="color:var(--err,#b00);margin-bottom:10px"
-                ) { (message) }
+                p(class="fe-help fe-help--err", id="upstream-key-error", role="alert", style="margin:0") { (message) }
             },
             None => View::new(),
         };
+        let invalid_attr = has_error.then_some("true");
+        let describedby_attr = has_error.then_some("upstream-key-error");
         let cancel_attrs = bare_marker("data-close-dialog");
+        let focus_attrs = bare_marker("autofocus");
         view! {
             Modal(title_id="add-key-title", title="Add upstream key") {
-                p(class="modal-help") {
+                p(class="fe-help", style="margin:0") {
                     "Paste an opencode-go upstream key. It enters the pool as active immediately."
                 }
-                form("hx-post"="/admin/pool/keys", "hx-target"="#key-dialog") {
-                    input(
-                        class="inline-input mono",
-                        r#type="text",
-                        name="key",
-                        placeholder="oc_sk_…",
-                        "aria-label"="Upstream key",
-                        autocomplete="off",
-                        "spellcheck"="false",
-                        style="width:100%;height:32px;margin-bottom:10px"
-                    )
-                    (error_view)
-                    p(class="modal-help", style="margin-bottom:15px") {
+                form(
+                    class="fe-stack",
+                    "hx-post"="/admin/pool/keys",
+                    "hx-target"="#key-dialog",
+                    "hx-swap"="innerHTML"
+                ) {
+                    div(class="fe-field") {
+                        label("for"="upstream-key") { "Upstream key" }
+                        input(
+                            class="fe-input fe-input--mono",
+                            id="upstream-key",
+                            r#type="text",
+                            name="key",
+                            placeholder="oc_sk_…",
+                            "aria-label"="Upstream key",
+                            "aria-invalid"=invalid_attr,
+                            "aria-describedby"=describedby_attr,
+                            autocomplete="off",
+                            "spellcheck"="false",
+                            ..focus_attrs
+                        )
+                        (error_view)
+                    }
+                    p(class="fe-help", style="margin:0") {
                         "The key is stored in the proxy storage and never shown again."
                     }
-                    div(class="modal-actions") {
-                        button(class="btn btn-ghost", r#type="button", ..cancel_attrs) { "Cancel" }
-                        button(class="btn btn-primary", r#type="submit") { "Add key" }
+                    div(class="fe-dialog__foot", style="margin:0 calc(var(--space-4) * -1) calc(var(--space-4) * -1)") {
+                        button(class="fe-btn fe-btn--ghost", r#type="button", ..cancel_attrs) { "Cancel" }
+                        button(class="fe-btn fe-btn--primary", r#type="submit") { "Add key" }
                     }
                 }
             }

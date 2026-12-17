@@ -1,4 +1,4 @@
-//! The concrete account-service core: storage-backed services.
+//! The concrete account core: storage-backed services.
 //!
 //! Composition roots build one `AccountCore` over the selected storage port;
 //! it implements [`crate::AccountOperations`] for the axum surfaces.
@@ -7,7 +7,6 @@
 use std::sync::Arc;
 
 use ocp_console_usecases::{ConsoleError, ConsoleIdentity, ConsoleUseCases};
-use ocp_edge_admin::AdminService;
 use ocp_internal_api::{
     PoolSyncRequest, PoolSyncResponse, UsageReportRequest, UsageReportResponse, ValidateRequest,
     ValidateResponse,
@@ -16,33 +15,31 @@ use ocp_kernel_accounts::UserId;
 use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
 
 use crate::error::AccountError;
-use crate::internal::ClockSource;
 use crate::null_upstream::NullUpstream;
+use crate::proxy::ClockSource;
 use crate::registry_pool::RegistryPoolInspector;
 use crate::report::ReportDedupe;
-use crate::service::SharedRandomness;
 use crate::sync::RuntimeRegistry;
 use crate::{report, sync, validate};
 
-/// The storage-backed services of the account service over one storage port.
+/// Injected randomness shared by the console token flow.
+pub type SharedRandomness = Arc<dyn Fn() -> [u8; 32] + Send + Sync>;
+
+/// The storage-backed account core over one storage port.
 ///
-/// The machine admin service reads pool state through a registry-backed
-/// inspector: the account service holds no live key pool, but it does own the
-/// last-known runtime state reported by sync. Mutations propagate to the
-/// proxy through the next sync round. The console use-case service runs with
-/// `NullUpstream` and the registry-backed pool runtime: the account service
-/// is provider-neutral, so the console pool page renders last-known sync
-/// state rather than polling an upstream (see `console.rs` module docs).
+/// The core holds no live key pool; it owns the last-known runtime state
+/// reported by sync. Mutations propagate to the proxy through the next sync
+/// round. The console use-case service runs in the same process with
+/// `NullUpstream` and the registry-backed pool runtime: the console pool page
+/// renders last-known sync state rather than polling an upstream.
 pub struct AccountCore<S>
 where
     S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Clone + Send + Sync + 'static,
 {
     /// The storage port implementation backing every surface.
     pub storage: S,
-    /// The console use-case service reused for `/internal/console/`.
+    /// The console use-case service called in process by the console UI.
     pub usecases: Arc<ConsoleUseCases<S, NullUpstream>>,
-    /// The typed machine admin service of `05-admin-api.md`.
-    pub admin: Arc<AdminService<S>>,
     /// The bounded usage-report dedupe window.
     pub dedupe: ReportDedupe,
     /// Last-known runtime pool state from sync reports.
@@ -60,8 +57,7 @@ where
     /// Builds the core services over one storage implementation.
     ///
     /// `randomness` must be cryptographically secure in production; one
-    /// shared source backs both the console token flow and machine admin
-    /// token generation so the injection point stays singular.
+    /// shared source backs the console token flow.
     pub fn new(storage: S, randomness: SharedRandomness, clock: ClockSource) -> Self {
         let registry = RuntimeRegistry::new();
         let console_randomness: ocp_console_usecases::RandomnessSource = {
@@ -81,24 +77,9 @@ where
             // mutations persist to storage and propagate on the next sync.
             Box::new(RegistryPoolInspector::new(registry.clone())),
         ));
-        let admin_randomness: ocp_edge_admin::RandomnessSource = {
-            let randomness = Arc::clone(&randomness);
-            Box::new(move || randomness())
-        };
-        let admin_clock: ocp_edge_admin::ClockSource = {
-            let clock = Arc::clone(&clock);
-            Box::new(move || clock())
-        };
-        let admin = Arc::new(AdminService::new(
-            storage.clone(),
-            Box::new(RegistryPoolInspector::new(registry.clone())),
-            admin_randomness,
-            admin_clock,
-        ));
         Self {
             storage,
             usecases,
-            admin,
             dedupe: ReportDedupe::new(),
             registry,
             clock,
@@ -108,10 +89,9 @@ where
 
     /// Sets the bootstrap admin emails consulted at member provisioning.
     ///
-    /// Role resolution is server-side even though the console computed the
-    /// same answer at verification time: the trusted-member channel carries
-    /// identity, never privilege, so privilege-affecting input derives only
-    /// from account-service configuration.
+    /// Role resolution is server-side even though the identity verifier
+    /// computed the same answer at verification time: privilege-affecting
+    /// input derives only from configuration and verified session claims.
     pub fn with_bootstrap_admins(mut self, emails: Vec<String>) -> Self {
         self.bootstrap_admin_emails = emails;
         self
@@ -151,17 +131,14 @@ where
     sync::sync(&core.storage, &core.registry, request).await
 }
 
-/// Shared first-sign-in provisioning helper for [`crate::AccountOperations`] implementations.
+/// Shared first-sign-in provisioning helper used in process by the console.
 ///
-/// Mirrors `ocp_console_usecases::provision_member` with server-side role
-/// resolution. A new member enters enabled with the admin role exactly when
-/// the verified profile email is bootstrap-listed (case-insensitively) or
-/// the verified Clerk organization-role claim is `admin`. An existing member
-/// refreshes only that resolved role, so provider role changes take effect
-/// without a console restart; profile fields and enablement stay stored-state.
-/// Profile data arrives in the request because the account service holds no
-/// identity-provider directory — the console copies it only from verified
-/// session claims or its provider directory and the pair channel is trusted.
+/// A new member enters enabled with the admin role exactly when the verified
+/// email is bootstrap-listed (case-insensitively) or the verified Clerk
+/// organization-role claim is `admin`. An existing member refreshes only that
+/// resolved role, so provider role changes take effect without a restart;
+/// profile fields and enablement stay stored-state. Profile data comes only
+/// from verified session claims or the provider directory.
 pub async fn provision_member<S>(
     core: &AccountCore<S>,
     user_id: &str,
@@ -233,11 +210,10 @@ where
         .map_err(|_| ConsoleError::Backend)
 }
 
-/// Shared console identity resolution helper for [`crate::AccountOperations`] implementations.
+/// Resolves the effective console identity from the stored member record.
 ///
-/// The member must exist and be enabled; the role comes from the stored
-/// member record, never from the header, so a forged header cannot escalate
-/// privileges beyond the member it names.
+/// The member must exist and be enabled; the role comes from storage, never
+/// from a claim or request parameter, so privilege cannot be forged.
 pub async fn resolve_member<S>(
     core: &AccountCore<S>,
     user_id: &str,

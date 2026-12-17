@@ -11,7 +11,6 @@ Abstract: This file defines the terms used by all proxy specs. Add new concepts 
 | Upstream provider | The external inference service the proxy calls (opencode-go) |
 | Internal user | A company member with a downstream key issued by the proxy |
 | Downstream key | Secret (`ocp_…`) authenticating an internal user to the proxy |
-| Admin key | Secret authorizing the admin API |
 | Upstream key | opencode-go credential (`oc_sk_…`) held by the proxy in its pool |
 | Key pool | The set of upstream keys the proxy rotates across |
 | Session id | Conversation identifier, `x-opencode-session` or a native client equivalent |
@@ -20,7 +19,9 @@ Abstract: This file defines the terms used by all proxy specs. Add new concepts 
 | Metering | Extracting token and cost data from a response for usage accounting |
 | Usage record | One immutable metering entry attributed to an internal user |
 | Pass-through | Forwarding the wire protocol unchanged in both directions |
-| Console | The server-rendered web UI where members and admins manage the proxy |
+| Console | The server-rendered htmx web UI where members and admins manage the proxy |
+| Console service | The combined process owning the console UI, account core, and durable SQLite storage |
+| Account core | Provider-neutral logic for members, tokens, quotas, teams, usage records, and pool metadata |
 | Member | An internal user authenticated to the console through Clerk |
 | Member token | A downstream key created by a member through the console |
 | Quota | A per-member monthly token limit enforced at the proxy edge |
@@ -33,10 +34,11 @@ Abstract: This file defines the terms used by all proxy specs. Add new concepts 
 
 | Inference request | One downstream HTTP request carrying a model conversation |
 | Stream event | One ordered SSE unit of a streaming inference response |
-| Account service | The service owning members, tokens, quotas, teams, usage records, and key pool metadata |
-| Service token | Static bearer credential authenticating one service to another |
-| Usage report | One usage record submission from the proxy to the account service |
-| Pool sync | The periodic bidirectional reconciliation of key pool state between proxy and account service |
+| Proxy API | The `/proxy/*` HTTP contract between the inference proxy and the console service |
+| Service token | Static bearer credential authenticating the inference proxy to the console service |
+| Usage report | One usage record submission from the proxy to the console service |
+| Pool sync | The periodic bidirectional reconciliation of key pool state between proxy and console service |
+| Pool runtime registry | Last-known proxy pool runtime state and meters stored from pool sync |
 
 ## Open questions
 

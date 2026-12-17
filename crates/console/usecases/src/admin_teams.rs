@@ -3,6 +3,8 @@
 //! `docs/specs/console/05-teams.md`: team names are unique, memberships are
 //! bare, and every member is individually allocated the team's policy.
 
+use std::collections::BTreeSet;
+
 use ocp_kernel_accounts::{Team, TeamId, TeamMembership, UserId};
 use ocp_kernel_quota::QuotaPolicy;
 use ocp_storage_contract::{AccountStore, QuotaStore, UsageGroup, UsageQuery, UsageStore};
@@ -100,6 +102,51 @@ where
         })
 }
 
+/// Updates a team's name and per-member allocation policy; admin only.
+///
+/// `docs/specs/console/05-teams.md`: editing the policy moves every member
+/// together; names stay unique through the storage upsert. The team's id and
+/// creation time are preserved.
+pub(crate) async fn update_team<S>(
+    storage: &S,
+    team_id: &TeamId,
+    name: String,
+    policy: QuotaPolicy,
+) -> Result<(), ConsoleError>
+where
+    S: QuotaStore,
+{
+    let existing = storage
+        .find_team(team_id)
+        .await
+        .map_err(|_| ConsoleError::Backend)?
+        .ok_or(ConsoleError::NotFound)?;
+    let name = name.trim().to_owned();
+    let team = Team::new(team_id.clone(), name, policy, existing.created_at_unix())
+        .map_err(|_| ConsoleError::InvalidInput)?;
+    storage
+        .upsert_team(&team)
+        .await
+        .map_err(|error| match error {
+            ocp_storage_contract::StorageError::Conflict => ConsoleError::Conflict,
+            _ => ConsoleError::Backend,
+        })
+}
+
+/// Deletes a team and cascades memberships; admin only.
+pub(crate) async fn delete_team<S>(storage: &S, team_id: &TeamId) -> Result<(), ConsoleError>
+where
+    S: QuotaStore,
+{
+    storage
+        .delete_team(team_id)
+        .await
+        .map_err(|error| match error {
+            ocp_storage_contract::StorageError::NotFound => ConsoleError::NotFound,
+            _ => ConsoleError::Backend,
+        })
+}
+
 /// One row of the admin teams list.
 pub struct AdminTeamRow {
     /// Team id.
@@ -112,6 +159,8 @@ pub struct AdminTeamRow {
     pub policy: QuotaPolicy,
     /// Sum of current members' month tokens — informational only.
     pub month_burn_tokens: u64,
+    /// Sum of current members' month estimated cost — informational only.
+    pub month_burn_cost_micro_usd: u64,
 }
 
 /// Assembles the admin teams list.
@@ -134,6 +183,7 @@ where
             .await
             .map_err(|_| ConsoleError::Backend)?;
         let mut burn = 0u64;
+        let mut burn_cost = 0u64;
         for membership in &memberships {
             let query = UsageQuery::new(
                 Some(membership.user_id().clone()),
@@ -150,6 +200,7 @@ where
                 burn = burn.saturating_add(
                     row.input_tokens() + row.output_tokens() + row.cache_read_tokens(),
                 );
+                burn_cost = burn_cost.saturating_add(row.cost_micro_usd());
             }
         }
         rows.push(AdminTeamRow {
@@ -158,6 +209,7 @@ where
             member_count: memberships.len(),
             policy: crate::quota_view::clone_policy(team.policy()),
             month_burn_tokens: burn,
+            month_burn_cost_micro_usd: burn_cost,
         });
     }
     rows.sort_by(|a, b| a.name.cmp(&b.name));
@@ -165,6 +217,7 @@ where
 }
 
 /// One member row of the team detail view.
+#[derive(Clone)]
 pub struct TeamMemberRow {
     /// Member id.
     pub user_id: UserId,
@@ -174,6 +227,19 @@ pub struct TeamMemberRow {
     pub email: String,
     /// Month tokens used by this member.
     pub month_tokens: u64,
+    /// Month estimated cost used by this member in micro-USD.
+    pub month_cost_micro_usd: u64,
+}
+
+/// One roster candidate available for adding to a team.
+#[derive(Clone)]
+pub struct TeamCandidateRow {
+    /// Member id used only as the form value.
+    pub user_id: UserId,
+    /// Display name shown to the operator.
+    pub display_name: String,
+    /// Verified email shown to distinguish people.
+    pub email: String,
 }
 
 /// Admin team detail view data.
@@ -186,6 +252,8 @@ pub struct AdminTeamView {
     pub policy: QuotaPolicy,
     /// Member rows in deterministic order.
     pub members: Vec<TeamMemberRow>,
+    /// Members not yet in this team, sorted by display name then email.
+    pub available_members: Vec<TeamCandidateRow>,
 }
 
 /// Assembles the admin team detail.
@@ -210,6 +278,10 @@ where
         .await
         .map_err(|_| ConsoleError::Backend)?;
     let mut members = Vec::new();
+    let existing_ids: BTreeSet<String> = memberships
+        .iter()
+        .map(|membership| membership.user_id().as_str().to_owned())
+        .collect();
     for membership in &memberships {
         let query = UsageQuery::new(
             Some(membership.user_id().clone()),
@@ -219,6 +291,7 @@ where
         )
         .map_err(|_| ConsoleError::Backend)?;
         let mut tokens = 0u64;
+        let mut cost = 0u64;
         for row in storage
             .query_usage(&query)
             .await
@@ -226,6 +299,7 @@ where
         {
             tokens = tokens
                 .saturating_add(row.input_tokens() + row.output_tokens() + row.cache_read_tokens());
+            cost = cost.saturating_add(row.cost_micro_usd());
         }
         let member = storage
             .find_member(membership.user_id())
@@ -242,12 +316,34 @@ where
                 .map(|m| m.email().to_owned())
                 .unwrap_or_default(),
             month_tokens: tokens,
+            month_cost_micro_usd: cost,
         });
     }
+    let mut available_members: Vec<TeamCandidateRow> = storage
+        .list_members()
+        .await
+        .map_err(|_| ConsoleError::Backend)?
+        .into_iter()
+        .filter(|member| !existing_ids.contains(member.id().as_str()))
+        .filter(|member| member.enabled())
+        .map(|member| TeamCandidateRow {
+            user_id: member.id().clone(),
+            display_name: member.display_name().to_owned(),
+            email: member.email().to_owned(),
+        })
+        .collect();
+    available_members.sort_by(|left, right| {
+        left.display_name
+            .to_lowercase()
+            .cmp(&right.display_name.to_lowercase())
+            .then_with(|| left.email.cmp(&right.email))
+            .then_with(|| left.user_id.cmp(&right.user_id))
+    });
     Ok(Some(AdminTeamView {
         team_id: team.id().clone(),
         name: team.name().to_owned(),
         policy: crate::quota_view::clone_policy(team.policy()),
         members,
+        available_members,
     }))
 }

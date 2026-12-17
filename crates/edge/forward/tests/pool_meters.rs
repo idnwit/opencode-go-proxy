@@ -4,14 +4,16 @@
 
 mod fakes;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use fakes::{FakeUpstream, NOW_MS, Script, fixed_clock, id_gen, seed_storage};
-use ocp_edge_api::{InferenceExchange, InferenceHandler};
+use ocp_edge_api::{ErrorCode, InferenceExchange, InferenceHandler};
 use ocp_edge_forward::Forwarder;
 use ocp_kernel_keypool::{KeyId, KeyPool, MeterSnapshot, MeterStatus, UpstreamMeters};
 use ocp_pipeline_transforms::IngressRewriteConfig;
 use ocp_storage_inmem::InMemoryStorage;
+use ocp_upstream_contract::UpstreamError;
 
 fn forwarder(
     upstream: FakeUpstream,
@@ -63,16 +65,17 @@ fn respond_ok() -> Script {
     }
 }
 
-fn chat_body() -> Vec<u8> {
-    br#"{"model":"gpt-test","stream":true,"messages":[]}"#.to_vec()
+fn request(session: &str) -> ocp_edge_api::InferenceRequest {
+    request_for_model(session, "gpt-test")
 }
 
-fn request(session: &str) -> ocp_edge_api::InferenceRequest {
+fn request_for_model(session: &str, model: &str) -> ocp_edge_api::InferenceRequest {
+    let body = format!(r#"{{"model":"{model}","stream":true,"messages":[]}}"#).into_bytes();
     ocp_edge_api::InferenceRequest::new(
         ocp_pipeline_core::ProtocolFamily::OpenAiChatCompletions,
         "/openai/v1/chat/completions".to_owned(),
         vec![],
-        chat_body(),
+        body,
         ocp_edge_api::DownstreamCredential::new(fakes::TEST_TOKEN.to_owned()),
         Some(session.to_owned()),
     )
@@ -91,7 +94,7 @@ async fn pushed_rate_limited_meter_skips_key_for_new_sessions() {
     service.update_pool_meters(&KeyId::new("key-a"), rate_limited_meters());
 
     // The snapshot is operator-visible through runtime statuses — the same
-    // read path the machine admin `/admin/pool` JSON serializes.
+    // read path the console `/admin/pool` view renders.
     let statuses = service.pool_statuses(now_secs());
     let key_a = statuses
         .iter()
@@ -125,4 +128,98 @@ async fn meter_update_for_unknown_key_is_dropped_without_panicking() {
         statuses.iter().all(|s| s.meters().monthly().is_none()),
         "case=unknown key meters never apply"
     );
+}
+
+#[tokio::test]
+async fn poll_upstream_meters_updates_free_models_alongside_usage_meters() {
+    let upstream = FakeUpstream::new(vec![respond_ok()]);
+    upstream.set_usage_meter(true, 100, now_secs() + 86_400);
+    upstream.set_free_models(Ok(HashSet::from(["free-model".to_owned()])));
+    let storage = seed_storage(Some(1_000_000)).await;
+    let service = forwarder(upstream, Arc::clone(&storage));
+
+    let updated = service.poll_upstream_meters().await;
+    assert_eq!(updated, 2, "case=both_key_meters_updated");
+
+    let statuses = service.pool_statuses(now_secs());
+    assert!(
+        statuses
+            .iter()
+            .all(|s| s.meters().monthly().map(|m| m.status()) == Some(MeterStatus::RateLimited)),
+        "case=usage_meters_applied"
+    );
+
+    let paid_err = match service.open(request_for_model("s-paid", "gpt-test")).await {
+        Ok(_) => panic!("paid model should be rejected when all keys are rate-limited"),
+        Err(err) => err,
+    };
+    assert_eq!(paid_err.code(), ErrorCode::PoolExhaustedError);
+
+    let mut exchange = service
+        .open(request_for_model("s-free", "free-model"))
+        .await
+        .expect("free model allowed via fallback");
+    while exchange.next_chunk().await.expect("chunk").is_some() {}
+    drop(exchange);
+    assert_eq!(service.upstream().attempt_count(), 1);
+}
+
+#[tokio::test]
+async fn rate_limited_single_key_rejects_paid_model_and_allows_free_model() {
+    let upstream = FakeUpstream::new(vec![respond_ok()]);
+    upstream.set_usage_meter(true, 100, now_secs() + 86_400);
+    upstream.set_free_models(Ok(HashSet::from(["free-model".to_owned()])));
+    let storage = seed_storage(Some(1_000_000)).await;
+    let service = forwarder(upstream, Arc::clone(&storage));
+    service
+        .set_pool_enabled(&KeyId::new("key-b"), false)
+        .expect("disable key-b");
+
+    service.poll_upstream_meters().await;
+
+    let paid_err = match service
+        .open(request_for_model("s-paid", "paid-model"))
+        .await
+    {
+        Ok(_) => panic!("paid model should fail with 503 pool_exhausted"),
+        Err(err) => err,
+    };
+    assert_eq!(paid_err.code(), ErrorCode::PoolExhaustedError);
+
+    let mut exchange = service
+        .open(request_for_model("s-free", "free-model"))
+        .await
+        .expect("free model succeeds via AllowRateLimitedFallback");
+    while exchange.next_chunk().await.expect("chunk").is_some() {}
+    drop(exchange);
+    assert_eq!(
+        service.upstream().attempt_secrets(),
+        vec!["oc_sk_aaa".to_owned()],
+        "case=single_active_key_served_free_model"
+    );
+}
+
+#[tokio::test]
+async fn failed_free_models_poll_preserves_cached_free_models() {
+    let upstream = FakeUpstream::new(vec![respond_ok()]);
+    upstream.set_usage_meter(true, 100, now_secs() + 86_400);
+    upstream.set_free_models(Ok(HashSet::from(["free-model".to_owned()])));
+    let storage = seed_storage(Some(1_000_000)).await;
+    let service = forwarder(upstream, Arc::clone(&storage));
+
+    service.poll_upstream_meters().await;
+
+    // Subsequent poll fails to fetch free_models; previously cached set must remain.
+    service
+        .upstream()
+        .set_free_models(Err(UpstreamError::Unreachable));
+    service.poll_upstream_meters().await;
+
+    let mut exchange = service
+        .open(request_for_model("s-free-cached", "free-model"))
+        .await
+        .expect("cached free model preserved after failed poll");
+    while exchange.next_chunk().await.expect("chunk").is_some() {}
+    drop(exchange);
+    assert_eq!(service.upstream().attempt_count(), 1);
 }

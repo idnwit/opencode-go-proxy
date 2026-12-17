@@ -1,15 +1,14 @@
-//! Registry-backed machine-admin pool inspection for the split account service.
+//! Registry-backed console pool inspection over last-known sync state.
 //!
-//! The account service owns no live forwarding pool. Its operator-visible
+//! The console service owns no live forwarding pool. Its operator-visible
 //! runtime state is the last-known state reported through pool sync
-//! (`docs/specs/core/06-account-service.md` rule 5 and rule 6), joined with
-//! the authoritative enablement observed while building the sync response.
-//! Mutations still write storage in `AdminService`; propagation to the proxy
-//! happens on the next sync round, so runtime mutation methods are deliberate
-//! no-ops here rather than pretending a live pool exists in this process.
+//! (`docs/specs/core/06-account-service.md` pool-sync rules 5 and 6), joined
+//! with the authoritative enablement observed while building the sync
+//! response. Mutations persist to storage; propagation to the proxy happens
+//! on the next sync round, so runtime mutation methods are deliberate no-ops
+//! here rather than pretending a live pool exists in this process.
 
 use ocp_console_usecases::PoolRuntime;
-use ocp_edge_admin::PoolInspector;
 use ocp_internal_api::{MeterStatusWire, MetersWire};
 use ocp_kernel_keypool::{
     DisableReason, KeyId, KeyLifecycle, KeyPoolError, KeyStatus, MeterSnapshot, MeterStatus,
@@ -19,13 +18,12 @@ use ocp_kernel_keypool::{
 use crate::sync::RuntimeRegistry;
 
 /// Last-known operator statuses: authoritative enablement joined with the
-/// runtime report of each key. Shared by the machine-admin inspector and
-/// the console pool assembly so both surfaces render one truth.
+/// runtime report of each key. The console pool assembly renders this truth.
 fn statuses_of(registry: &RuntimeRegistry, now: UnixSeconds) -> Vec<KeyStatus> {
     registry
         .authoritative_entries()
         .into_iter()
-        .map(|(key_id, enabled, cause)| {
+        .map(|(key_id, enabled, free_models_enabled, cause)| {
             let report = registry.status(&key_id);
             let cooldown_until = report.and_then(|status| status.cooldown_until_unix());
             let lifecycle = if !enabled {
@@ -52,14 +50,15 @@ fn statuses_of(registry: &RuntimeRegistry, now: UnixSeconds) -> Vec<KeyStatus> {
                 )
                 .with_disabled_reason(disabled_reason)
                 .with_invalid_credential_observed_at(invalid_observed_at)
+                .with_free_models_enabled(free_models_enabled)
         })
         .collect()
 }
 
-/// Machine-admin pool inspector backed by the sync runtime registry.
+/// Console `PoolRuntime` backed by the sync runtime registry.
 ///
-/// The same handle backs the console `PoolRuntime`: the console pool page
-/// renders the same last-known sync state the machine admin API reports.
+/// The console pool page renders the last-known sync state; the live pool
+/// belongs to the proxy.
 #[derive(Clone)]
 pub(crate) struct RegistryPoolInspector {
     registry: RuntimeRegistry,
@@ -69,24 +68,6 @@ impl RegistryPoolInspector {
     /// Creates an inspector over the shared sync registry.
     pub(crate) fn new(registry: RuntimeRegistry) -> Self {
         Self { registry }
-    }
-}
-
-impl PoolInspector for RegistryPoolInspector {
-    fn statuses(&self, now: UnixSeconds) -> Vec<KeyStatus> {
-        statuses_of(&self.registry, now)
-    }
-
-    fn set_enabled(&self, _key: &KeyId, _enabled: bool) -> Result<(), KeyPoolError> {
-        // The live pool belongs to the proxy. Storage was already updated by
-        // AdminService; sync propagates the change within one interval.
-        Ok(())
-    }
-
-    fn add_key(&self, _key: &KeyId) -> Result<(), KeyPoolError> {
-        // Same propagation model as enablement: the authoritative storage
-        // record enters the proxy pool on the next sync round.
-        Ok(())
     }
 }
 
@@ -101,12 +82,17 @@ impl PoolRuntime for RegistryPoolInspector {
         Ok(())
     }
 
+    fn set_free_models_enabled(&self, _key: &KeyId, _enabled: bool) -> Result<(), KeyPoolError> {
+        // Persisted by the console use case; next sync round applies it.
+        Ok(())
+    }
+
     fn add_key(&self, _key: &KeyId) -> Result<(), KeyPoolError> {
         Ok(())
     }
 
     fn update_meters(&self, _key: &KeyId, _meters: UpstreamMeters) {
-        // The account service never polls upstream; meters arrive through
+        // The console service never polls upstream; meters arrive through
         // sync reports, so polled-meter pushes have no live pool to reach.
     }
 

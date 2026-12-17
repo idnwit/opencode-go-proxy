@@ -1,12 +1,12 @@
-//! `POST /internal/pool/sync`: runtime reports in, authoritative key set out.
+//! `POST /proxy/pool/sync`: runtime reports in, authoritative key set out.
 //!
 //! `docs/specs/core/06-account-service.md` pool-sync rules: the proxy reports
-//! per-key runtime state and meter snapshots; the account service records
+//! per-key runtime state and meter snapshots; the console service records
 //! them as last-known, applies the invalid-credential latch, and answers the
 //! full authoritative key set including key material and operator enablement.
 //!
 //! Disable-cause ownership per the spec:
-//! - operator disable is account-service authoritative: storage enablement
+//! - operator disable is console-service authoritative: storage enablement
 //!   with cause `manual`, and operator enable clears the cause.
 //! - invalid-credential disable is latched only when the proxy's failure
 //!   observation is newer than the key's last enablement. The cause persists
@@ -33,6 +33,7 @@ use crate::error::AccountError;
 #[derive(Clone, Copy)]
 struct AuthoritativeEntry {
     enabled: bool,
+    free_models_enabled: bool,
     disable_cause: Option<DisableReason>,
 }
 
@@ -41,7 +42,7 @@ struct AuthoritativeEntry {
 /// Interior mutability is a `Mutex` held only for trivially non-blocking map
 /// operations, never across an await; same bootstrap exception as the
 /// in-memory storage adapter. Cloning shares one registry so the sync writer
-/// and admin inspector observe the same owner state.
+/// and pool inspector observe the same owner state.
 #[derive(Clone)]
 pub struct RuntimeRegistry {
     statuses: Arc<Mutex<HashMap<String, RuntimeKeyStatusWire>>>,
@@ -64,13 +65,20 @@ impl RuntimeRegistry {
         self.statuses.lock().ok()?.get(key_id).cloned()
     }
 
-    /// Returns authoritative key ids, enablement, and persisted disable cause.
-    pub(crate) fn authoritative_entries(&self) -> Vec<(String, bool, Option<DisableReason>)> {
+    /// Returns authoritative key ids, enablement, free-model eligibility, and persisted disable cause.
+    pub(crate) fn authoritative_entries(&self) -> Vec<(String, bool, bool, Option<DisableReason>)> {
         self.authoritative
             .lock()
             .map(|keys| {
                 keys.iter()
-                    .map(|(id, entry)| (id.clone(), entry.enabled, entry.disable_cause))
+                    .map(|(id, entry)| {
+                        (
+                            id.clone(),
+                            entry.enabled,
+                            entry.free_models_enabled,
+                            entry.disable_cause,
+                        )
+                    })
                     .collect()
             })
             .unwrap_or_default()
@@ -123,6 +131,7 @@ impl RuntimeRegistry {
                     key.id().as_str().to_owned(),
                     AuthoritativeEntry {
                         enabled: key.enabled(),
+                        free_models_enabled: key.free_models_enabled(),
                         disable_cause: key.disable_cause(),
                     },
                 );
@@ -236,6 +245,7 @@ fn authoritative_wire(
         enabled,
         cause,
     )
+    .with_free_models_enabled(key.free_models_enabled())
     .with_clear_invalid_credential(clear_invalid_credential)
 }
 

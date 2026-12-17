@@ -43,11 +43,20 @@ pub(crate) fn RequestRowView(props: RequestRowViewProps) -> View {
         .map(fmt::cost)
         .unwrap_or_else(|| "—".to_owned());
     let token_name = row.token_name.unwrap_or_else(|| "—".to_owned());
+    let row_attrs = super::bare_marker("data-row-open");
     view! {
-        tr("hx-get"=hx_get, "hx-target"="#request-drawer", "hx-trigger"="click") {
-            td(class="mono tnum") { (time) }
+        tr(
+            tabindex="0",
+            "aria-label"="Open request detail",
+            "hx-get"=hx_get,
+            "hx-target"="#request-drawer",
+            "hx-trigger"="click, keyup[key=='Enter'] from:this",
+            "hx-swap"="innerHTML",
+            ..row_attrs
+        ) {
+            td(class="fe-mono") { (time) }
             td { (status_pill) }
-            td(class="mono") { (model) }
+            td(class="fe-mono") { (model) }
             td(class="num") { (latency) }
             td(class="num") { (in_out) }
             td(class="num") { (cost) }
@@ -74,7 +83,7 @@ pub(crate) fn RequestTable(props: RequestTableProps) -> View {
         let empty = view! { EmptyState(message=empty_message) };
         view! {
             tr {
-                td(colspan="7") { (empty) }
+                td(class="fe-table__empty", colspan="7") { (empty) }
             }
         }
     } else {
@@ -86,8 +95,8 @@ pub(crate) fn RequestTable(props: RequestTableProps) -> View {
         View::from(rendered)
     };
     view! {
-        div(class="table-scroll") {
-            table(class="data-table") {
+        div(class="fe-table-wrap") {
+            table(class="fe-table") {
                 thead {
                     tr {
                         th { "Time" }
@@ -141,10 +150,13 @@ mod tests {
                 )
             }
         });
-        assert!(html.contains(r#"<td colspan="7">"#), "case=colspan: {html}");
+        assert!(
+            html.contains(r#"<td class="fe-table__empty" colspan="7">"#),
+            "case=colspan: {html}"
+        );
         assert!(
             html.contains(
-                r#"<div class="empty-state"><p>No requests match these filters.</p></div>"#
+                r#"<div class="fe-empty"><p class="fe-empty__body">No requests match these filters.</p></div>"#
             ),
             "case=empty text: {html}"
         );
@@ -159,17 +171,25 @@ mod tests {
         let row = sample_row(UsageStatus::Failed);
         let html = ssr::render(move || view! { RequestRowView(row=row) });
         assert!(
-            html.starts_with(
-                r##"<tr hx-get="/requests/req-1" hx-target="#request-drawer" hx-trigger="click">"##
-            ),
-            "case=row attrs: {html}"
+            html.starts_with(r#"<tr tabindex="0""#),
+            "case=row keyboard attrs: {html}"
         );
         assert!(
-            html.contains(r#"<span class="pill pill-err">500</span>"#),
+            html.contains(" data-row-open"),
+            "case=row open attr: {html}"
+        );
+        assert!(
+            html.contains(
+                r##"hx-get="/requests/req-1" hx-target="#request-drawer" hx-trigger="click, keyup[key=='Enter'] from:this" hx-swap="innerHTML""##
+            ),
+            "case=row htmx attrs: {html}"
+        );
+        assert!(
+            html.contains(r#"<span class="fe-badge fe-badge--err">500</span>"#),
             "case=failed pill: {html}"
         );
         assert!(
-            html.contains(r#"<td class="mono">kimi-k3</td>"#),
+            html.contains(r#"<td class="fe-mono">kimi-k3</td>"#),
             "case=model: {html}"
         );
         assert!(

@@ -1,0 +1,77 @@
+//! Atomic boot-time upstream key seeding for the console service.
+
+use std::collections::HashSet;
+
+use ocp_kernel_keypool::KeyId;
+use ocp_storage_contract::{KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
+
+use crate::AppError;
+use crate::system::now_unix_seconds;
+
+/// Seeds configured keys under positional reserved ids `boot-key-1..N`.
+///
+/// The whole plan validates before any write: duplicate configured secrets
+/// and secrets already stored under a different id fail closed with no
+/// mutation. Valid writes apply as one atomic batch. Re-seeding an existing
+/// reserved id refreshes key material while preserving stored enablement,
+/// last-enablement instant, and disable cause. Removing an entry leaves its
+/// stored key untouched; operators disable keys through `/admin/pool`.
+pub(crate) async fn seed_boot_keys<S>(keys: &[String], storage: &S) -> Result<(), AppError>
+where
+    S: KeyPoolStore,
+{
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let now = now_unix_seconds();
+    let existing = storage
+        .list_upstream_keys()
+        .await
+        .map_err(|_| seeding_failed())?;
+    let desired = build_boot_plan(&existing, keys, now)?;
+    storage
+        .upsert_upstream_keys(&desired)
+        .await
+        .map_err(|_| seeding_failed())?;
+    Ok(())
+}
+
+/// Validates the full boot seeding plan against stored records.
+fn build_boot_plan(
+    existing: &[StoredUpstreamKey],
+    secrets: &[String],
+    now: u64,
+) -> Result<Vec<StoredUpstreamKey>, AppError> {
+    let mut seen = HashSet::new();
+    let mut plan = Vec::with_capacity(secrets.len());
+    for (index, secret) in secrets.iter().enumerate() {
+        let id = KeyId::new(format!("boot-key-{}", index + 1));
+        if !seen.insert(secret.as_str()) {
+            return Err(seeding_failed());
+        }
+        let collision = existing
+            .iter()
+            .any(|key| key.id() != &id && key.secret().expose() == secret);
+        if collision {
+            return Err(seeding_failed());
+        }
+        let record = match existing.iter().find(|key| key.id() == &id) {
+            Some(current) => StoredUpstreamKey::new(
+                id,
+                UpstreamKeySecret::new(secret.clone()),
+                current.enabled(),
+                current.created_at_unix(),
+            )
+            .with_free_models_enabled(current.free_models_enabled())
+            .with_last_enabled_at_unix(current.last_enabled_at_unix())
+            .with_disable_cause(current.disable_cause()),
+            None => StoredUpstreamKey::new(id, UpstreamKeySecret::new(secret.clone()), true, now),
+        };
+        plan.push(record);
+    }
+    Ok(plan)
+}
+
+fn seeding_failed() -> AppError {
+    AppError::Adapter("upstream key seeding failed")
+}

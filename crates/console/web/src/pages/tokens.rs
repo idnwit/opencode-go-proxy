@@ -15,11 +15,11 @@ fn row_view(row: &TokenRow) -> View {
     let last_used = match row.last_used_at_unix {
         Some(unix) => {
             let date = fmt::date(unix);
-            view! { td(class="mono tnum") { (date) } }
+            view! { td(class="fe-mono") { (date) } }
         }
-        None => view! { td(class="dim italic") { "Never" } },
+        None => view! { td(class="missing") { "Never" } },
     };
-    let class = if row.active { None } else { Some("dimmed") };
+    let class = if row.active { None } else { Some("fe-muted") };
     let pill = if row.active {
         view! { StatusPill(tone=PillTone::Ok, label="active") }
     } else {
@@ -31,13 +31,14 @@ fn row_view(row: &TokenRow) -> View {
         let aria = format!("Revoke {} token", row.name);
         view! {
             button(
-                class="btn-text",
+                class="fe-btn fe-btn--ghost fe-btn--sm",
                 r#type="button",
                 "hx-delete"=url,
                 "hx-target"="closest tr",
+                "hx-swap"="outerHTML",
                 "hx-confirm"=confirm,
                 "aria-label"=aria
-            ) { "revoke" }
+            ) { "Revoke" }
         }
     } else {
         View::new()
@@ -45,25 +46,38 @@ fn row_view(row: &TokenRow) -> View {
     view! {
         tr(class=class) {
             td { (name) }
-            td(class="mono") { (masked) }
-            td(class="mono tnum") { (created) }
+            td(class="id") { (masked) }
+            td(class="fe-mono") { (created) }
             (last_used)
             td { (pill) }
-            td { (action) }
+            td(class="fe-table__actions fe-table__actions--visible") { (action) }
         }
     }
 }
 
-/// Renders the full `<main>` fragment for the tokens page.
-pub(crate) fn render(rows: &[TokenRow]) -> View {
+/// Renders one updated token row for the revoke mutation response.
+pub(crate) fn row_html(row: &TokenRow) -> String {
+    let row = row.clone();
+    ssr::render(move || row_view(&row))
+}
+
+fn panel_inner(rows: &[TokenRow]) -> View {
+    let total = rows.len();
+    let active_count = rows.iter().filter(|row| row.active).count();
+    let meta = if total == 0 {
+        "0 tokens".to_owned()
+    } else {
+        format!("{active_count} active · {total} total")
+    };
     let body: View = if rows.is_empty() {
         let action = view! {
             button(
-                class="btn btn-primary",
+                class="fe-btn fe-btn--primary",
                 r#type="button",
                 "hx-get"="/tokens/new",
-                "hx-target"="#modal-root"
-            ) { "Create token" }
+                "hx-target"="#modal-root",
+                "aria-label"="Create token"
+            ) { "+ Create token" }
         };
         let empty = view! {
             EmptyState(
@@ -73,27 +87,21 @@ pub(crate) fn render(rows: &[TokenRow]) -> View {
         };
         view! {
             tr {
-                td(colspan="6") { (empty) }
+                td(class="fe-table__empty", colspan="6") { (empty) }
             }
         }
     } else {
         let rendered: Vec<View> = rows.iter().map(row_view).collect();
         View::from(rendered)
     };
-    let content = view! {
-        header(class="title-row") {
-            h1 { "Tokens" }
-            button(
-                class="btn btn-primary",
-                r#type="button",
-                "hx-get"="/tokens/new",
-                "hx-target"="#modal-root",
-                "aria-label"="Create token"
-            ) { "Create token" }
+    view! {
+        div(class="fe-panel__head") {
+            h2(class="fe-panel__title") { "API tokens" }
+            span(class="fe-panel__meta") { (meta) }
         }
-        section(class="panel table-panel") {
-            div(class="table-scroll") {
-                table(class="data-table") {
+        div(class="fe-panel__body fe-panel__body--flush") {
+            div(class="fe-table-wrap", style="border:0;border-radius:0 0 var(--radius-lg) var(--radius-lg)") {
+                table(class="fe-table") {
                     thead {
                         tr {
                             th { "Name" }
@@ -101,43 +109,121 @@ pub(crate) fn render(rows: &[TokenRow]) -> View {
                             th { "Created" }
                             th { "Last used" }
                             th { "Status" }
-                            th("aria-label"="Actions") {}
+                            th(class="fe-table__actions", "aria-label"="Actions") {}
                         }
                     }
                     tbody { (body) }
                 }
             }
         }
+    }
+}
+
+/// Renders the full `<main>` fragment for the tokens page.
+pub(crate) fn render(rows: &[TokenRow]) -> View {
+    let inner = panel_inner(rows);
+    let content = view! {
+        header(class="fe-pagehead") {
+            h1(class="fe-pagehead__title") { "Tokens" }
+            button(
+                class="fe-btn fe-btn--primary",
+                r#type="button",
+                "hx-get"="/tokens/new",
+                "hx-target"="#modal-root",
+                "aria-label"="Create token"
+            ) { "+ Create token" }
+        }
+        section(class="fe-panel", id="tokens-panel") { (inner) }
         div(id="modal-root") {}
     };
     crate::shell::main_column(content)
 }
 
+/// Renders an out-of-band refreshed token table for creation responses so
+/// the list updates behind the one-time reveal modal without a reload.
+fn oob_panel(rows: &[TokenRow]) -> String {
+    let rows = rows.to_vec();
+    ssr::render(move || {
+        let inner = panel_inner(&rows);
+        view! {
+            section(
+                class="fe-panel",
+                id="tokens-panel",
+                "hx-swap-oob"="outerHTML"
+            ) {
+                (inner)
+            }
+        }
+    })
+}
+
 /// Renders the creation modal form fragment (`/tokens/new`).
 pub(crate) fn create_form() -> String {
+    create_form_with_error(None, "")
+}
+
+/// Renders the creation modal with an inline validation error and preserved
+/// submitted name; htmx swaps it into `#modal-root` with a `200` status.
+pub(crate) fn create_form_with_error(error: Option<&str>, submitted: &str) -> String {
+    let error = error.map(str::to_owned);
+    let submitted = submitted.to_owned();
     ssr::render(move || {
         let cancel_attrs = bare_marker("data-close-dialog");
+        let focus_attrs = bare_marker("autofocus");
+        let invalid = error.as_ref().map(|_| "true");
+        let described_by = if error.is_some() {
+            "token-name-err"
+        } else {
+            "token-name-help"
+        };
+        let hint_view: View = match error {
+            Some(message) => view! {
+                p(class="fe-help fe-help--err", id="token-name-err", role="alert", style="margin:0") { (message) }
+            },
+            None => view! {
+                p(class="fe-help", id="token-name-help", style="margin:0") {
+                    "A recognizable label for this token (up to 64 characters)."
+                }
+            },
+        };
         view! {
             Modal(title_id="token-create-title", title="Create token") {
-                form("hx-post"="/tokens", "hx-target"="#modal-root") {
-                    div(class="form-row") {
+                form(
+                    class="fe-stack",
+                    "hx-post"="/tokens",
+                    "hx-target"="#modal-root",
+                    "hx-swap"="innerHTML"
+                ) {
+                    div(class="fe-field") {
+                        label(class="fe-field-label", "for"="token-name") { "Token name" }
                         input(
-                            class="inline-input",
+                            class="fe-input",
+                            id="token-name",
                             name="name",
                             maxlength="64",
                             required=true,
-                            placeholder="token name, e.g. laptop",
-                            "aria-label"="Token name"
+                            ..focus_attrs,
+                            value=submitted,
+                            placeholder="e.g. laptop, ci-bot, cursor",
+                            "aria-invalid"=invalid,
+                            "aria-describedby"=described_by
                         )
+                        (hint_view)
                     }
-                    div(class="modal-actions") {
-                        button(class="btn btn-ghost", r#type="button", ..cancel_attrs) { "Cancel" }
-                        button(class="btn btn-primary", r#type="submit") { "Create" }
+                    div(class="fe-dialog__foot") {
+                        button(class="fe-btn fe-btn--ghost", r#type="button", ..cancel_attrs) { "Cancel" }
+                        button(class="fe-btn fe-btn--primary", r#type="submit") { "Create token" }
                     }
                 }
             }
         }
     })
+}
+
+/// Builds the create-token response: the one-time reveal modal plus an
+/// out-of-band refreshed token table.
+pub(crate) fn creation_response(creation: &TokenCreation, rows: &[TokenRow]) -> String {
+    format!("{}{}", reveal(creation), oob_panel(rows))
 }
 
 /// Renders the one-time reveal modal.
@@ -153,25 +239,31 @@ pub(crate) fn reveal(creation: &TokenCreation) -> String {
         let done_attrs = bare_marker("data-close-dialog");
         view! {
             Modal(title_id="token-created-title", title="Token created") {
-                p(class="modal-warning") {
-                    "Copy this token now. It is shown once and cannot be recovered."
+                div(class="fe-alert fe-alert--warn") {
+                    span(class="fe-alert__tag") { "ONCE" }
+                    div {
+                        div(class="fe-alert__title") { "Copy your token now" }
+                        div(class="fe-alert__body") { "It is shown once and cannot be recovered." }
+                    }
                 }
-                p(class="modal-help") {
-                    "Authorization: Bearer ocp_… \u{a0}·\u{a0} set it as "
-                    code { "OPENAI_API_KEY" }
-                    " or your agent’s API key for Claude Code and Codex, with the proxy base URL."
+                p(class="fe-help", style="margin:0") {
+                    "Send as "
+                    code(class="fe-inline-code") { "Authorization: Bearer <token>" }
+                    " or set "
+                    code(class="fe-inline-code") { "OPENAI_API_KEY" }
+                    " in Claude Code or Codex with the proxy base URL."
                 }
-                div(class="key-reveal") {
-                    code { (token_text) }
+                div(class="fe-codeblock") {
+                    pre(class="fe-code", style="padding-right:64px") { code { (token_text) } }
                     button(
-                        class="copy-btn",
+                        class="fe-copy fe-codeblock__copy",
                         r#type="button",
                         "data-copy"=token_attr,
                         "aria-label"="Copy token"
-                    ) { "copy" }
+                    ) { "Copy" }
                 }
-                div(class="modal-actions") {
-                    button(class="btn btn-primary", r#type="button", ..done_attrs) { "Done" }
+                div(class="fe-dialog__foot") {
+                    button(class="fe-btn fe-btn--primary", r#type="button", ..done_attrs) { "Done" }
                 }
             }
         }

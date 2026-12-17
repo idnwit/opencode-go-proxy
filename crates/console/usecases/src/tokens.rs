@@ -30,7 +30,7 @@ const REJECTION_LIMIT: u8 = 252;
 
 /// Builds a downstream token plaintext candidate from injected randomness.
 ///
-/// Same shape rule as `edge/admin` generation: `ocp_` plus 32 lowercase
+/// Shared downstream-token shape rule: `ocp_` plus 32 lowercase
 /// alphanumeric characters from `docs/specs/core/03-accounts.md`. Rejection
 /// sampling draws further 32-byte blocks from the injected source until 32
 /// unbiased characters are collected.
@@ -73,6 +73,7 @@ pub fn mask_hash_suffix(hash: &TokenHash) -> String {
 }
 
 /// One token list row; never carries plaintext.
+#[derive(Clone)]
 pub struct TokenRow {
     /// Token id.
     pub id: DownstreamKeyId,

@@ -31,7 +31,8 @@ where
         secrets: &HashMap<String, String>,
     ) -> Result<ForwardExchange<U::Exchange>, ProxyError> {
         let now_secs = seed.started_at_unix_ms / 1000;
-        let mut selection = self.select_key(&seed.session_id, now_secs)?;
+        let policy = self.meter_policy_for_model(seed.request_model.as_deref());
+        let mut selection = self.select_key(&seed.session_id, policy, now_secs)?;
         let mut rewrite = self.rewrite();
         // Whether any upstream open was attempted. Metering consequence per
         // docs/specs/core/04-metering.md: a terminal failure after upstream
@@ -77,7 +78,7 @@ where
                     if final_attempt {
                         return self.terminal_failure(kind, seed, &selection, upstream_contacted);
                     }
-                    match self.failover(&seed.session_id, &selection, kind, now_secs) {
+                    match self.failover(&seed.session_id, &selection, kind, policy, now_secs) {
                         Some(next) => selection = next,
                         // No further key is eligible: the last failure becomes
                         // the terminal outcome per failover rule 4.

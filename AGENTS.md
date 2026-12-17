@@ -55,8 +55,7 @@ Later, as the workspace and dependencies land: `cargo deny check`, `cargo machet
 
 ## Agent notes
 
-- Orchestration rule: run at most ONE subagent at a time. Parallel subagents exhaust the SWE-2.1 model rate limit. Sequence work instead; the main agent does small edits itself rather than delegating them.
-
+- Locally, always use `cargo gc` for `run`, `test`, and `build` commands (plain `cargo` in CI).
 - These rules were adapted from `~/giangndm-wps/lattice`, then narrowed to this proxy project.
 - Scratch output goes to `.generated/<slug>/` and should be removed when done.
 - Do not invent provider behavior. Mark it `TBD:` and ask.

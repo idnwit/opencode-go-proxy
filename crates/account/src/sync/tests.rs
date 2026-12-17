@@ -7,7 +7,7 @@ use ocp_kernel_keypool::{DisableReason, KeyId};
 use ocp_storage_contract::{KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
 use ocp_storage_inmem::InMemoryStorage;
 
-use ocp_edge_admin::PoolInspector;
+use ocp_console_usecases::PoolRuntime;
 
 use crate::registry_pool::RegistryPoolInspector;
 
@@ -94,7 +94,7 @@ async fn invalid_credential_report_latches_disable() {
 }
 
 #[tokio::test]
-async fn stale_report_after_admin_reenable_signals_clear_and_key_recovers() {
+async fn stale_report_after_operator_reenable_signals_clear_and_key_recovers() {
     let storage = InMemoryStorage::new();
     seed_key(&storage, "uk-a", "oc_sk_alpha0000000000000", true).await;
     let registry = RuntimeRegistry::new();
@@ -105,7 +105,7 @@ async fn stale_report_after_admin_reenable_signals_clear_and_key_recovers() {
     )]);
     sync(&storage, &registry, &stale_request).await.unwrap();
 
-    // Explicit admin re-enable at t=200. The stale proxy report at t=100 is
+    // Explicit operator re-enable at t=200. The stale proxy report at t=100 is
     // still in flight and must not latch again.
     storage
         .set_upstream_key_enabled(&KeyId::new("uk-a"), true, 200)
@@ -212,7 +212,7 @@ async fn disable_cause_and_latch_survive_restart() {
         "case=cause-persisted"
     );
 
-    // New registry over the same storage models an account-service restart.
+    // New registry over the same storage models a console-service restart.
     let restarted = RuntimeRegistry::new();
     let response = sync(&storage, &restarted, &PoolSyncRequest::default())
         .await
@@ -324,7 +324,7 @@ async fn continuing_invalid_report_never_restores_invalid_cause_over_manual_disa
 }
 
 #[tokio::test]
-async fn stale_report_after_restart_and_admin_reenable_signals_clear() {
+async fn stale_report_after_restart_and_operator_reenable_signals_clear() {
     let storage = InMemoryStorage::new();
     seed_key(&storage, "uk-a", "oc_sk_alpha0000000000000", true).await;
     let first_run = RuntimeRegistry::new();
@@ -339,7 +339,7 @@ async fn stale_report_after_restart_and_admin_reenable_signals_clear() {
         .await
         .unwrap();
 
-    // The account restarted after the admin re-enable: the new registry has
+    // The account restarted after the operator re-enable: the new registry has
     // no latch memory, but an enabled key reporting invalid credential still
     // triggers the clear signal until the proxy recovers.
     let restarted = RuntimeRegistry::new();

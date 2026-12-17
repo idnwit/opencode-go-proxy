@@ -2,7 +2,7 @@
 //!
 //! `docs/specs/core/06-account-service.md` pool-sync rules 0-3: at a fixed
 //! interval the proxy reports runtime key status upstream and reconciles its
-//! runtime pool to the authoritative set the account service returns. A
+//! runtime pool to the authoritative set the console service returns. A
 //! failed round leaves the last-known pool in place — inference continues
 //! because validate is the fail-closed gate. Key material replaces in full
 //! each round because the response carries the complete authoritative set.

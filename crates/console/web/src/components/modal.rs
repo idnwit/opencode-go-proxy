@@ -10,17 +10,21 @@ pub(crate) struct ModalProps {
     children: Children,
 }
 
-/// Modal dialog shell (`modal` catalog component).
+/// Modal dialog shell (`fe-dialog` catalog component).
 #[component]
 pub(crate) fn Modal(props: ModalProps) -> View {
     let title_id = props.title_id;
     let title = props.title;
     let body = props.children.call();
     let open_attrs = super::bare_marker("open");
+    let close_attrs = super::bare_marker("data-close-dialog");
     view! {
-        dialog(class="modal", "aria-modal"="true", "aria-labelledby"=title_id, ..open_attrs) {
-            div(class="modal-inner") {
-                h2(class="modal-title", id=title_id) { (title) }
+        dialog(class="fe-dialog", "aria-modal"="true", "aria-labelledby"=title_id, ..open_attrs) {
+            div(class="fe-dialog__head") {
+                h2(class="fe-dialog__title", id=title_id) { (title) }
+                button(class="fe-close", r#type="button", "aria-label"="Close", ..close_attrs) { "×" }
+            }
+            div(class="fe-dialog__body") {
                 (body)
             }
         }
@@ -42,7 +46,7 @@ mod tests {
             }
         });
         assert!(
-            html.starts_with(r#"<dialog class="modal""#),
+            html.starts_with(r#"<dialog class="fe-dialog""#),
             "case=dialog class: {html}"
         );
         assert!(
@@ -56,9 +60,16 @@ mod tests {
         assert!(html.contains(" open"), "case=open boolean: {html}");
         assert!(!html.contains("open="), "case=bare open attr: {html}");
         assert!(
-            html.contains(r#"<h2 class="modal-title" id="title-id">Title</h2>"#),
+            html.contains(r#"<h2 class="fe-dialog__title" id="title-id">Title</h2>"#),
             "case=title: {html}"
         );
-        assert!(html.contains("<p>body</p>"), "case=children: {html}");
+        assert!(
+            html.contains(r#"class="fe-close""#),
+            "case=close button: {html}"
+        );
+        assert!(
+            html.contains(r#"<div class="fe-dialog__body"><p>body</p></div>"#),
+            "case=children: {html}"
+        );
     }
 }

@@ -62,7 +62,10 @@ Quota composition and enforcement-adjacent logic:
 
 Teams, memberships, and history filters:
 
-- duplicate team names conflict on create
+- duplicate team names conflict on create and rename; updates preserve the team id and creation time
+- team deletion removes memberships atomically and rejects unknown teams with not found
+- team detail lists active non-member roster candidates by display name/email and excludes current or disabled members
+- team month burn and member rows sum estimated cost micro-USD alongside tokens
 - memberships referencing unknown members or teams are rejected
 - request-history filters for model, token, and date range exclude non-matching rows end-to-end
 
@@ -84,7 +87,8 @@ History and pagination:
 
 Admin flows:
 
-- fleet views rank members by tokens with shares summing to fleet totals
+- fleet views rank members by tokens with shares summing to fleet totals and resolve roster display names/emails with id fallback
+- member detail and member list expose cost-total progress including cost caps
 - admin endpoints forbid members with `console_forbidden`
 - team add/remove moves effective quota immediately, including remove-twice not-found
 - private policy editing round-trips through storage and requires admin
@@ -94,6 +98,7 @@ Key pool:
 - pool assembly joins stored metadata, runtime state, and upstream meters into rows
 - meter polls cache per key for 60 seconds; a second load within the TTL does not refetch
 - failed meter polls degrade to absent meters, never fabricated zeros
+- stale meter snapshots age out of both live and last-known rendering at the 600-second staleness boundary
 - disabled keys are not polled; cooldown rows carry remaining seconds
 - masked forms show the `oc_sk_` prefix with body fragments, never full material
 - add-key validates shape, rejects duplicate material, and propagates to the runtime pool

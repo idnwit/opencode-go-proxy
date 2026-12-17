@@ -7,7 +7,9 @@ use ocp_console_usecases::{
     RandomnessSource, SessionToken, SessionVerdict, SessionVerifier,
 };
 use ocp_kernel_accounts::{Role, UserId};
-use ocp_kernel_keypool::{KeyId, KeyPoolError, KeyStatus, UnixSeconds, UpstreamMeters};
+use ocp_kernel_keypool::{
+    DisableReason, KeyId, KeyLifecycle, KeyPoolError, KeyStatus, UnixSeconds, UpstreamMeters,
+};
 use ocp_storage_inmem::InMemoryStorage;
 use ocp_upstream_contract::{
     ModelCatalog, UpstreamClient, UpstreamCredential, UpstreamError, UpstreamExchange,
@@ -226,6 +228,29 @@ impl PoolRuntime for FakePoolRuntime {
             .lock()
             .expect("spy lock")
             .push((key.clone(), enabled));
+        // Mirror production: the runtime pool reflects enablement, so the
+        // refreshed live fragment answers with updated KPI counts and row.
+        let mut statuses = self.statuses.lock().expect("spy lock");
+        if let Some(status) = statuses.iter_mut().find(|status| status.key_id() == key) {
+            let sticky = status.sticky_sessions();
+            let meters = status.meters().clone();
+            let free_models = status.free_models_enabled();
+            *status = if enabled {
+                KeyStatus::new(key.clone(), KeyLifecycle::Active, sticky, meters)
+                    .with_free_models_enabled(free_models)
+            } else {
+                KeyStatus::new(key.clone(), KeyLifecycle::Disabled, sticky, meters)
+                    .with_disabled_reason(Some(DisableReason::Manual))
+                    .with_free_models_enabled(free_models)
+            };
+        }
+        Ok(())
+    }
+    fn set_free_models_enabled(&self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError> {
+        let mut statuses = self.statuses.lock().expect("spy lock");
+        if let Some(status) = statuses.iter_mut().find(|status| status.key_id() == key) {
+            *status = status.clone().with_free_models_enabled(enabled);
+        }
         Ok(())
     }
     fn add_key(&self, key: &KeyId) -> Result<(), KeyPoolError> {
@@ -235,7 +260,7 @@ impl PoolRuntime for FakePoolRuntime {
         // mutation response carries can show the new key.
         self.statuses.lock().expect("spy lock").push(KeyStatus::new(
             key.clone(),
-            ocp_kernel_keypool::KeyLifecycle::Active,
+            KeyLifecycle::Active,
             0,
             UpstreamMeters::new(None, None, None),
         ));

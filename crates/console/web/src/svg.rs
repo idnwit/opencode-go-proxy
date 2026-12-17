@@ -33,12 +33,23 @@ fn ghost_bars(days: &[DaySeriesRow]) -> Vec<View> {
                 width=width,
                 height="50",
                 rx="2",
-                fill="var(--chart-1)",
+                fill="var(--series-1)",
                 opacity=".12"
             ) {}
         });
     }
     shapes
+}
+
+fn series_color(color_index: usize) -> &'static str {
+    match color_index {
+        1 => "var(--series-1)",
+        2 => "var(--series-2)",
+        3 => "var(--series-3)",
+        4 => "var(--series-4)",
+        5 => "var(--accent)",
+        _ => "var(--warn)",
+    }
 }
 
 fn color_index(models: &[String], series_index: usize, model: &str) -> usize {
@@ -54,7 +65,7 @@ fn stack_rect(x_value: usize, y: f64, height: f64, color_index: usize, title: St
     let width_text = WIDTH.to_string();
     let y_text = format!("{y:.0}");
     let height_text = format!("{height:.0}");
-    let fill = format!("var(--chart-{color_index})");
+    let fill = series_color(color_index);
     view! {
         rect(
             x=x_text,
@@ -77,7 +88,7 @@ fn axis_label(x_value: usize, day: &DaySeriesRow) -> View {
             x=label_x,
             y="169",
             "text-anchor"="middle",
-            fill="var(--text-faint)",
+            fill="var(--ink-faint)",
             "font-family"="IBM Plex Mono",
             "font-size"="10"
         ) { (text) }
@@ -110,7 +121,7 @@ fn day_column(index: usize, day: &DaySeriesRow, models: &[String], scale: f64) -
 
 /// Renders the usage-over-time stacked bar chart.
 ///
-/// Series stack bottom-up in `--chart-1..6` fixed order per model rank, tooltips
+/// Series stack bottom-up in `--series-1..4`, `--accent`, `--warn` fixed order per model rank, tooltips
 /// are native `<title>` elements, and the baseline is the only gridline.
 pub(crate) fn stacked_bars(days: &[DaySeriesRow], models: &[String], label: &str) -> View {
     let max_total = days.iter().map(|day| day.total).max().unwrap_or(0);
@@ -133,7 +144,7 @@ pub(crate) fn stacked_bars(days: &[DaySeriesRow], models: &[String], label: &str
                 y1="150.5",
                 x2="1154",
                 y2="150.5",
-                stroke="var(--border-strong)",
+                stroke="var(--line-strong)",
                 "stroke-width"="1"
             ) {}
         }
@@ -207,10 +218,10 @@ mod tests {
         let days = vec![day(1_708_560_000_000, 100, vec![("kimi-k3", 100)])];
         let models = vec!["kimi-k3".to_owned()];
         let svg = crate::ssr::render(move || stacked_bars(&days, &models, "test"));
-        assert!(svg.contains("var(--chart-1)"), "case=accent fill");
+        assert!(svg.contains("var(--series-1)"), "case=accent fill");
         assert!(svg.contains("<title>"), "case=native tooltips");
         assert!(
-            svg.contains("stroke=\"var(--border-strong)\""),
+            svg.contains("stroke=\"var(--line-strong)\""),
             "case=baseline only gridline"
         );
     }

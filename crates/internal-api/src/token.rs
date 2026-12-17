@@ -3,7 +3,7 @@
 //! `docs/specs/core/06-account-service.md` inter-service authentication:
 //! every inter-service call carries a static bearer service token of at
 //! least 32 characters, compared in constant time. Both sides of the
-//! internal contract need the type — the account service to verify it, the
+//! internal contract need the type — the console service to verify it, the
 //! proxy client to present it. Service tokens never appear in logs, error
 //! bodies, or metrics labels.
 

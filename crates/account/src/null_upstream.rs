@@ -1,6 +1,6 @@
 //! Provider-neutral upstream stub.
 //!
-//! The account service never opens upstream exchanges: it is provider-neutral
+//! The console service never opens upstream exchanges: it is provider-neutral
 //! by spec rule 1, and meter snapshots arrive through pool sync rather than
 //! upstream polling (`06-account-service.md` pool-sync rule 6). This stub
 //! exists only because the reused console use-case assemblies are generic

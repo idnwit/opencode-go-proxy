@@ -11,11 +11,11 @@ The forwarding lifecycle of one request:
    in-process adapter (`LocalValidate`) hashes the bearer token, looks it up
    in storage, and enforces the composed virtual quota against month-to-date
    usage; the remote adapter (`ocp-internal-client`) consumes
-   `POST /internal/auth/validate`. Both fail closed identically: unknown or
+   `POST /proxy/auth/validate`. Both fail closed identically: unknown or
    disabled keys reject `401`, exhausted quota rejects `429`, and an
-   unverifiable validation rejects `503 AccountServiceUnreachableError`.
+   unverifiable validation rejects `503 ConsoleServiceUnreachableError`.
    Upstream key material is a second port (`KeyMaterialPort`): storage-backed
-   in-process, pool-sync-fed memory in the remote composition.
+   in-process, pool-sync-fed memory in the two-service proxy.
 3. **Select key**: sticky session in the pure `KeyPool` state machine; sessions
    without a header synthesize `proxy-<key-id>-<hourly-bucket>`.
 4. **Rewrite and open**: the pipeline `IngressRewrite` transform owns the
@@ -44,7 +44,7 @@ The forwarding lifecycle of one request:
   `next_chunk`, consumed by `cancel`. No pump task exists; port futures use
   `+ Send` RPITIT contracts, not generic async-trait futures.
 - `pool_status` and `set_pool_enabled` are the narrow synchronous inspection
-  surface used by the composition root for machine-admin pool wiring.
+  surface used by the composition root for pool-sync and console wiring.
 
 ### Usage finalization and the usage sink
 

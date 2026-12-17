@@ -1,4 +1,4 @@
-//! `POST /internal/auth/validate`: hash lookup, member enablement, quota verdict.
+//! `POST /proxy/auth/validate`: hash lookup, member enablement, quota verdict.
 //!
 //! Implements `docs/specs/core/06-account-service.md` auth-validate rules:
 //! the request carries only the SHA-256 hash of the downstream key; the
@@ -8,7 +8,7 @@
 //! both enforce at validate time. Active-token validation also touches the
 //! token's `last_used_at_unix` metadata; revoked-token lookups never count as
 //! use. The metadata write is synchronous because token observability is part
-//! of the account-service contract, not a best-effort side effect.
+//! of the console-service contract, not a best-effort side effect.
 
 use ocp_internal_api::{QuotaVerdict, ValidateRequest, ValidateResponse};
 use ocp_kernel_accounts::TokenStatus;
@@ -29,7 +29,7 @@ const QUOTA_SCAN_LIMIT: usize = 10_000;
 ///
 /// Storage failure fails closed as `UnknownKey`-shaped rejection upstream:
 /// the proxy treats an unreachable validation as `503` anyway, but the
-/// account service itself never reveals which stage failed, mirroring the
+/// console service itself never reveals which stage failed, mirroring the
 /// downstream authentication rule that rejection never reveals the cause.
 pub async fn validate<S>(
     storage: &S,

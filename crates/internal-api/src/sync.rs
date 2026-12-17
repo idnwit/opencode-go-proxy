@@ -1,5 +1,5 @@
-//! Wire types for `POST /internal/pool/sync`: the proxy reports per-key
-//! runtime status and meter snapshots upstream; the account service returns
+//! Wire types for `POST /proxy/pool/sync`: the proxy reports per-key
+//! runtime status and meter snapshots upstream; the console service returns
 //! the authoritative key set including key material and operator enablement.
 //! Key material crosses this channel only over TLS or loopback.
 
@@ -262,7 +262,7 @@ impl<'de> Deserialize<'de> for RuntimeKeyStatusWire {
     }
 }
 
-/// Request of `POST /internal/pool/sync`: runtime status of every pool key.
+/// Request of `POST /proxy/pool/sync`: runtime status of every pool key.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PoolSyncRequest {
     keys: Vec<RuntimeKeyStatusWire>,
@@ -280,7 +280,7 @@ impl PoolSyncRequest {
     }
 }
 
-/// Why the account service holds a key disabled.
+/// Why the console service holds a key disabled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DisableCauseWire {
@@ -290,12 +290,14 @@ pub enum DisableCauseWire {
     InvalidCredential,
 }
 
-/// One authoritative key entry the account service returns in pool sync.
+/// One authoritative key entry the console service returns in pool sync.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AuthoritativeKeyWire {
     key_id: String,
     material: KeyMaterial,
     enabled: bool,
+    #[serde(default = "default_true")]
+    free_models_enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     disable_cause: Option<DisableCauseWire>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -304,6 +306,10 @@ pub struct AuthoritativeKeyWire {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl AuthoritativeKeyWire {
@@ -318,9 +324,16 @@ impl AuthoritativeKeyWire {
             key_id,
             material,
             enabled,
+            free_models_enabled: true,
             disable_cause,
             clear_invalid_credential: false,
         }
+    }
+
+    /// Sets whether the key may be used for free-tier models.
+    pub fn with_free_models_enabled(mut self, enabled: bool) -> Self {
+        self.free_models_enabled = enabled;
+        self
     }
 
     /// Marks that the proxy must clear a local invalid-credential latch.
@@ -341,6 +354,10 @@ impl AuthoritativeKeyWire {
     pub fn enabled(&self) -> bool {
         self.enabled
     }
+    /// Returns whether the key may be used for free-tier models.
+    pub fn free_models_enabled(&self) -> bool {
+        self.free_models_enabled
+    }
     /// Returns why the key is disabled, when it is.
     pub fn disable_cause(&self) -> Option<DisableCauseWire> {
         self.disable_cause
@@ -351,7 +368,7 @@ impl AuthoritativeKeyWire {
     }
 }
 
-/// Response of `POST /internal/pool/sync`: the full authoritative key set.
+/// Response of `POST /proxy/pool/sync`: the full authoritative key set.
 ///
 /// The proxy reconciles its runtime pool to exactly this set; runtime cooldown
 /// is never part of it because cooldown is purely proxy state.

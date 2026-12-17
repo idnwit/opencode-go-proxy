@@ -1,9 +1,9 @@
-exports = ["forward", "admin", "http"]
+exports = ["forward", "http"]
 [[brick]]
 name = "api"
 members = ["path:api/"]
 tags = ["contract"]
-desc = "Downstream endpoint, streaming-handler, admin-handler, and error contracts"
+desc = "Downstream endpoint, streaming-handler, and error contracts"
 independent = true
 
 [[brick]]
@@ -13,13 +13,7 @@ tags = ["service"]
 desc = "Coordinates inference authentication, quota, key failover, forwarding, and metering"
 
 [[brick]]
-name = "admin"
-members = ["path:admin/"]
-tags = ["service"]
-desc = "Coordinates machine admin operations over accounts, usage, and pool state"
-
-[[brick]]
 name = "http"
 members = ["path:http/"]
 tags = ["transport"]
-desc = "HTTP transport adapter for inference and admin endpoints"
+desc = "HTTP transport adapter for inference endpoints"

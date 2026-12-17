@@ -1,16 +1,15 @@
 //! Composition root of the proxy binary: the thin routing edge.
 //!
-//! `docs/architecture/04-three-service.md` process topology rule 2: the
-//! proxy process holds no storage adapter at all — validation, usage
-//! reporting, and the authoritative key set all cross the account service
-//! internal API. This binary is remote-mode only; the single-process
-//! in-process composition stays available as the dev/test path through
-//! [`crate::build`].
+//! `docs/architecture/03-two-binary.md` process topology rule 2: the proxy
+//! process holds no storage adapter at all — validation, usage reporting,
+//! and the authoritative key set all cross the console service `/proxy/*`
+//! API. This binary is remote-mode only; the single-process in-process
+//! composition stays available as the dev/test path through [`crate::build`].
 //!
 //! Runtime loops wired here:
 //!
 //! 1. **pool sync** — the authoritative key set and all key material arrive
-//!    through `POST /internal/pool/sync`; before the first successful round
+//!    through `POST /proxy/pool/sync`; before the first successful round
 //!    the pool is empty and validation fails closed (spec rule 0). Key
 //!    material therefore never appears in proxy configuration at all.
 //! 2. **usage report** — the bounded retry queue of the remote sink.
@@ -19,7 +18,7 @@
 //!    sync report upstream. Default interval 60 seconds, see
 //!    [`meter_poll::DEFAULT_METER_POLL_INTERVAL_SECS`].
 
-use std::collections::HashMap;
+use std::fmt;
 use std::sync::Arc;
 
 use ocp_edge_forward::{ClockFn, Forwarder, IdGenFn, SharedKeyMaterial};
@@ -28,15 +27,18 @@ use ocp_kernel_keypool::KeyPool;
 use ocp_pipeline_transforms::IngressRewriteConfig;
 use ocp_upstream_opencode_go::OpenCodeGoClient;
 
-use crate::env::{optional, parse_bool, required};
+use crate::config::{
+    DEFAULT_CONSOLE_SERVICE_URL, DEFAULT_EDGE_BIND, DEFAULT_POOL_SYNC_INTERVAL_SECS,
+    DEFAULT_UPSTREAM_BASE_URL, DEFAULT_USER_AGENT, ENV_CONSOLE_SERVICE_URL, ENV_EDGE_BIND,
+    ENV_INJECT_INCLUDE_USAGE, ENV_METER_POLL_INTERVAL_SECS, ENV_POOL_SYNC_INTERVAL_SECS,
+    ENV_UPSTREAM_BASE_URL, ENV_USER_AGENT, collect, parse_service_token,
+};
+use crate::env::{optional, parse_bool};
 use crate::meter_poll::{DEFAULT_METER_POLL_INTERVAL_SECS, spawn_meter_poll_loop};
 use crate::pool_sync::spawn_pool_sync_loop;
 use crate::shared_upstream::SharedUpstream;
 use crate::system::{hex, now_unix_millis, secure_random_bytes};
 use crate::{AppError, ProductionForwarder};
-
-/// Meter-poll interval override in seconds.
-pub const ENV_METER_POLL_INTERVAL_SECS: &str = "OCP_METER_POLL_INTERVAL_SECS";
 
 /// Static configuration of the proxy binary.
 pub struct ProxyBinConfig {
@@ -44,16 +46,25 @@ pub struct ProxyBinConfig {
     upstream_base_url: String,
     user_agent: String,
     inject_include_usage: bool,
-    account_url: String,
+    console_url: String,
     service_token: ocp_internal_api::ServiceToken,
     sync_interval_secs: u64,
     meter_poll_interval_secs: u64,
 }
 
+impl fmt::Debug for ProxyBinConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProxyBinConfig")
+            .field("edge_bind", &self.edge_bind)
+            .field("console_url", &self.console_url)
+            .finish_non_exhaustive()
+    }
+}
+
 impl ProxyBinConfig {
     /// Loads and validates configuration from caller-supplied pairs.
     ///
-    /// Remote mode is not optional in this binary: the account service pair
+    /// Remote mode is not optional in this binary: the console service pair
     /// is required, and upstream key material is never accepted here — it
     /// enters exclusively through pool sync.
     pub fn from_pairs<I, K, V>(pairs: I) -> Result<Self, AppError>
@@ -62,48 +73,26 @@ impl ProxyBinConfig {
         K: AsRef<str>,
         V: AsRef<str>,
     {
-        let vars: HashMap<String, String> = pairs
-            .into_iter()
-            .map(|(key, value)| (key.as_ref().to_owned(), value.as_ref().to_owned()))
-            .collect();
-        let edge_bind = optional(&vars, crate::config::ENV_EDGE_BIND, "127.0.0.1:8080");
+        let vars = collect(pairs);
+        let edge_bind = optional(&vars, ENV_EDGE_BIND, DEFAULT_EDGE_BIND);
         if !crate::validate::valid_bind(&edge_bind) {
             return Err(AppError::Config("invalid edge bind address"));
         }
-        let upstream_base_url = optional(
-            &vars,
-            crate::config::ENV_UPSTREAM_BASE_URL,
-            "https://opencode.ai/inference/go",
-        );
+        let upstream_base_url = optional(&vars, ENV_UPSTREAM_BASE_URL, DEFAULT_UPSTREAM_BASE_URL);
         if !crate::validate::valid_service_url(&upstream_base_url) {
             return Err(AppError::Config("invalid upstream base url"));
         }
-        let user_agent = optional(
-            &vars,
-            crate::config::ENV_USER_AGENT,
-            "opencode-go-proxy/0.1",
-        );
-        let inject_include_usage = parse_bool(
-            vars.get(crate::config::ENV_INJECT_INCLUDE_USAGE)
-                .map(String::as_str),
-            true,
-        )?;
-        let account_url = required(
-            &vars,
-            crate::config::ENV_ACCOUNT_SERVICE_URL,
-            "missing account service url",
-        )?;
-        if !crate::validate::valid_service_url(&account_url) {
-            return Err(AppError::Config("invalid account service url"));
+        let user_agent = optional(&vars, ENV_USER_AGENT, DEFAULT_USER_AGENT);
+        let inject_include_usage =
+            parse_bool(vars.get(ENV_INJECT_INCLUDE_USAGE).map(String::as_str), true)?;
+        let console_url = optional(&vars, ENV_CONSOLE_SERVICE_URL, DEFAULT_CONSOLE_SERVICE_URL);
+        if !crate::validate::valid_service_url(&console_url) {
+            return Err(AppError::Config("invalid console service url"));
         }
-        let token_raw =
-            crate::config::service_token_input(&vars, crate::config::ENV_SERVICE_TOKEN_PROXY)
-                .ok_or(AppError::Config("missing service token"))?;
-        let service_token = ocp_internal_api::ServiceToken::new(token_raw)
-            .map_err(|_| AppError::Config("service token too short"))?;
+        let service_token = parse_service_token(&vars)?;
         let sync_interval_secs = parse_interval(
-            vars.get(crate::config::ENV_POOL_SYNC_INTERVAL_SECS),
-            crate::config::DEFAULT_POOL_SYNC_INTERVAL_SECS,
+            vars.get(ENV_POOL_SYNC_INTERVAL_SECS),
+            DEFAULT_POOL_SYNC_INTERVAL_SECS,
         )?;
         let meter_poll_interval_secs = parse_interval(
             vars.get(ENV_METER_POLL_INTERVAL_SECS),
@@ -114,7 +103,7 @@ impl ProxyBinConfig {
             upstream_base_url,
             user_agent,
             inject_include_usage,
-            account_url,
+            console_url,
             service_token,
             sync_interval_secs,
             meter_poll_interval_secs,
@@ -131,6 +120,11 @@ impl ProxyBinConfig {
     /// Returns the edge listener bind address.
     pub fn edge_bind(&self) -> &str {
         &self.edge_bind
+    }
+
+    /// Returns the console service base URL.
+    pub fn console_url(&self) -> &str {
+        &self.console_url
     }
 }
 
@@ -173,10 +167,10 @@ impl ProxyServices {
 /// window is small.
 pub async fn build_proxy(config: &ProxyBinConfig) -> Result<ProxyServices, AppError> {
     let client = ocp_internal_client::InternalClient::new(
-        config.account_url.clone(),
+        config.console_url.clone(),
         config.service_token.clone(),
     )
-    .map_err(|_| AppError::Config("invalid account service configuration"))?;
+    .map_err(|_| AppError::Config("invalid console service configuration"))?;
     let material = SharedKeyMaterial::new();
     let upstream_config = ocp_upstream_opencode_go::OpenCodeGoConfig::new(
         config.upstream_base_url.clone(),
@@ -223,9 +217,8 @@ pub async fn build_proxy(config: &ProxyBinConfig) -> Result<ProxyServices, AppEr
     );
     let edge_config = HttpConfig::new(config.edge_bind.clone())
         .map_err(|_| AppError::Config("invalid edge bind"))?;
-    // Inference endpoints only: `04-three-service.md` crate impact — the
-    // machine admin surface leaves the proxy edge entirely and lives on the
-    // account service in the split composition.
+    // Inference endpoints only: admin actions live in the console htmx UI
+    // under `/admin/*`; the proxy edge carries no admin surface.
     let edge = HttpServer::new(edge_config, inference_router(Arc::clone(&forwarder)));
     Ok(ProxyServices {
         edge,

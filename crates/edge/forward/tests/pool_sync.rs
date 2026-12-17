@@ -6,10 +6,11 @@
 
 mod fakes;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use fakes::{FakeUpstream, NOW_MS, Script, fixed_clock, id_gen, seed_storage};
-use ocp_edge_api::{InferenceExchange, InferenceHandler};
+use ocp_edge_api::{ErrorCode, InferenceExchange, InferenceHandler};
 use ocp_edge_forward::{
     Forwarder, LocalValidate, ReconcileOp, StorageKeyMaterial, reconcile_ops, runtime_report,
 };
@@ -460,6 +461,45 @@ async fn meter_poll_without_material_is_a_noop() {
     let service = forwarder(FakeUpstream::new(vec![]), storage, pool);
     let updated = service.poll_upstream_meters().await;
     assert_eq!(updated, 0, "case=no-material-noop");
+}
+
+#[tokio::test]
+async fn free_models_enabled_false_syncs_and_blocks_free_model_selection() {
+    let storage = seed_storage(Some(1_000_000)).await;
+    let upstream = FakeUpstream::new(vec![]);
+    upstream.set_free_models(Ok(HashSet::from(["free-model".to_owned()])));
+    let pool = KeyPool::new(vec![KeyId::new("key-a")]);
+    let service = forwarder(upstream, storage, pool);
+
+    service.poll_upstream_meters().await;
+    service.apply_pool_sync(
+        &[authoritative("key-a", true, None).with_free_models_enabled(false)],
+        now_secs(),
+    );
+
+    let status = service
+        .pool_status(&KeyId::new("key-a"), now_secs())
+        .expect("key-a status");
+    assert!(!status.free_models_enabled(), "case=synced-false");
+
+    let free_req = ocp_edge_api::InferenceRequest::new(
+        ocp_pipeline_core::ProtocolFamily::OpenAiChatCompletions,
+        "/openai/v1/chat/completions".to_owned(),
+        vec![],
+        br#"{"model":"free-model","stream":true,"messages":[]}"#.to_vec(),
+        ocp_edge_api::DownstreamCredential::new(fakes::TEST_TOKEN.to_owned()),
+        Some("s-free".to_owned()),
+    )
+    .expect("valid request");
+    let err = match service.open(free_req).await {
+        Ok(_) => panic!("free model must be blocked when free_models_enabled is false"),
+        Err(err) => err,
+    };
+    assert_eq!(
+        err.code(),
+        ErrorCode::PoolExhaustedError,
+        "case=free-model-blocked"
+    );
 }
 
 #[test]

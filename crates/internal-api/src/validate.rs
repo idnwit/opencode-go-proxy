@@ -1,4 +1,4 @@
-//! Wire types for `POST /internal/auth/validate`: the proxy validates one
+//! Wire types for `POST /proxy/auth/validate`: the proxy validates one
 //! downstream key hash synchronously before any upstream contact and receives
 //! the principal plus the quota verdict.
 
@@ -79,7 +79,7 @@ impl<'de> Deserialize<'de> for KeyHash {
     }
 }
 
-/// Request of `POST /internal/auth/validate`.
+/// Request of `POST /proxy/auth/validate`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ValidateRequest {
     key_hash: KeyHash,
@@ -108,7 +108,7 @@ impl ValidateRequest {
     }
 }
 
-/// The quota verdict computed by the account service for one request.
+/// The quota verdict computed by the console service for one request.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "verdict", rename_all = "snake_case")]
 pub enum QuotaVerdict {
@@ -123,7 +123,7 @@ pub enum QuotaVerdict {
     },
 }
 
-/// Response of `POST /internal/auth/validate`.
+/// Response of `POST /proxy/auth/validate`.
 ///
 /// A known key carries its principal, enablement, and quota verdict; unknown
 /// or revoked keys carry nothing, so the proxy can reject `401` without ever

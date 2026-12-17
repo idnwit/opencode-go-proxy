@@ -31,6 +31,31 @@ pub fn cost(micro_usd: u64) -> String {
     }
 }
 
+/// Formats a quota cost cap or quota-relative cost in whole dollars.
+///
+/// `docs/specs/console/05-teams.md` and design rule 7: quota costs are whole
+/// dollars (`$50`), while metered estimates keep small-value precision.
+pub fn quota_cost(micro_usd: u64) -> String {
+    let dollars = (micro_usd as f64 / 1_000_000.0).round();
+    format!("${dollars:.0}")
+}
+
+/// Formats one quota dimension amount in its own unit: cost dimensions in
+/// whole dollars, token dimensions in compact tokens.
+pub fn quota_bound(
+    dimension: &ocp_kernel_quota::Dimension,
+    bound: &ocp_kernel_quota::QuotaBound,
+) -> String {
+    use ocp_kernel_quota::{Dimension, QuotaBound};
+    match bound {
+        QuotaBound::Unlimited => "unlimited".to_owned(),
+        QuotaBound::Finite(amount) => match dimension {
+            Dimension::CostTotal | Dimension::CostModel(_) => quota_cost(*amount),
+            Dimension::TokensTotal | Dimension::TokensModel(_) => tokens(*amount),
+        },
+    }
+}
+
 /// Formats milliseconds latency as seconds: `1.84s`.
 pub fn latency(ms: u64) -> String {
     format!("{:.2}s", ms as f64 / 1_000.0)
@@ -137,6 +162,34 @@ mod tests {
         assert_eq!(cost(12_100), "$0.0121", "case=under one dollar");
         assert_eq!(cost(4_100_000), "$4.10", "case=over one dollar");
         assert_eq!(cost(0), "$0.0000", "case=zero");
+    }
+
+    #[test]
+    fn quota_cost_formats_whole_dollars_and_dimensions_use_their_units() {
+        use ocp_kernel_quota::{Dimension, ModelId, QuotaBound};
+        assert_eq!(quota_cost(50_000_000), "$50", "case=fifty dollars");
+        assert_eq!(quota_cost(12_600_000), "$13", "case=rounded dollars");
+        let model = ModelId::new("kimi-k3").expect("model id");
+        assert_eq!(
+            quota_bound(&Dimension::TokensTotal, &QuotaBound::Finite(2_000_000)),
+            "2M",
+            "case=tokens bound"
+        );
+        assert_eq!(
+            quota_bound(&Dimension::CostTotal, &QuotaBound::Finite(50_000_000)),
+            "$50",
+            "case=cost cap formatted as dollars"
+        );
+        assert_eq!(
+            quota_bound(&Dimension::CostModel(model), &QuotaBound::Finite(5_000_000)),
+            "$5",
+            "case=model cost cap formatted as dollars"
+        );
+        assert_eq!(
+            quota_bound(&Dimension::TokensTotal, &QuotaBound::Unlimited),
+            "unlimited",
+            "case=unlimited"
+        );
     }
 
     #[test]

@@ -6,10 +6,12 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::path::Path;
 
 use ocp_console_clerk::{ClerkConfig, ClerkSecret, DevAuthConfig};
 use ocp_console_web::WebConfig;
 use ocp_edge_http::HttpConfig;
+use ocp_internal_api::ServiceToken;
 use ocp_upstream_opencode_go::OpenCodeGoConfig;
 
 use crate::AppError;
@@ -18,64 +20,8 @@ use crate::validate::{
     valid_bind, valid_public_url, valid_service_url, valid_sign_in_url, valid_upstream_key,
 };
 
-/// Inference and machine-admin listener address.
-pub const ENV_EDGE_BIND: &str = "OCP_EDGE_BIND";
-/// Server-rendered console listener address.
-pub const ENV_CONSOLE_BIND: &str = "OCP_CONSOLE_BIND";
-/// Public console origin used in Clerk redirect URLs.
-pub const ENV_PUBLIC_BASE_URL: &str = "OCP_PUBLIC_BASE_URL";
-/// Full opencode-go service base URL.
-pub const ENV_UPSTREAM_BASE_URL: &str = "OCP_UPSTREAM_BASE_URL";
-/// Comma-separated opencode-go upstream key material.
-pub const ENV_UPSTREAM_KEYS: &str = "OCP_UPSTREAM_KEYS";
-/// Comma-separated static machine-admin bearer keys.
-pub const ENV_ADMIN_KEYS: &str = "OCP_ADMIN_KEYS";
-/// Clerk frontend API base URL; JWKS is derived below it.
-pub const ENV_CLERK_FRONTEND_API: &str = "OCP_CLERK_FRONTEND_API";
-/// Clerk backend API base URL.
-pub const ENV_CLERK_BACKEND_API: &str = "OCP_CLERK_BACKEND_API";
-/// Clerk backend secret key.
-pub const ENV_CLERK_SECRET_KEY: &str = "OCP_CLERK_SECRET_KEY";
-/// Comma-separated emails receiving the bootstrap admin role.
-pub const ENV_BOOTSTRAP_ADMIN_EMAILS: &str = "OCP_BOOTSTRAP_ADMIN_EMAILS";
-/// Clerk-hosted sign-in URL linked from the local splash page.
-pub const ENV_CLERK_SIGN_IN_URL: &str = "OCP_CLERK_SIGN_IN_URL";
-/// Proxy user-agent prefix sent upstream.
-pub const ENV_USER_AGENT: &str = "OCP_USER_AGENT";
-/// Whether to inject `stream_options.include_usage` when absent.
-pub const ENV_INJECT_INCLUDE_USAGE: &str = "OCP_INJECT_INCLUDE_USAGE";
-/// Dev-mode console sign-in email; skips Clerk verification entirely.
-///
-/// `docs/specs/console/01-identity.md` dev-mode rules: non-production only,
-/// never combined with real Clerk config.
-pub const ENV_DEV_AUTH_EMAIL: &str = "OCP_DEV_AUTH_EMAIL";
-/// Account service base URL of the three-service composition; presence
-/// selects remote mode (`docs/specs/core/06-account-service.md`).
-pub const ENV_ACCOUNT_SERVICE_URL: &str = "OCP_ACCOUNT_SERVICE_URL";
-/// Legacy single static bearer service token for local development;
-/// backward-compatible fallback when pair-specific tokens are absent.
-pub const ENV_SERVICE_TOKEN: &str = "OCP_SERVICE_TOKEN";
-/// Static bearer token of the proxy/account service pair.
-pub const ENV_SERVICE_TOKEN_PROXY: &str = "OCP_SERVICE_TOKEN_PROXY";
-/// Static bearer token of the console/account service pair.
-pub const ENV_SERVICE_TOKEN_CONSOLE: &str = "OCP_SERVICE_TOKEN_CONSOLE";
-/// Pool-sync polling interval in seconds; defaults to 10 per the spec.
-pub const ENV_POOL_SYNC_INTERVAL_SECS: &str = "OCP_POOL_SYNC_INTERVAL_SECS";
-
-/// Default pool-sync interval in seconds; `docs/specs/core/06-account-service.md`
-/// pool-sync rule 1 — pool changes propagate within one interval.
-pub const DEFAULT_POOL_SYNC_INTERVAL_SECS: u64 = 10;
-
-/// Minimum static admin key length in bytes.
-///
-/// `docs/specs/core/05-admin-api.md` authentication rule 2.
-pub const MIN_ADMIN_KEY_LEN: usize = 16;
-
-const DEFAULT_EDGE_BIND: &str = "127.0.0.1:8080";
-const DEFAULT_CONSOLE_BIND: &str = "127.0.0.1:8081";
-const DEFAULT_PUBLIC_BASE_URL: &str = "http://127.0.0.1:8081";
-const DEFAULT_UPSTREAM_BASE_URL: &str = "https://opencode.ai/inference/go";
-const DEFAULT_USER_AGENT: &str = "opencode-go-proxy/0.1";
+mod env_vars;
+pub use env_vars::*;
 
 /// Redacting container for secret configuration values.
 pub(crate) struct SecretValues {
@@ -109,113 +55,27 @@ pub enum ConsoleAuth {
     Dev(DevAuthConfig),
 }
 
-/// Remote-mode configuration of the account service pair.
-///
-/// Presence selects the three-service composition: validation, usage
-/// reporting, and pool state cross `/internal/` instead of touching storage.
-pub struct AccountServiceConfig {
-    url: String,
-    token: ocp_internal_api::ServiceToken,
-    sync_interval_secs: u64,
-}
-
-impl AccountServiceConfig {
-    /// Creates validated remote-mode configuration.
-    pub fn new(
-        url: String,
-        token: ocp_internal_api::ServiceToken,
-        sync_interval_secs: u64,
-    ) -> Self {
-        Self {
-            url,
-            token,
-            sync_interval_secs,
+impl ConsoleAuth {
+    /// Returns the bootstrap admin emails applied at member provisioning.
+    pub(crate) fn bootstrap_admin_emails(&self) -> &[String] {
+        match self {
+            Self::Clerk(clerk) => clerk.bootstrap_admin_emails(),
+            Self::Dev(dev) => dev.bootstrap_admin_emails(),
         }
     }
-
-    /// Returns the account service base URL.
-    pub fn url(&self) -> &str {
-        &self.url
-    }
-    /// Returns the inter-service bearer token.
-    pub fn token(&self) -> &ocp_internal_api::ServiceToken {
-        &self.token
-    }
-    /// Returns the pool-sync interval in seconds.
-    pub fn sync_interval_secs(&self) -> u64 {
-        self.sync_interval_secs
-    }
 }
 
-impl fmt::Debug for AccountServiceConfig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("AccountServiceConfig")
-            .field("url", &self.url)
-            .field("token", &"<redacted>")
-            .field("sync_interval_secs", &self.sync_interval_secs)
-            .finish()
-    }
-}
-
-/// Static application configuration owned by the composition root.
+/// Static configuration of the single-process dev/test composition.
 pub struct AppConfig {
     edge_http: HttpConfig,
     console_web: WebConfig,
     upstream: OpenCodeGoConfig,
     auth: ConsoleAuth,
     upstream_keys: SecretValues,
-    admin_keys: SecretValues,
     inject_include_usage: bool,
-    account_service: Option<AccountServiceConfig>,
 }
 
 impl AppConfig {
-    /// Creates application configuration from already validated subsystem configuration.
-    ///
-    /// The constructor still validates the critical secret lists so an
-    /// `AppConfig` cannot represent a fail-open proxy without upstream or
-    /// machine-admin credentials.
-    // Allow reason: the constructor mirrors the flat static-configuration
-    // surface; each parameter is independent operator input.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        edge_http: HttpConfig,
-        console_web: WebConfig,
-        upstream: OpenCodeGoConfig,
-        auth: ConsoleAuth,
-        upstream_keys: Vec<String>,
-        admin_keys: Vec<String>,
-        inject_include_usage: bool,
-        account_service: Option<AccountServiceConfig>,
-    ) -> Result<Self, AppError> {
-        // Remote mode draws key material from pool sync, so configured
-        // upstream keys are only required in the in-process composition.
-        if account_service.is_none() && upstream_keys.is_empty() {
-            return Err(AppError::Config("missing upstream keys"));
-        }
-        if upstream_keys.iter().any(|key| !valid_upstream_key(key)) {
-            return Err(AppError::Config("malformed upstream key"));
-        }
-        if admin_keys.is_empty() || admin_keys.iter().any(|key| key.trim().is_empty()) {
-            return Err(AppError::Config("missing admin keys"));
-        }
-        // `docs/specs/core/05-admin-api.md` authentication rule 2: static
-        // admin keys are at least 16 characters; fail closed at boot.
-        if admin_keys.iter().any(|key| key.len() < MIN_ADMIN_KEY_LEN) {
-            return Err(AppError::Config("admin key too short"));
-        }
-        Ok(Self {
-            edge_http,
-            console_web,
-            upstream,
-            auth,
-            upstream_keys: SecretValues::new(upstream_keys),
-            admin_keys: SecretValues::new(admin_keys),
-            inject_include_usage,
-            account_service,
-        })
-    }
-
     /// Loads and validates process configuration from the environment.
     pub fn from_env() -> Result<Self, AppError> {
         let pairs = std::env::vars_os()
@@ -234,10 +94,7 @@ impl AppConfig {
         K: AsRef<str>,
         V: AsRef<str>,
     {
-        let vars: HashMap<String, String> = pairs
-            .into_iter()
-            .map(|(key, value)| (key.as_ref().to_owned(), value.as_ref().to_owned()))
-            .collect();
+        let vars = collect(pairs);
         let edge_bind = optional(&vars, ENV_EDGE_BIND, DEFAULT_EDGE_BIND);
         let console_bind = optional(&vars, ENV_CONSOLE_BIND, DEFAULT_CONSOLE_BIND);
         let public_base = optional(&vars, ENV_PUBLIC_BASE_URL, DEFAULT_PUBLIC_BASE_URL);
@@ -254,110 +111,26 @@ impl AppConfig {
         if !valid_service_url(&upstream_base) {
             return Err(AppError::Config("invalid upstream base url"));
         }
-
-        let account_service = parse_account_service(&vars)?;
-        // Remote mode receives key material through pool sync; configured
-        // upstream keys are an in-process-only input there.
-        let upstream_keys = if account_service.is_some() {
-            vars.get(ENV_UPSTREAM_KEYS)
-                .map(|raw| {
-                    raw.split(',')
-                        .map(|part| part.trim().to_owned())
-                        .filter(|part| !part.is_empty())
-                        .collect()
-                })
-                .unwrap_or_default()
-        } else {
-            required_list(&vars, ENV_UPSTREAM_KEYS, "missing upstream keys")?
-        };
-        let admin_keys = required_list(&vars, ENV_ADMIN_KEYS, "missing admin keys")?;
-        let admin_emails = required_list(
-            &vars,
-            ENV_BOOTSTRAP_ADMIN_EMAILS,
-            "missing bootstrap admin emails",
-        )?;
+        let upstream_keys = required_list(&vars, ENV_UPSTREAM_KEYS, "missing upstream keys")?;
+        if upstream_keys.iter().any(|key| !valid_upstream_key(key)) {
+            return Err(AppError::Config("malformed upstream key"));
+        }
 
         let edge_http = HttpConfig::new(edge_bind)
             .map_err(|_| AppError::Config("invalid edge bind address"))?;
         let base_web = WebConfig::new(console_bind, public_base)
             .map_err(|_| AppError::Config("invalid console configuration"))?;
+        let (console_web, auth) = parse_console_auth(&vars, base_web)?;
         let upstream = OpenCodeGoConfig::new(upstream_base, user_agent)
             .map_err(|_| AppError::Config("invalid upstream configuration"))?;
-
-        // `docs/specs/console/01-identity.md` dev-mode rules 2 and 3: dev
-        // auth never activates silently (the email must be non-empty and
-        // well-formed) and never combines with real Clerk config — both
-        // present is a config error and the process fails closed.
-        let dev_email = vars
-            .get(ENV_DEV_AUTH_EMAIL)
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty());
-        let clerk_present = [
-            ENV_CLERK_FRONTEND_API,
-            ENV_CLERK_BACKEND_API,
-            ENV_CLERK_SECRET_KEY,
-            ENV_CLERK_SIGN_IN_URL,
-        ]
-        .iter()
-        .any(|key| vars.get(*key).is_some_and(|value| !value.trim().is_empty()));
-
-        let (console_web, auth) = match (dev_email, clerk_present) {
-            (Some(_), true) => {
-                return Err(AppError::Config("dev auth conflicts with clerk config"));
-            }
-            (Some(email), false) => {
-                let dev = DevAuthConfig::new(email, admin_emails).map_err(|error| match error {
-                    ocp_console_clerk::DevAuthConfigError::InvalidEmail => {
-                        AppError::Config("invalid dev auth email")
-                    }
-                    ocp_console_clerk::DevAuthConfigError::MissingBootstrapAdmin => {
-                        AppError::Config("missing bootstrap admin emails")
-                    }
-                })?;
-                (base_web.with_dev_auth(), ConsoleAuth::Dev(dev))
-            }
-            (None, _) => {
-                let frontend_api =
-                    required(&vars, ENV_CLERK_FRONTEND_API, "missing clerk frontend api")?;
-                let backend_api =
-                    required(&vars, ENV_CLERK_BACKEND_API, "missing clerk backend api")?;
-                let clerk_secret = required(&vars, ENV_CLERK_SECRET_KEY, "missing clerk secret")?;
-                let sign_in_url =
-                    required(&vars, ENV_CLERK_SIGN_IN_URL, "missing clerk sign-in url")?;
-                if !valid_service_url(&frontend_api) || !valid_service_url(&backend_api) {
-                    return Err(AppError::Config("invalid clerk api url"));
-                }
-                if !valid_sign_in_url(&sign_in_url) {
-                    return Err(AppError::Config("invalid clerk sign-in url"));
-                }
-                let console_web = base_web.with_clerk(&frontend_api, &sign_in_url);
-                let clerk = ClerkConfig::new(
-                    frontend_api,
-                    backend_api,
-                    ClerkSecret::new(clerk_secret),
-                    admin_emails,
-                )
-                .map_err(|error| match error {
-                    ocp_console_clerk::ClerkConfigError::InvalidUrl => {
-                        AppError::Config("invalid clerk api url")
-                    }
-                    ocp_console_clerk::ClerkConfigError::MissingBootstrapAdmin => {
-                        AppError::Config("missing bootstrap admin emails")
-                    }
-                })?;
-                (console_web, ConsoleAuth::Clerk(clerk))
-            }
-        };
-        Self::new(
+        Ok(Self {
             edge_http,
             console_web,
             upstream,
             auth,
-            upstream_keys,
-            admin_keys,
-            inject,
-            account_service,
-        )
+            upstream_keys: SecretValues::new(upstream_keys),
+            inject_include_usage: inject,
+        })
     }
 
     /// Returns edge HTTP configuration.
@@ -381,75 +154,211 @@ impl AppConfig {
         self.inject_include_usage
     }
 
-    /// Returns remote-mode account service configuration when present.
-    ///
-    /// Presence selects the three-service composition per
-    /// `docs/specs/core/06-account-service.md`; absence keeps the
-    /// single-binary in-process composition.
-    pub fn account_service(&self) -> Option<&AccountServiceConfig> {
-        self.account_service.as_ref()
-    }
-
     pub(crate) fn upstream_keys(&self) -> &[String] {
         self.upstream_keys.values()
     }
-
-    pub(crate) fn admin_keys(&self) -> &[String] {
-        self.admin_keys.values()
-    }
 }
 
-/// Resolves one pair-specific token with the legacy development fallback.
-///
-/// The fallback preserves the original single-process/split-development
-/// configuration shape. Production deployment documentation and the spec use
-/// the pair-specific variables; no service prefers the legacy value over a
-/// pair-specific one.
-pub(crate) fn service_token_input(
-    vars: &HashMap<String, String>,
-    pair_specific: &str,
-) -> Option<String> {
-    vars.get(pair_specific)
-        .or_else(|| vars.get(ENV_SERVICE_TOKEN))
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
+pub(crate) fn collect<I, K, V>(pairs: I) -> HashMap<String, String>
+where
+    I: IntoIterator<Item = (K, V)>,
+    K: AsRef<str>,
+    V: AsRef<str>,
+{
+    pairs
+        .into_iter()
+        .map(|(key, value)| (key.as_ref().to_owned(), value.as_ref().to_owned()))
+        .collect()
 }
 
-/// Parses the remote-mode pair: both present or both absent, never mixed.
+/// Selects and validates the console identity mode.
 ///
-/// `docs/specs/core/06-account-service.md` inter-service authentication:
-/// the token meets the 32-character minimum (enforced by `ServiceToken`),
-/// and the URL is HTTPS or loopback — plaintext inter-service traffic over a
-/// network is a config error and boot fails closed.
-fn parse_account_service(
+/// `docs/specs/console/01-identity.md` dev-mode rules 2 and 3: dev auth never
+/// activates silently and never combines with real Clerk config. In dev mode
+/// an unset bootstrap admin list defaults to the dev email; Clerk mode
+/// requires the full four-variable set plus at least one bootstrap admin.
+pub(crate) fn parse_console_auth(
     vars: &HashMap<String, String>,
-) -> Result<Option<AccountServiceConfig>, AppError> {
-    let url = vars
-        .get(ENV_ACCOUNT_SERVICE_URL)
+    base_web: WebConfig,
+) -> Result<(WebConfig, ConsoleAuth), AppError> {
+    let dev_email = vars
+        .get(ENV_DEV_AUTH_EMAIL)
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
-    let token = service_token_input(vars, ENV_SERVICE_TOKEN_PROXY);
-    let (url, token) = match (url, token) {
-        (None, None) => return Ok(None),
-        (Some(_), None) => return Err(AppError::Config("missing service token")),
-        (None, Some(_)) => return Err(AppError::Config("missing account service url")),
-        (Some(url), Some(token)) => (url, token),
-    };
-    if !valid_service_url(&url) {
-        return Err(AppError::Config("invalid account service url"));
+    let clerk_present = [
+        ENV_CLERK_FRONTEND_API,
+        ENV_CLERK_BACKEND_API,
+        ENV_CLERK_SECRET_KEY,
+        ENV_CLERK_SIGN_IN_URL,
+    ]
+    .iter()
+    .any(|key| vars.get(*key).is_some_and(|value| !value.trim().is_empty()));
+
+    match (dev_email, clerk_present) {
+        (Some(_), true) => Err(AppError::Config("dev auth conflicts with clerk config")),
+        (Some(email), false) => parse_dev_auth(vars, base_web, email),
+        (None, _) => parse_clerk_auth(vars, base_web),
     }
-    let token = ocp_internal_api::ServiceToken::new(token)
-        .map_err(|_| AppError::Config("service token too short"))?;
-    let interval = match vars.get(ENV_POOL_SYNC_INTERVAL_SECS) {
-        Some(raw) => raw
-            .trim()
-            .parse::<u64>()
-            .ok()
-            .filter(|value| *value >= 1)
-            .ok_or(AppError::Config("invalid pool sync interval"))?,
-        None => DEFAULT_POOL_SYNC_INTERVAL_SECS,
+}
+
+fn parse_dev_auth(
+    vars: &HashMap<String, String>,
+    base_web: WebConfig,
+    email: String,
+) -> Result<(WebConfig, ConsoleAuth), AppError> {
+    let admins = optional_list(
+        vars,
+        ENV_BOOTSTRAP_ADMIN_EMAILS,
+        "missing bootstrap admin emails",
+    )?
+    .unwrap_or_else(|| vec![email.clone()]);
+    let dev = DevAuthConfig::new(email, admins).map_err(|error| match error {
+        ocp_console_clerk::DevAuthConfigError::InvalidEmail => {
+            AppError::Config("invalid dev auth email")
+        }
+        ocp_console_clerk::DevAuthConfigError::MissingBootstrapAdmin => {
+            AppError::Config("missing bootstrap admin emails")
+        }
+    })?;
+    Ok((base_web.with_dev_auth(), ConsoleAuth::Dev(dev)))
+}
+
+fn parse_clerk_auth(
+    vars: &HashMap<String, String>,
+    base_web: WebConfig,
+) -> Result<(WebConfig, ConsoleAuth), AppError> {
+    let frontend_api = required(vars, ENV_CLERK_FRONTEND_API, "missing clerk frontend api")?;
+    let backend_api = required(vars, ENV_CLERK_BACKEND_API, "missing clerk backend api")?;
+    let clerk_secret = required(vars, ENV_CLERK_SECRET_KEY, "missing clerk secret")?;
+    let sign_in_url = required(vars, ENV_CLERK_SIGN_IN_URL, "missing clerk sign-in url")?;
+    if !valid_service_url(&frontend_api) || !valid_service_url(&backend_api) {
+        return Err(AppError::Config("invalid clerk api url"));
+    }
+    if !valid_sign_in_url(&sign_in_url) {
+        return Err(AppError::Config("invalid clerk sign-in url"));
+    }
+    let admins = required_list(
+        vars,
+        ENV_BOOTSTRAP_ADMIN_EMAILS,
+        "missing bootstrap admin emails",
+    )?;
+    let clerk = ClerkConfig::new(
+        frontend_api.clone(),
+        backend_api,
+        ClerkSecret::new(clerk_secret),
+        admins,
+    )
+    .map_err(|error| match error {
+        ocp_console_clerk::ClerkConfigError::InvalidUrl => {
+            AppError::Config("invalid clerk api url")
+        }
+        ocp_console_clerk::ClerkConfigError::MissingBootstrapAdmin => {
+            AppError::Config("missing bootstrap admin emails")
+        }
+    })?;
+    Ok((
+        base_web.with_clerk(&frontend_api, &sign_in_url),
+        ConsoleAuth::Clerk(clerk),
+    ))
+}
+
+/// Parses an optional comma-separated list, rejecting empty entries.
+pub(crate) fn optional_list(
+    vars: &HashMap<String, String>,
+    key: &str,
+    detail: &'static str,
+) -> Result<Option<Vec<String>>, AppError> {
+    let Some(raw) = vars
+        .get(key)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(None);
     };
-    Ok(Some(AccountServiceConfig::new(url, token, interval)))
+    let values: Vec<String> = raw.split(',').map(|part| part.trim().to_owned()).collect();
+    if values.iter().any(String::is_empty) {
+        return Err(AppError::Config(detail));
+    }
+    Ok(Some(values))
+}
+
+/// Parses the required proxy service token (at least 32 characters).
+pub(crate) fn parse_service_token(
+    vars: &HashMap<String, String>,
+) -> Result<ServiceToken, AppError> {
+    let raw = required(vars, ENV_SERVICE_TOKEN_PROXY, "missing service token")?;
+    ServiceToken::new(raw).map_err(|_| AppError::Config("service token too short"))
+}
+
+/// Parses the console service SQLite database path.
+pub(crate) fn parse_db_path(vars: &HashMap<String, String>) -> Result<String, AppError> {
+    let db_path = match vars.get(ENV_ACCOUNT_DB_PATH) {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(AppError::Config("invalid account db path"));
+            }
+            trimmed.to_owned()
+        }
+        None => DEFAULT_ACCOUNT_DB_PATH.to_owned(),
+    };
+    if Path::new(&db_path).is_dir() {
+        return Err(AppError::Config("invalid account db path"));
+    }
+    Ok(db_path)
+}
+
+/// Parses optional boot-seeding upstream keys.
+pub(crate) fn parse_optional_upstream_keys(
+    vars: &HashMap<String, String>,
+) -> Result<Vec<String>, AppError> {
+    let keys =
+        optional_list(vars, ENV_UPSTREAM_KEYS, "malformed upstream key")?.unwrap_or_default();
+    if keys.iter().any(|key| !valid_upstream_key(key)) {
+        return Err(AppError::Config("malformed upstream key"));
+    }
+    Ok(keys)
+}
+
+pub(crate) fn copy_upstream_config(
+    source: &OpenCodeGoConfig,
+) -> Result<OpenCodeGoConfig, AppError> {
+    OpenCodeGoConfig::new(source.base_url().to_owned(), source.user_agent().to_owned())
+        .map_err(|_| AppError::Config("invalid upstream configuration"))
+}
+
+pub(crate) fn copy_web_config(source: &WebConfig) -> Result<WebConfig, AppError> {
+    WebConfig::new(
+        source.bind().to_owned(),
+        source.public_base_url().to_owned(),
+    )
+    .map_err(|_| AppError::Config("invalid console configuration"))
+    .map(|config| {
+        let config = config.with_clerk(source.clerk_frontend_api(), source.sign_in_url());
+        if source.dev_auth() {
+            config.with_dev_auth()
+        } else {
+            config
+        }
+    })
+}
+
+pub(crate) fn copy_dev_config(source: &DevAuthConfig) -> Result<DevAuthConfig, AppError> {
+    DevAuthConfig::new(
+        source.email().to_owned(),
+        source.bootstrap_admin_emails().to_vec(),
+    )
+    .map_err(|_| AppError::Config("invalid dev auth configuration"))
+}
+
+pub(crate) fn copy_clerk_config(source: &ClerkConfig) -> Result<ClerkConfig, AppError> {
+    ClerkConfig::new(
+        source.frontend_api().to_owned(),
+        source.backend_api().to_owned(),
+        ClerkSecret::new(source.secret().expose().to_owned()),
+        source.bootstrap_admin_emails().to_vec(),
+    )
+    .map_err(|_| AppError::Config("invalid clerk configuration"))
 }
 
 impl fmt::Debug for AppConfig {
@@ -460,7 +369,9 @@ impl fmt::Debug for AppConfig {
             .field("console_bind", &self.console_web.bind())
             .field("public_base_url", &self.console_web.public_base_url())
             .field("upstream_base_url", &self.upstream.base_url())
-            .field("user_agent", &self.upstream.user_agent());
+            .field("user_agent", &self.upstream.user_agent())
+            .field("upstream_keys", &self.upstream_keys)
+            .field("inject_include_usage", &self.inject_include_usage);
         match &self.auth {
             ConsoleAuth::Clerk(clerk) => {
                 debug
@@ -476,18 +387,6 @@ impl fmt::Debug for AppConfig {
                     .field("bootstrap_admin_emails", &dev.bootstrap_admin_emails());
             }
         }
-        debug.field(
-            "account_service_mode",
-            if self.account_service.is_some() {
-                &"remote"
-            } else {
-                &"in-process"
-            },
-        );
-        debug
-            .field("upstream_keys", &self.upstream_keys)
-            .field("admin_keys", &self.admin_keys)
-            .field("inject_include_usage", &self.inject_include_usage)
-            .finish()
+        debug.finish()
     }
 }

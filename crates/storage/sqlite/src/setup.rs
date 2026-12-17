@@ -43,6 +43,7 @@ pub(crate) async fn open_file(path: &Path) -> Result<SqliteStorage, StorageError
         create_private_file(path).await?;
     }
     let mut db = build(Sqlite::open(path)).await?;
+    migrate_upstream_keys_free_models(&mut db).await?;
     match schema::preflight(&mut db).await? {
         SchemaState::Ready => Ok(SqliteStorage { db }),
         SchemaState::Fresh => {
@@ -50,6 +51,31 @@ pub(crate) async fn open_file(path: &Path) -> Result<SqliteStorage, StorageError
             Ok(SqliteStorage { db })
         }
     }
+}
+
+async fn migrate_upstream_keys_free_models(db: &mut Db) -> Result<(), StorageError> {
+    let rows = toasty::sql::query("PRAGMA table_info(\"upstream_keys\")")
+        .exec(db)
+        .await
+        .map_err(|_| StorageError::Unavailable)?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let has_column = rows.iter().any(|row| {
+        row.as_record()
+            .and_then(|record| record.as_slice().get(1))
+            .and_then(toasty::stmt::Value::as_str)
+            == Some("free_models_enabled")
+    });
+    if !has_column {
+        toasty::sql::query(
+            "ALTER TABLE upstream_keys ADD COLUMN free_models_enabled BOOLEAN NOT NULL DEFAULT 1",
+        )
+        .exec(db)
+        .await
+        .map_err(|_| StorageError::Unavailable)?;
+    }
+    Ok(())
 }
 
 /// Checks the existing path or reports that it was absent.
@@ -231,5 +257,54 @@ mod tests {
         std::fs::create_dir(temp.path()).expect("create directory");
         assert_unavailable(&temp, "directory").await;
         let _ = std::fs::remove_dir(temp.path());
+    }
+
+    #[tokio::test]
+    async fn migrates_upstream_keys_missing_free_models_enabled() {
+        use ocp_storage_contract::KeyPoolStore;
+
+        let temp = TempDb::new("migrate-free-models");
+        fresh_db(&temp).await;
+        raw_exec(&temp, "DROP TABLE upstream_keys").await;
+        raw_exec(
+            &temp,
+            "CREATE TABLE upstream_keys (
+                id TEXT PRIMARY KEY NOT NULL,
+                secret TEXT NOT NULL,
+                enabled BOOLEAN NOT NULL,
+                created_at_unix INTEGER NOT NULL,
+                last_enabled_at_unix INTEGER NOT NULL,
+                disable_cause TEXT
+            )",
+        )
+        .await;
+        raw_exec(
+            &temp,
+            "CREATE UNIQUE INDEX index_upstream_keys_by_secret ON upstream_keys (secret)",
+        )
+        .await;
+        raw_exec(
+            &temp,
+            "INSERT INTO upstream_keys (id, secret, enabled, created_at_unix, last_enabled_at_unix, disable_cause)
+             VALUES ('legacy-1', 'secret-legacy-1', 1, 1000, 1000, NULL)",
+        )
+        .await;
+
+        let storage = open_file(temp.path())
+            .await
+            .expect("migrates legacy upstream_keys");
+        let keys = storage.list_upstream_keys().await.expect("list");
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].id().as_str(), "legacy-1");
+        assert!(
+            keys[0].free_models_enabled(),
+            "case=legacy-row-defaults-true"
+        );
+
+        // Re-opening after migration is idempotent.
+        let reopened = open_file(temp.path()).await.expect("idempotent reopen");
+        let keys = reopened.list_upstream_keys().await.expect("list reopened");
+        assert_eq!(keys.len(), 1);
+        assert!(keys[0].free_models_enabled(), "case=reopen-still-true");
     }
 }

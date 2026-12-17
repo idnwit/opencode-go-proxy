@@ -428,6 +428,189 @@ fn healthy_meter_does_not_skip_key() {
     assert_eq!(select_key(&mut pool, "s1", 1), "a");
 }
 
+#[test]
+fn allow_rate_limited_fallback_prefers_healthy_key_over_rate_limited_key() {
+    let mut pool = KeyPool::new(keys(&["a", "b"]));
+    pool.update_meters(&KeyId::new("a"), metered(MeterStatus::RateLimited, 0))
+        .expect("meters");
+    for i in 0..4 {
+        let got = pool
+            .select_with_policy(
+                &session(&format!("s{i}")),
+                MeterPolicy::AllowRateLimitedFallback,
+                1,
+            )
+            .expect("select")
+            .key_id()
+            .as_str()
+            .to_owned();
+        assert_eq!(got, "b", "healthy key preferred over rate-limited key");
+    }
+}
+
+#[test]
+fn allow_rate_limited_fallback_uses_active_rate_limited_key_when_all_active_rate_limited() {
+    let mut pool = KeyPool::new(keys(&["a", "b"]));
+    pool.update_meters(&KeyId::new("a"), metered(MeterStatus::RateLimited, 0))
+        .expect("meters");
+    pool.update_meters(&KeyId::new("b"), metered(MeterStatus::RateLimited, 0))
+        .expect("meters");
+    // Strict rejects both.
+    assert_eq!(
+        pool.select_with_policy(&session("strict"), MeterPolicy::Strict, 1)
+            .expect_err("strict exhausted"),
+        KeyPoolError::PoolExhausted
+    );
+    // AllowRateLimitedFallback rotates across Active rate-limited keys.
+    let first = pool
+        .select_with_policy(&session("s1"), MeterPolicy::AllowRateLimitedFallback, 1)
+        .expect("fallback 1")
+        .key_id()
+        .as_str()
+        .to_owned();
+    let second = pool
+        .select_with_policy(&session("s2"), MeterPolicy::AllowRateLimitedFallback, 1)
+        .expect("fallback 2")
+        .key_id()
+        .as_str()
+        .to_owned();
+    assert_eq!(first, "a");
+    assert_eq!(second, "b");
+}
+
+#[test]
+fn allow_rate_limited_fallback_excludes_disabled_and_cooldown_keys() {
+    let mut pool = KeyPool::new(keys(&["a", "b"]));
+    pool.set_enabled(&KeyId::new("a"), false).expect("disable");
+    pool.failover(
+        &session("init"),
+        &KeyId::new("b"),
+        FailureKind::RateLimited,
+        0,
+    )
+    .expect_err("no other active key");
+    assert_eq!(
+        pool.select_with_policy(&session("s1"), MeterPolicy::AllowRateLimitedFallback, 1)
+            .expect_err("disabled and cooldown excluded"),
+        KeyPoolError::PoolExhausted
+    );
+}
+
+#[test]
+fn allow_rate_limited_fallback_keeps_sticky_active_and_rebinds_ineligible() {
+    let mut pool = KeyPool::new(keys(&["a", "b"]));
+    // Bind s1 to "a".
+    let first = pool
+        .select_with_policy(&session("s1"), MeterPolicy::AllowRateLimitedFallback, 0)
+        .expect("initial")
+        .key_id()
+        .as_str()
+        .to_owned();
+    assert_eq!(first, "a");
+    // Mark "a" rate-limited via meter; "a" is still Active, so sticky stays on "a".
+    pool.update_meters(&KeyId::new("a"), metered(MeterStatus::RateLimited, 0))
+        .expect("meters");
+    let sticky = pool
+        .select_with_policy(&session("s1"), MeterPolicy::AllowRateLimitedFallback, 1)
+        .expect("sticky active")
+        .key_id()
+        .as_str()
+        .to_owned();
+    assert_eq!(sticky, "a");
+    // Disable "a": sticky must rebind to "b".
+    pool.set_enabled(&KeyId::new("a"), false).expect("disable");
+    let rebound = pool
+        .select_with_policy(&session("s1"), MeterPolicy::AllowRateLimitedFallback, 2)
+        .expect("rebind")
+        .key_id()
+        .as_str()
+        .to_owned();
+    assert_eq!(rebound, "b");
+}
+
+#[test]
+fn allow_rate_limited_fallback_failover_falls_back_to_active_rate_limited_key() {
+    let mut pool = KeyPool::new(keys(&["a", "b"]));
+    pool.update_meters(&KeyId::new("b"), metered(MeterStatus::RateLimited, 0))
+        .expect("meters");
+    let sel = pool
+        .failover_with_policy(
+            &session("s1"),
+            &KeyId::new("a"),
+            FailureKind::ServerError,
+            MeterPolicy::AllowRateLimitedFallback,
+            1,
+        )
+        .expect("failover fallback");
+    assert_eq!(sel.key_id().as_str(), "b");
+    assert!(sel.failover());
+}
+
+#[test]
+fn free_models_disabled_skips_key_under_fallback_but_not_strict() {
+    let mut pool = KeyPool::new(keys(&["a", "b"]));
+    assert!(
+        pool.status(&KeyId::new("a"), 0)
+            .expect("status")
+            .free_models_enabled()
+    );
+
+    pool.set_free_models_enabled(&KeyId::new("a"), false)
+        .expect("disable free models");
+    assert!(
+        !pool
+            .status(&KeyId::new("a"), 0)
+            .expect("status")
+            .free_models_enabled()
+    );
+
+    // Under AllowRateLimitedFallback, "a" is skipped even though it is Active
+    // and non-rate-limited.
+    let free_pick = pool
+        .select_with_policy(&session("free-1"), MeterPolicy::AllowRateLimitedFallback, 0)
+        .expect("select free");
+    assert_eq!(free_pick.key_id().as_str(), "b");
+
+    // Under Strict (paid models), "a" is still selected normally.
+    let strict_pick = pool
+        .select_with_policy(&session("paid-1"), MeterPolicy::Strict, 0)
+        .expect("select strict");
+    assert_eq!(strict_pick.key_id().as_str(), "a");
+
+    // Disabling free models on the remaining key too exhausts AllowRateLimitedFallback,
+    // even when both keys are Active (and even if rate-limited fallback would otherwise apply),
+    // while Strict still succeeds.
+    pool.set_free_models_enabled(&KeyId::new("b"), false)
+        .expect("disable free models on b");
+    let exhausted = pool
+        .select_with_policy(&session("free-2"), MeterPolicy::AllowRateLimitedFallback, 0)
+        .expect_err("exhausted for free models");
+    assert_eq!(exhausted, KeyPoolError::PoolExhausted);
+
+    let strict_still_ok = pool
+        .select_with_policy(&session("paid-2"), MeterPolicy::Strict, 0)
+        .expect("strict still selects");
+    assert_eq!(strict_still_ok.key_id().as_str(), "b");
+}
+
+#[test]
+fn free_models_disabled_rebinds_sticky_session_under_fallback() {
+    let mut pool = KeyPool::new(keys(&["a", "b"]));
+    let initial = pool
+        .select_with_policy(&session("s1"), MeterPolicy::AllowRateLimitedFallback, 0)
+        .expect("initial");
+    assert_eq!(initial.key_id().as_str(), "a");
+
+    // Toggling free_models_enabled to false on "a" must rebind s1 on the next
+    // AllowRateLimitedFallback selection.
+    pool.set_free_models_enabled(&KeyId::new("a"), false)
+        .expect("disable free models");
+    let rebound = pool
+        .select_with_policy(&session("s1"), MeterPolicy::AllowRateLimitedFallback, 1)
+        .expect("rebind");
+    assert_eq!(rebound.key_id().as_str(), "b");
+}
+
 // ---- Unknown keys and error codes ----
 
 #[test]

@@ -466,3 +466,55 @@ async fn duplicate_team_name_conflicts_without_mutation() {
         "case=rejected-create-stored-nothing"
     );
 }
+
+#[tokio::test]
+async fn delete_team_cascades_memberships_and_rejects_missing() {
+    let storage = util::storage().await;
+    storage.upsert_team(&team("red", 10)).await.expect("team");
+    storage.upsert_team(&team("blue", 20)).await.expect("team");
+    storage
+        .upsert_membership(&membership("red", "alice"))
+        .await
+        .expect("membership");
+    storage
+        .upsert_membership(&membership("red", "bob"))
+        .await
+        .expect("membership");
+    storage
+        .upsert_membership(&membership("blue", "alice"))
+        .await
+        .expect("membership");
+
+    storage
+        .delete_team(&TeamId::new("red"))
+        .await
+        .expect("delete red");
+    assert!(
+        storage
+            .find_team(&TeamId::new("red"))
+            .await
+            .expect("find")
+            .is_none(),
+        "case=team removed"
+    );
+    assert!(
+        storage
+            .memberships_for_team(&TeamId::new("red"))
+            .await
+            .expect("red memberships")
+            .is_empty(),
+        "case=red memberships cascaded"
+    );
+    let alice = storage
+        .memberships_for_member(&UserId::new("alice"))
+        .await
+        .expect("alice memberships");
+    assert_eq!(alice.len(), 1, "case=other team's membership preserved");
+    assert_eq!(alice[0].team_id().as_str(), "blue", "case=blue remains");
+
+    let missing = storage.delete_team(&TeamId::new("red")).await;
+    assert!(
+        matches!(missing, Err(StorageError::NotFound)),
+        "case=missing team not found"
+    );
+}

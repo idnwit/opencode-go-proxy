@@ -3,20 +3,18 @@
 
 use axum::Router;
 use ocp_app::{
-    AppConfig, ENV_ADMIN_KEYS, ENV_BOOTSTRAP_ADMIN_EMAILS, ENV_CONSOLE_BIND, ENV_DEV_AUTH_EMAIL,
-    ENV_EDGE_BIND, ENV_PUBLIC_BASE_URL, ENV_UPSTREAM_BASE_URL, ENV_UPSTREAM_KEYS, build,
+    AppConfig, ENV_BOOTSTRAP_ADMIN_EMAILS, ENV_CONSOLE_BIND, ENV_DEV_AUTH_EMAIL, ENV_EDGE_BIND,
+    ENV_PUBLIC_BASE_URL, ENV_UPSTREAM_BASE_URL, ENV_UPSTREAM_KEYS, ProductionStorage, build,
 };
 
 use crate::e2e::fake::{Behavior, FakeUpstream};
 
-/// Static machine-admin key for the rig; fake material per security rules.
-pub const ADMIN_KEY: &str = "admin-e2e-static-key";
 /// Dev-mode console email; also the bootstrap admin, so the dev member is admin.
 pub const DEV_EMAIL: &str = "dev@example.com";
 
 /// One booted end-to-end rig.
 pub struct Rig {
-    /// Edge (inference + machine admin) base URL.
+    /// Inference edge base URL.
     pub edge: String,
     /// Console base URL.
     pub console: String,
@@ -24,6 +22,7 @@ pub struct Rig {
     pub fake: FakeUpstream,
     /// The deterministic local user id of the dev member.
     pub dev_user_id: String,
+    storage: ProductionStorage,
 }
 
 impl Rig {
@@ -38,7 +37,6 @@ impl Rig {
             (ENV_PUBLIC_BASE_URL, "http://127.0.0.1:8081"),
             (ENV_UPSTREAM_BASE_URL, fake.url()),
             (ENV_UPSTREAM_KEYS, keys.as_str()),
-            (ENV_ADMIN_KEYS, ADMIN_KEY),
             (ENV_BOOTSTRAP_ADMIN_EMAILS, DEV_EMAIL),
             (ENV_DEV_AUTH_EMAIL, DEV_EMAIL),
         ]
@@ -52,6 +50,7 @@ impl Rig {
         )
         .expect("valid e2e config");
         let services = build(&config).await.expect("composition builds");
+        let storage = services.storage().clone();
         let edge = spawn(services.edge().router()).await;
         let console = spawn(services.console_router()).await;
         Self {
@@ -59,11 +58,17 @@ impl Rig {
             console,
             fake,
             dev_user_id: format!("dev-{DEV_EMAIL}"),
+            storage,
         }
     }
 
-    /// Creates a downstream token for the dev member through the machine admin
-    /// API and returns its plaintext.
+    /// Returns the in-memory storage handle for usage assertions.
+    pub fn storage(&self) -> &ProductionStorage {
+        &self.storage
+    }
+
+    /// Creates a downstream token for the dev member through the console UI
+    /// and returns its plaintext.
     pub async fn provision_inference(&self, client: &reqwest::Client) -> String {
         // The dev member exists only after first console contact: dashboard
         // navigation is what lazily provisions the member.
@@ -73,22 +78,19 @@ impl Rig {
             .await
             .expect("dashboard response");
         assert_eq!(page.status(), 200, "case=dashboard provisions dev member");
-        self.set_quota(client, r#"{"tokens.total": 1000000000}"#)
-            .await;
+        self.set_quota(client, 1_000_000_000).await;
         create_token(client, &self.console).await
     }
 
-    /// Replaces the dev member's private quota policy through the machine
-    /// admin API.
-    pub async fn set_quota(&self, client: &reqwest::Client, policy_json: &str) {
+    /// Replaces the dev member's private token quota through the console
+    /// htmx quota form.
+    pub async fn set_quota(&self, client: &reqwest::Client, tokens_total: u64) {
         let response = client
-            .put(format!(
-                "{}/admin/users/{}/quota",
-                self.edge, self.dev_user_id
+            .post(format!(
+                "{}/admin/members/{}/quota",
+                self.console, self.dev_user_id
             ))
-            .header("authorization", format!("Bearer {ADMIN_KEY}"))
-            .header("content-type", "application/json")
-            .body(format!(r#"{{"policy":{policy_json}}}"#))
+            .form(&[("tokens_total", tokens_total.to_string())])
             .send()
             .await
             .expect("quota response");

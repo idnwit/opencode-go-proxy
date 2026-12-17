@@ -21,46 +21,51 @@ Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions endpoints.
   forwarding — metering never touches the stream.
 - **Console**: server-rendered dark UI (Clerk sign-in or dev mode) — member
   dashboard, token self-service, request history; admin members, teams, key
-  pool, fleet usage.
-- **Three services**: the inference proxy is a thin routing edge; the account
-  service owns all state; the console is a thin web client.
+  pool, fleet usage through htmx routes under `/admin/*`.
+- **Two services**: the inference proxy is a thin routing edge; the console
+  service combines the htmx web UI, account core, and durable SQLite storage.
+  The only service API is `/proxy/*`.
 
 ```mermaid
 flowchart LR
     Agent[Coding agent] --> Proxy[opencode-go-proxy]
-    Proxy -->|validate / report / sync| Account[opencode-go-account]
-    Console[opencode-go-console] -->|internal console endpoints| Account
+    Proxy -->|/proxy validate / report / sync| Console[opencode-go-console]
+    Browser[Browser] -->|htmx UI and /admin/*| Console
+    Console --> DB[(SQLite /data/account.sqlite)]
     Proxy --> Upstream[opencode-go upstream]
 ```
 
 ## Quickstart with Docker
 
-Images publish to `ghcr.io/idnwit/ocp-{proxy,account,console}` on release.
+Images publish to `ghcr.io/idnwit/ocp-{proxy,console}` on release.
 
 ```sh
-# 1. account service — owns all state in durable SQLite under /data
-docker run -d --name ocp-account -p 8082:8082 \
-  -v ocp-account-data:/data \
+# Local quickstart: both containers share loopback networking so the proxy can
+# reach the console over http://127.0.0.1:8081. Outside loopback, inter-service
+# traffic requires HTTPS; set OCP_CONSOLE_SERVICE_URL=https://... there.
+
+# 1. console service — htmx UI, account core, durable SQLite under /data
+docker run -d --name ocp-console --network host \
+  -e OCP_CONSOLE_BIND=127.0.0.1:8081 \
+  -v ocp-console-data:/data \
   -e OCP_SERVICE_TOKEN_PROXY=$(openssl rand -hex 24) \
-  -e OCP_SERVICE_TOKEN_CONSOLE=$(openssl rand -hex 24) \
-  -e OCP_ADMIN_KEYS=$(openssl rand -hex 16) \
   -e OCP_UPSTREAM_KEYS=oc_sk_your-real-key-here \
-  ghcr.io/idnwit/ocp-account:latest
-
-# 2. inference proxy — no key material in its config; keys arrive via sync
-docker run -d --name ocp-proxy -p 8080:8080 \
-  -e OCP_ACCOUNT_SERVICE_URL=http://account-host:8082 \
-  -e OCP_SERVICE_TOKEN_PROXY=<same as above> \
-  ghcr.io/idnwit/ocp-proxy:latest
-
-# 3. console — member UI; dev auth signs you in without Clerk
-docker run -d --name ocp-console -p 8081:8081 \
-  -e OCP_ACCOUNT_SERVICE_URL=http://account-host:8082 \
-  -e OCP_SERVICE_TOKEN_CONSOLE=<same as above> \
-  -e OCP_BOOTSTRAP_ADMIN_EMAILS=you@example.com \
   -e OCP_DEV_AUTH_EMAIL=you@example.com \
   ghcr.io/idnwit/ocp-console:latest
+
+# 2. inference proxy — no key material in its config; keys arrive via sync
+docker run -d --name ocp-proxy --network host \
+  -e OCP_EDGE_BIND=127.0.0.1:8080 \
+  -e OCP_CONSOLE_SERVICE_URL=http://127.0.0.1:8081 \
+  -e OCP_SERVICE_TOKEN_PROXY=<same as above> \
+  ghcr.io/idnwit/ocp-proxy:latest
 ```
+
+`--network host` is the local-development setup (Linux, or Docker Desktop with
+host networking enabled). The console container needs the `/data` volume and
+`OCP_SERVICE_TOKEN_PROXY`; dev mode defaults bootstrap admins to the dev email.
+The images bind `0.0.0.0` by default so port publishing works when you set an
+HTTPS console URL or run behind a TLS proxy.
 
 Open `http://localhost:8081`, create a downstream token on the Tokens page,
 then point your agent at the proxy:
@@ -73,27 +78,27 @@ claude -p "hello"
 
 ## Quickstart with binaries
 
-Download `opencode-go-{proxy,account,console}-v*-x86_64-unknown-linux-musl.tar.gz`
+Download `opencode-go-{proxy,console}-v*-x86_64-unknown-linux-musl.tar.gz`
 from the [releases page](https://github.com/idnwit/opencode-go-proxy/releases),
-extract, and run the three binaries with the same environment variables as
-above. Default binds: proxy `127.0.0.1:8080`, console `127.0.0.1:8081`,
-account `127.0.0.1:8082`.
+extract, and run the two binaries with the same environment variables as
+above. Default binds: proxy `127.0.0.1:8080`, console `127.0.0.1:8081`.
 
 ## Configuration
 
-### Account service
+### Console service
 
 | Variable | Required | Meaning |
 |---|---|---|
-| `OCP_SERVICE_TOKEN_PROXY` | yes | bearer token authorizing the proxy pair (≥32 chars) |
-| `OCP_SERVICE_TOKEN_CONSOLE` | yes | bearer token authorizing the console pair (≥32 chars) |
-| `OCP_ADMIN_KEYS` | yes | comma-separated machine admin keys (≥16 chars each) |
+| `OCP_SERVICE_TOKEN_PROXY` | yes | bearer token authorizing the proxy `/proxy/*` API (≥32 chars) |
 | `OCP_UPSTREAM_KEYS` | no | comma-separated upstream key material, atomic positional `boot-key-N` boot seeding; conflicts fail closed, removal leaves stored keys |
-| `OCP_ACCOUNT_BIND` | no | listen address, default `127.0.0.1:8082` |
 | `OCP_ACCOUNT_DB_PATH` | no | SQLite path; default `ocp-account.sqlite`, image uses `/data/account.sqlite` |
-| `OCP_BOOTSTRAP_ADMIN_EMAILS` | recommended | comma-separated emails granted admin at provisioning |
+| `OCP_CONSOLE_BIND` | no | listen address, default `127.0.0.1:8081` |
+| `OCP_PUBLIC_BASE_URL` | no | public console origin for redirects, default `http://127.0.0.1:8081` |
+| `OCP_BOOTSTRAP_ADMIN_EMAILS` | Clerk mode | comma-separated emails granted admin at provisioning; required in Clerk mode, defaults to the dev email when unset in dev mode |
+| `OCP_CLERK_FRONTEND_API` / `OCP_CLERK_BACKEND_API` / `OCP_CLERK_SECRET_KEY` / `OCP_CLERK_SIGN_IN_URL` | Clerk mode | all four required together in Clerk mode |
+| `OCP_DEV_AUTH_EMAIL` | dev only | bypass Clerk, sign in as this email; combining it with any Clerk variable fails closed. Never set in production |
 
-The account image declares `VOLUME /data`; attach a volume to keep state across container replacement.
+The console image declares `VOLUME /data`; attach a volume to keep state across container replacement.
 Accounts, tokens, quotas, teams, memberships, usage records, and key metadata survive restarts.
 New SQLite files are created mode `0600`; existing files with group/other permissions fail closed on Unix.
 
@@ -101,40 +106,31 @@ New SQLite files are created mode `0600`; existing files with group/other permis
 
 | Variable | Required | Meaning |
 |---|---|---|
-| `OCP_ACCOUNT_SERVICE_URL` | yes | account service base URL |
-| `OCP_SERVICE_TOKEN_PROXY` | yes | must match the account service |
+| `OCP_CONSOLE_SERVICE_URL` | no | console service base URL, default `http://127.0.0.1:8081`; HTTPS or loopback HTTP, `/proxy/*` appended |
+| `OCP_SERVICE_TOKEN_PROXY` | yes | only required service secret (≥32 chars); must match the console service |
 | `OCP_UPSTREAM_BASE_URL` | no | upstream provider base URL override |
+| `OCP_USER_AGENT` | no | upstream user-agent prefix, default `opencode-go-proxy/0.1` |
 | `OCP_EDGE_BIND` | no | listen address, default `127.0.0.1:8080` |
 | `OCP_POOL_SYNC_INTERVAL_SECS` | no | pool sync interval, default 10 |
 | `OCP_METER_POLL_INTERVAL_SECS` | no | upstream meter poll interval, default 60 |
 | `OCP_INJECT_INCLUDE_USAGE` | no | inject `stream_options.include_usage` on chat completions, default true |
-
-### Console
-
-| Variable | Required | Meaning |
-|---|---|---|
-| `OCP_ACCOUNT_SERVICE_URL` | yes | account service base URL |
-| `OCP_SERVICE_TOKEN_CONSOLE` | yes | must match the account service |
-| `OCP_BOOTSTRAP_ADMIN_EMAILS` | yes | same list as the account service |
-| `OCP_CLERK_FRONTEND_API` / `OCP_CLERK_BACKEND_API` / `OCP_CLERK_SECRET_KEY` / `OCP_CLERK_SIGN_IN_URL` | production | Clerk sign-in configuration |
-| `OCP_DEV_AUTH_EMAIL` | dev only | bypass Clerk, sign in as this email; combining it with Clerk config fails closed. Never set in production |
-| `OCP_CONSOLE_BIND` | no | listen address, default `127.0.0.1:8081` |
 
 ## Roadmap
 
 | Step | Scope | Status |
 |---|---|---|
 | R0 | Rules and architecture skeleton | done |
-| R1 | Core specs (downstream, key pool, accounts, metering, admin) | done |
+| R1 | Core specs (downstream, key pool, accounts, metering) | done |
 | R2 | Key pool and pass-through core | done — byte-identical streaming, failover, sticky sessions |
 | R3 | Metering and usage records | done — exact cost extraction, micro-USD |
-| R4 | Admin API and quota enforcement | done — multi-dimensional virtual quota |
+| R4 | Quota enforcement | done — multi-dimensional virtual quota |
 | R5 | Console (Clerk/dev auth, tokens, usage, teams, key pool UI) | done — incl. runtime key management |
 | R6 | End-to-end proof | done — harness plus real Claude Code, Codex, and Pi clients |
-| R7 | Three-service split | done — proxy, account, console binaries |
-| R8 | Thin console completion | done — admin mutations and key-pool view over internal endpoints |
+| R7 | Service split | done — later consolidated into two services |
+| R8 | Thin console completion | done — admin mutations and key-pool view via htmx |
 | R9 | Durable storage adapter | done — SQLite landed; retention and schema migration TBD |
 | R10 | Hardening | planned — bounded report queue, audit log, meter concurrency |
+| R11 | Console/account merge | in progress — two-service runtime, `/proxy/*` API, htmx-only admin UI |
 
 ## Development
 

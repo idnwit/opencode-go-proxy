@@ -8,8 +8,8 @@ pub(crate) fn valid_bind(value: &str) -> bool {
     value.parse::<std::net::SocketAddr>().is_ok()
 }
 
-/// Mirrors the admin boundary's upstream-key shape so boot-time config rejects
-/// exactly the credentials the machine-admin API would reject later.
+/// Accepts exactly the upstream-key credentials the pool store and pool page
+/// admit.
 pub(crate) fn valid_upstream_key(secret: &str) -> bool {
     secret.strip_prefix("oc_sk_").is_some_and(|body| {
         body.len() >= 16

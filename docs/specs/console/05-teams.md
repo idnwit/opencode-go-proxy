@@ -16,6 +16,7 @@ Abstract: A team is a configuration convenience: the admin configures one quota 
 2. A membership is unique per (team, user) pair.
 3. Team names are unique, 1–64 characters, enforced atomically by storage upserts.
 4. Editing a team's policy changes the allocation of every member at once — that is the point of teams.
+5. A team policy is a full `02-quota.md` policy, not token-only: cost caps (`cost.total`) are the preferred primary quota, with optional token caps (`tokens.total`) as hard ceilings. A blank field leaves that dimension absent from the policy; a policy with both fields blank has no finite allocation.
 
 ## Effective limit
 
@@ -40,9 +41,11 @@ effective(user, dim) = private_policy(user)[dim] + Σ team_policy[dim] over memb
 
 ## Team management UI
 
-1. Teams list: name, member count, per-member allocation summary, aggregate member usage this month — informational only.
-2. Team detail: one policy editor for the team's per-member allocation, member list with add/remove only — bare membership, no per-member overrides in v1. `TBD: per-member override inside a team`
-3. Only admins manage teams.
+1. Teams list: name, member count, per-member allocation summary (cost and token caps), aggregate member usage this month in both tokens and estimated cost — informational only. Empty list includes a create action.
+2. Team detail: one quota editor for the team's editable name and per-member allocation — dollar cost cap input first, optional token cap second, prefilled from the current policy — plus member list with add/remove only. Members are picked from the real member roster by display name and email; raw internal user ids are never requested from operators. Bare membership only, no per-member overrides in v1. `TBD: per-member override inside a team`
+3. Teams can be deleted from the team detail; deletion cascades memberships and requires confirmation.
+4. Create and edit forms validate server-side and show inline errors; invalid numbers never silently become an unlimited or empty policy.
+5. Only admins manage teams.
 
 ## Invariants
 

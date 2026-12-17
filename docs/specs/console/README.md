@@ -1,12 +1,12 @@
 # Console specs
 
-Console specs compose `../core/` contracts. They own the operator-facing web console behavior: identity, quota, member token self-service, and usage visibility.
+Console specs compose `../core/` contracts. They own the operator-facing console service behavior: identity, quota, member token self-service, usage visibility, teams, and the key pool page.
 
-The console is a thin client of the account service (`../core/06-account-service.md`); it holds no business state and never reaches storage or the upstream provider directly. Machine-facing operator behavior stays in `../core/05-admin-api.md`.
+The console service (`../core/06-account-service.md`) combines the server-rendered htmx UI with the account core and durable SQLite storage. UI handlers call account core use cases in process; the service exposes only the htmx UI routes, including `/admin/*`, and the proxy-facing `/proxy/*` API.
 
 ## Reading order
 
-1. `01-identity.md` — sign-in, session verification, roles, provisioning
+1. `01-identity.md` — sign-in, session verification, roles, in-process provisioning
 2. `02-quota.md` — per-member quota model and enforcement
 3. `03-member-tokens.md` — self-service downstream token lifecycle
 4. `04-usage-views.md` — what members and admins can see

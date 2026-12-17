@@ -12,12 +12,13 @@
 //! no-locks rule, documented in the crate README. The upgrade path is a
 //! key-pool owner task answering bounded-channel selection messages.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use ocp_edge_api::{DownstreamHeader, ErrorCode, InferenceHandler, InferenceRequest, ProxyError};
 use ocp_kernel_keypool::{
-    FailureKind, KeyId, KeyPool, KeyPoolError, KeySelection, KeyStatus, SessionId, UpstreamMeters,
+    FailureKind, KeyId, KeyPool, KeyPoolError, KeySelection, KeyStatus, MeterPolicy, SessionId,
+    UpstreamMeters,
 };
 use ocp_kernel_quota::ModelId;
 use ocp_pipeline_core::ProtocolFamily;
@@ -47,7 +48,7 @@ const UNKNOWN_MODEL: &str = "unknown";
 /// verdicts arrive through the [`ValidatePort`] seam and upstream key
 /// material through the [`KeyMaterialPort`] seam, so the same forwarder runs
 /// in-process (local adapters over storage) or storageless (remote adapters
-/// over the account service internal API).
+/// over the console service `/proxy/` API).
 pub struct Forwarder<U, V, K>
 where
     U: UpstreamClient,
@@ -58,6 +59,7 @@ where
     validator: V,
     key_material: K,
     keypool: Mutex<KeyPool>,
+    free_models: RwLock<HashSet<String>>,
     rewrite_config: IngressRewriteConfig,
     pub(crate) clock: ClockFn,
     pub(crate) ids: IdGenFn,
@@ -121,6 +123,7 @@ where
             validator,
             key_material,
             keypool: Mutex::new(keypool),
+            free_models: RwLock::new(HashSet::new()),
             rewrite_config,
             clock,
             ids,
@@ -151,7 +154,7 @@ where
         self.keypool.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Returns one runtime key status for composition-root admin wiring.
+    /// Returns one runtime key status for composition-root pool wiring.
     ///
     /// The guard is synchronous and never crosses an await point, preserving
     /// the single-owner mutation rules documented for the forwarding pool.
@@ -168,6 +171,15 @@ where
     /// while the pool never applied it would violate the invariant).
     pub fn set_pool_enabled(&self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError> {
         self.pool().set_enabled(key, enabled)
+    }
+
+    /// Propagates operator-controlled free-model eligibility to the live pool.
+    pub fn set_pool_free_models_enabled(
+        &self,
+        key: &KeyId,
+        enabled: bool,
+    ) -> Result<(), KeyPoolError> {
+        self.pool().set_free_models_enabled(key, enabled)
     }
 
     /// Adds one key to the live pool in the active state.
@@ -207,6 +219,28 @@ where
     /// Returns operator-visible status for every key in the live pool.
     pub fn pool_statuses(&self, now: u64) -> Vec<KeyStatus> {
         self.pool().statuses(now)
+    }
+
+    pub(crate) fn meter_policy_for_model(&self, model: Option<&str>) -> MeterPolicy {
+        let Some(model) = model else {
+            return MeterPolicy::Strict;
+        };
+        let guard = self
+            .free_models
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        if guard.contains(model) {
+            MeterPolicy::AllowRateLimitedFallback
+        } else {
+            MeterPolicy::Strict
+        }
+    }
+
+    pub(crate) fn update_free_models(&self, models: HashSet<String>) {
+        *self
+            .free_models
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = models;
     }
 
     fn facts(
@@ -249,10 +283,11 @@ where
     pub(crate) fn select_key(
         &self,
         session: &SessionId,
+        policy: MeterPolicy,
         now: u64,
     ) -> Result<KeySelection, ProxyError> {
         self.pool()
-            .select(session, now)
+            .select_with_policy(session, policy, now)
             .map_err(|error| map_pool_error(&error))
     }
 
@@ -261,10 +296,14 @@ where
         session: &SessionId,
         selection: &KeySelection,
         kind: FailureKind,
+        policy: MeterPolicy,
         now: u64,
     ) -> Option<KeySelection> {
         let failed = selection.key_id().clone();
-        match self.pool().failover(session, &failed, kind, now) {
+        match self
+            .pool()
+            .failover_with_policy(session, &failed, kind, policy, now)
+        {
             Ok(next) => Some(next),
             Err(error) => {
                 tracing::info!(code = error.code(), "failover exhausted the key pool");
@@ -320,8 +359,8 @@ where
             .to_owned();
 
         // Authentication and the quota verdict are one port call:
-        // in-process composition enforces against storage, the three-service
-        // composition against `POST /internal/auth/validate`. Both fail
+        // in-process composition enforces against storage, the two-service
+        // composition against `POST /proxy/auth/validate`. Both fail
         // closed per docs/specs/core/06-account-service.md rule 5.
         let validated = self
             .validator

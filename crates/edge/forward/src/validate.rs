@@ -1,8 +1,8 @@
 //! The validation port: start-of-request authentication plus quota verdict.
 //!
 //! `docs/specs/core/06-account-service.md` splits the system so the proxy
-//! validates callers either in-process (single-binary composition) or through
-//! `POST /internal/auth/validate` (three-service composition). The forwarder
+//! validates callers either in-process (single-process composition) or
+//! through `POST /proxy/auth/validate` (two-service composition). The forwarder
 //! consumes exactly this port and never knows which mode serves it; the
 //! composition root picks the adapter. Both adapters must implement the same
 //! fail-closed semantics: unknown or disabled keys reject `401`, exhausted
@@ -121,7 +121,7 @@ where
 pub enum ValidateMode<L, R> {
     /// In-process validation against local storage.
     Local(L),
-    /// Validation through the account service internal API.
+    /// Validation through the console service `/proxy/` API.
     Remote(R),
 }
 

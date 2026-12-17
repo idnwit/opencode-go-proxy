@@ -27,7 +27,7 @@ use std::future::Future;
 use ocp_kernel_accounts::{DownstreamToken, PlaintextToken, Role, UserId};
 
 pub use admin::{AdminFleetView, AdminMemberRow, AdminMemberView, FleetMemberRow};
-pub use admin_teams::{AdminTeamRow, AdminTeamView, TeamMemberRow};
+pub use admin_teams::{AdminTeamRow, AdminTeamView, TeamCandidateRow, TeamMemberRow};
 pub use dashboard::{DashboardView, DaySeriesRow, ModelRow, QuotaSourceRow, QuotaSummary, Totals};
 pub use period::Period;
 pub use pool::{
@@ -72,8 +72,8 @@ impl ConsoleIdentity {
     /// Attaches the verified Clerk organization-role claim when present.
     ///
     /// Like the email, this value is never request input: it is copied only
-    /// from a signature-verified JWT so the account service can re-resolve
-    /// privilege server-side in the split deployment.
+    /// from a signature-verified JWT so the in-process provisioning path can
+    /// re-resolve privilege server-side.
     pub fn with_org_role(mut self, org_role: Option<String>) -> Self {
         self.org_role = org_role.filter(|role| !role.is_empty());
         self
