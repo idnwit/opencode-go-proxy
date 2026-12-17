@@ -1,0 +1,29 @@
+//! Typed design-system components shared by console pages.
+//!
+//! Names and markup contracts follow `.generated/console-design/DESIGN.md`.
+//! Every template is a sycamore `view!` macro rendered through
+//! [`crate::ssr::render`]; no component injects dynamic data as raw HTML.
+
+mod data;
+mod modal;
+mod primitives;
+mod requests;
+
+pub(crate) use data::{MeterTone, MiniMeter, RankList};
+pub(crate) use modal::Modal;
+pub(crate) use primitives::{EmptyState, PeriodPills, PillTone, StatCard, StatusPill, dim_note};
+pub(crate) use requests::{RequestRowView, RequestStatusPill, RequestTable};
+
+use sycamore::prelude::*;
+use sycamore::web::{BoolAttribute, SetAttribute};
+
+/// Builds an attribute bag containing one bare boolean attribute.
+///
+/// The design-system markup uses valueless markers such as
+/// `data-close-dialog`; `view!` hyphenated props always emit `name="value"`,
+/// so these are spread onto the element as boolean attributes instead.
+pub(crate) fn bare_marker(name: &'static str) -> Attributes {
+    let mut attrs = Attributes::new();
+    attrs.set_attribute(name, BoolAttribute::from(true));
+    attrs
+}

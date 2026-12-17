@@ -3,8 +3,11 @@
 
 use ocp_console_usecases::{AdminMemberView, RequestRow};
 use ocp_kernel_quota::QuotaBound;
+use sycamore::prelude::*;
 
-use crate::escape::esc;
+use crate::components::{
+    EmptyState, MeterTone, MiniMeter, PillTone, RequestTable, StatCard, StatusPill,
+};
 use crate::fmt;
 use crate::pages::dashboard::dimension_label;
 
@@ -35,78 +38,114 @@ pub(crate) fn compact_policy(policy: &ocp_kernel_quota::QuotaPolicy) -> String {
     }
 }
 
+fn member_meter(percent: u8, label: String) -> View {
+    let percent_text = format!("{percent}%");
+    let gauge = view! {
+        MiniMeter(
+            percent=percent,
+            percent_text=percent_text,
+            label=label,
+            tone=MeterTone::from_percent(percent)
+        )
+    };
+    view! {
+        div(class="month-usage") { (gauge) }
+    }
+}
+
 /// Renders the members list with real roster rows.
-pub(crate) fn render_list(rows: &[ocp_console_usecases::AdminMemberRow]) -> String {
-    let mut body = String::new();
-    for row in rows {
-        let percent = row.progress.percent;
-        let meter = mini_meter(
-            percent,
-            &format!(
+pub(crate) fn render_list(rows: &[ocp_console_usecases::AdminMemberRow]) -> View {
+    let body: View = if rows.is_empty() {
+        let empty = view! {
+            EmptyState(
+                message="No members yet. Members appear here after their first sign-in."
+            )
+        };
+        view! {
+            tr {
+                td(colspan="6") { (empty) }
+            }
+        }
+    } else {
+        let mut rendered = Vec::with_capacity(rows.len());
+        for row in rows {
+            let percent = row.progress.percent;
+            let label = format!(
                 "{} / {} tokens",
                 fmt::tokens(row.progress.used),
                 row.progress
                     .limit
                     .map(fmt::tokens)
                     .unwrap_or_else(|| "∞".to_owned())
-            ),
-        );
-        let role_pill = match row.role {
-            ocp_kernel_accounts::Role::Admin => r#"<span class="pill pill-info">admin</span>"#,
-            ocp_kernel_accounts::Role::Member => r#"<span class="pill pill-dim">member</span>"#,
-        };
-        let private = row
-            .private_policy
-            .as_ref()
-            .map(compact_policy)
-            .unwrap_or_else(|| r#"<span class="mono dim">none</span>"#.to_owned());
-        let teams = if row.teams.is_empty() {
-            r#"<span class="mono dim">—</span>"#.to_owned()
-        } else {
-            format!(
-                r#"<span class="mono">{}</span>"#,
-                esc(&row.teams.join(" · "))
-            )
-        };
-        let user = esc(row.user_id.as_str());
-        body.push_str(&format!(
-            r#"<tr>
-  <td class="member-cell"><strong>{}</strong><span>{}</span></td><td>{role_pill}</td><td>{private}</td><td>{teams}</td><td>{meter}</td><td><a href="/admin/members/{user}" hx-get="/admin/members/{user}" hx-target="main">view</a></td>
-</tr>"#,
-            esc(&row.display_name),
-            esc(&row.email),
-        ));
-    }
-    if rows.is_empty() {
-        body = r#"<tr><td colspan="6"><div class="empty-state"><p>No members yet. Members appear here after their first sign-in.</p></div></td></tr>"#.to_owned();
-    }
-    let content = format!(
-        r##"    <header class="title-row">
-      <h1>Members</h1>
-    </header>
-    <section class="panel table-panel">
-      <div class="table-scroll"><table class="data-table">
-        <thead><tr><th>Member</th><th>Role</th><th>Private quota</th><th>Teams quota</th><th>This month</th><th>Actions</th></tr></thead>
-        <tbody>{body}</tbody>
-      </table></div>
-    </section>"##
-    );
-    crate::shell::main_column(&content)
-}
-
-/// Renders the mini-meter cell used in member listings.
-pub(crate) fn mini_meter(percent: u8, label: &str) -> String {
-    let class = if percent >= 100 {
-        "err"
-    } else if percent >= 80 {
-        "warn"
-    } else {
-        "ok"
+            );
+            let meter = member_meter(percent, label);
+            let role_pill = match row.role {
+                ocp_kernel_accounts::Role::Admin => {
+                    view! { StatusPill(tone=PillTone::Info, label="admin") }
+                }
+                ocp_kernel_accounts::Role::Member => {
+                    view! { StatusPill(tone=PillTone::Dim, label="member") }
+                }
+            };
+            let private = match row.private_policy.as_ref() {
+                Some(policy) => {
+                    let text = compact_policy(policy);
+                    view! { (text) }
+                }
+                None => view! { span(class="mono dim") { "none" } },
+            };
+            let teams = if row.teams.is_empty() {
+                view! { span(class="mono dim") { "—" } }
+            } else {
+                let joined = row.teams.join(" · ");
+                view! { span(class="mono") { (joined) } }
+            };
+            let display_name = row.display_name.clone();
+            let email = row.email.clone();
+            let user_id = row.user_id.as_str().to_owned();
+            let href = format!("/admin/members/{user_id}");
+            let hx_get = href.clone();
+            rendered.push(view! {
+                tr {
+                    td(class="member-cell") {
+                        strong { (display_name) }
+                        span { (email) }
+                    }
+                    td { (role_pill) }
+                    td { (private) }
+                    td { (teams) }
+                    td { (meter) }
+                    td {
+                        a(href=href, "hx-get"=hx_get, "hx-target"="main") { "view" }
+                    }
+                }
+            });
+        }
+        View::from(rendered)
     };
-    format!(
-        r#"<div class="month-usage"><div class="month-top"><div class="mini-meter {class}"><span style="width:{percent}%"></span></div><span class="month-percent">{percent}%</span></div><div class="month-tokens">{}</div></div>"#,
-        esc(label),
-    )
+    let content = view! {
+        header(class="title-row") {
+            h1 { "Members" }
+        }
+        section(class="panel table-panel") {
+            div(class="table-scroll") {
+                table(class="data-table") {
+                    thead {
+                        tr {
+                            th { "Member" }
+                            th { "Role" }
+                            th { "Private quota" }
+                            th { "Teams quota" }
+                            th { "This month" }
+                            th { "Actions" }
+                        }
+                    }
+                    tbody { (body) }
+                }
+            }
+        }
+    };
+    crate::shell::main_column(content)
 }
 
 fn policy_summary(view: &AdminMemberView) -> String {
@@ -125,14 +164,18 @@ fn policy_summary(view: &AdminMemberView) -> String {
     }
 }
 
-/// Renders the member drill-down (`L4 detail` layout).
-pub(crate) fn render_detail(
-    view: &AdminMemberView,
-    recent: &[RequestRow],
-    now_unix: u64,
-) -> String {
-    let percent = view.total.percent;
-    let mut source_rows = String::new();
+fn source_rows(view: &AdminMemberView) -> View {
+    if view.sources.is_empty() {
+        let empty = view! {
+            EmptyState(message="No quota sources — this member is fully blocked.")
+        };
+        return view! {
+            tr {
+                td(colspan="3") { (empty) }
+            }
+        };
+    }
+    let mut rows = Vec::with_capacity(view.sources.len());
     for (label, policy) in &view.sources {
         let mut parts = Vec::new();
         for (dimension, bound) in policy.iter() {
@@ -142,121 +185,207 @@ pub(crate) fn render_detail(
             };
             parts.push(format!("{} {}", dimension_label(dimension), amount));
         }
-        source_rows.push_str(&format!(
-            r#"<tr>
-  <td class="member-cell"><strong>{}</strong></td>
-  <td class="mono">{}</td>
-  <td class="dim" style="font-size:var(--text-sm)">face-value allocation</td>
-</tr>"#,
-            esc(label),
-            esc(&parts.join(" · ")),
-        ));
+        let label = label.clone();
+        let summary = parts.join(" · ");
+        rows.push(view! {
+            tr {
+                td(class="member-cell") { strong { (label) } }
+                td(class="mono") { (summary) }
+                td(class="dim", style="font-size:var(--text-sm)") { "face-value allocation" }
+            }
+        });
     }
-    if view.sources.is_empty() {
-        source_rows = r#"<tr><td colspan="3"><div class="empty-state"><p>No quota sources — this member is fully blocked.</p></div></td></tr>"#.to_owned();
+    View::from(rows)
+}
+
+fn token_rows(view: &AdminMemberView) -> View {
+    if view.tokens.is_empty() {
+        let empty = view! {
+            EmptyState(message="No tokens yet — members create their own tokens.")
+        };
+        return view! {
+            tr {
+                td(colspan="4") { (empty) }
+            }
+        };
     }
-    let mut request_rows = String::new();
-    for row in recent {
-        request_rows.push_str(&crate::pages::requests::row_html(row));
-    }
-    if recent.is_empty() {
-        request_rows = r#"<tr><td colspan="7"><div class="empty-state"><p>No requests this month.</p></div></td></tr>"#.to_owned();
-    }
-    let used = view.total.used;
-    let mut token_rows = String::new();
+    let mut rows = Vec::with_capacity(view.tokens.len());
     for token in &view.tokens {
+        let name = token.name.clone();
+        let masked = token.masked.clone();
         let status = if token.active {
-            r#"<span class="pill pill-ok">active</span>"#
+            view! { StatusPill(tone=PillTone::Ok, label="active") }
         } else {
-            r#"<span class="pill pill-dim">revoked</span>"#
+            view! { StatusPill(tone=PillTone::Dim, label="revoked") }
         };
         let action = if token.active {
-            format!(
-                r#"<button class="btn btn-ghost" type="button" hx-delete="/admin/members/{}/tokens/{}" hx-target="main" hx-confirm="Revoke token {}?">revoke</button>"#,
-                esc(view.user_id.as_str()),
-                esc(token.id.as_str()),
-                esc(&token.name),
-            )
+            let url = format!(
+                "/admin/members/{}/tokens/{}",
+                view.user_id.as_str(),
+                token.id.as_str()
+            );
+            let confirm = format!("Revoke token {}?", token.name);
+            view! {
+                button(
+                    class="btn btn-ghost",
+                    r#type="button",
+                    "hx-delete"=url,
+                    "hx-target"="main",
+                    "hx-confirm"=confirm
+                ) { "revoke" }
+            }
         } else {
-            r#"<span class="mono dim">—</span>"#.to_owned()
+            view! { span(class="mono dim") { "—" } }
         };
-        token_rows.push_str(&format!(
-            r#"<tr><td>{}</td><td class="mono">{}</td><td>{status}</td><td>{action}</td></tr>"#,
-            esc(&token.name),
-            esc(&token.masked),
-        ));
+        rows.push(view! {
+            tr {
+                td { (name) }
+                td(class="mono") { (masked) }
+                td { (status) }
+                td { (action) }
+            }
+        });
     }
-    if view.tokens.is_empty() {
-        token_rows = r#"<tr><td colspan="4"><div class="empty-state"><p>No tokens yet — members create their own tokens.</p></div></td></tr>"#.to_owned();
-    }
+    View::from(rows)
+}
+
+/// Renders the member drill-down (`L4 detail` layout).
+pub(crate) fn render_detail(view: &AdminMemberView, recent: &[RequestRow], now_unix: u64) -> View {
+    let _ = now_unix;
+    let percent = view.total.percent;
+    let percent_text = format!("{percent}%");
     let limit = view
         .total
         .limit
         .map(fmt::tokens)
         .unwrap_or_else(|| "unlimited".to_owned());
     let summary = policy_summary(view);
-    let display = esc(&view.display_name);
-    let email = esc(&view.email);
-    let _ = now_unix;
-    let user = esc(view.user_id.as_str());
-    let content = format!(
-        r#"    <header class="title-row" style="align-items:flex-end">
-      <div>
-        <a class="back-link" href="/admin/members" hx-get="/admin/members" hx-target="main">← Members</a>
-        <h1>{display}</h1>
-        <p class="page-subtitle">{email}</p>
-      </div>
-    </header>
-    <section class="kpi-row" style="grid-template-columns:repeat(3,minmax(0,1fr))" aria-label="Member summary">
-      <article class="stat-card"><div class="stat-label">This month</div><div><span class="stat-value">{}</span></div><div class="stat-sub">tokens</div></article>
-      <article class="stat-card"><div class="stat-label">Effective quota now</div><div><span class="stat-value">{percent}%</span></div><div class="quota-meter"><span style="width:{percent}%"></span></div><div class="stat-sub">private + teams</div></article>
-      <article class="stat-card"><div class="stat-label">Limit</div><div><span class="stat-value">{limit}</span></div><div class="stat-sub mono" style="font-size:var(--text-xs)">{summary}</div></article>
-    </section>
-    <section class="panel table-panel" style="margin-bottom:20px">
-      <div class="panel-header"><h2 class="panel-title">Quota sources</h2></div>
-      <div class="table-scroll"><table class="data-table">
-        <thead><tr><th>Source</th><th>Allocation per month</th><th>Note</th></tr></thead>
-        <tbody>{source_rows}</tbody>
-      </table></div>
-      <div class="panel-body" style="padding-top:12px;border-top:1px solid var(--border)">
-        <p class="chart-note" style="margin:0">Effective limit = private + face value of every team allocation. Usage is metered in aggregate against the effective limit — allocations are never consumed per source.</p>
-      </div>
-    </section>
-    <section class="panel">
-      <div class="panel-header"><h2 class="panel-title">Edit private policy</h2></div>
-      <div class="panel-body">
-        <form hx-post="/admin/members/{user}/quota" hx-target="main">
-          <div class="form-row">
-            <label class="dim" for="tokens-total">tokens total / month</label>
-            <input class="inline-input" id="tokens-total" name="tokens_total" inputmode="numeric" placeholder="e.g. 2000000 — empty removes the cap" aria-label="Tokens total per month">
-          </div>
-          <div class="form-row">
-            <label class="dim" for="cost-total">cost cap / month</label>
-            <span class="dim mono">$</span>
-            <input class="inline-input policy-cost-input" id="cost-total" name="cost_total_dollars" inputmode="decimal" placeholder="e.g. 50" aria-label="Cost cap in dollars per month">
-          </div>
-          <div class="form-row">
-            <button class="btn btn-primary" type="submit">Save private policy</button>
-            <span class="form-note">applies within seconds — enforcement recomputes on every request</span>
-          </div>
-        </form>
-      </div>
-    </section>
-    <section class="panel table-panel" style="margin-top:20px">
-      <div class="panel-header"><h2 class="panel-title">Tokens</h2></div>
-      <div class="table-scroll"><table class="data-table">
-        <thead><tr><th>Name</th><th>Prefix</th><th>Status</th><th>Actions</th></tr></thead>
-        <tbody>{token_rows}</tbody>
-      </table></div>
-    </section>
-    <section class="panel table-panel" style="margin-top:20px">
-      <div class="panel-header"><h2 class="panel-title">Request history</h2></div>
-      <div class="table-scroll"><table class="data-table">
-        <thead><tr><th>Time</th><th>Status</th><th>Model</th><th class="num">Latency</th><th class="num">In/out</th><th class="num">Cost</th><th>Token</th></tr></thead>
-        <tbody>{request_rows}</tbody>
-      </table></div>
-    </section>"#,
-        fmt::tokens(used),
-    );
-    crate::shell::main_column(&content)
+    let used_tokens = fmt::tokens(view.total.used);
+    let display = view.display_name.clone();
+    let email = view.email.clone();
+    let quota_url = format!("/admin/members/{}/quota", view.user_id.as_str());
+    let sources = source_rows(view);
+    let tokens = token_rows(view);
+    let content = view! {
+        header(class="title-row", style="align-items:flex-end") {
+            div {
+                a(
+                    class="back-link",
+                    href="/admin/members",
+                    "hx-get"="/admin/members",
+                    "hx-target"="main"
+                ) { "← Members" }
+                h1 { (display) }
+                p(class="page-subtitle") { (email) }
+            }
+        }
+        section(
+            class="kpi-row",
+            style="grid-template-columns:repeat(3,minmax(0,1fr))",
+            "aria-label"="Member summary"
+        ) {
+            StatCard(
+                label="This month",
+                value=used_tokens,
+                sub="tokens"
+            )
+            StatCard(
+                label="Effective quota now",
+                value=percent_text,
+                meter=percent,
+                sub="private + teams"
+            )
+            StatCard(
+                label="Limit",
+                value=limit,
+                sub=summary,
+                sub_mono=true,
+                sub_style="font-size:var(--text-xs)"
+            )
+        }
+        section(class="panel table-panel", style="margin-bottom:20px") {
+            div(class="panel-header") { h2(class="panel-title") { "Quota sources" } }
+            div(class="table-scroll") {
+                table(class="data-table") {
+                    thead {
+                        tr {
+                            th { "Source" }
+                            th { "Allocation per month" }
+                            th { "Note" }
+                        }
+                    }
+                    tbody { (sources) }
+                }
+            }
+            div(
+                class="panel-body",
+                style="padding-top:12px;border-top:1px solid var(--border)"
+            ) {
+                p(class="chart-note", style="margin:0") {
+                    "Effective limit = private + face value of every team allocation. Usage is metered in aggregate against the effective limit — allocations are never consumed per source."
+                }
+            }
+        }
+        section(class="panel") {
+            div(class="panel-header") { h2(class="panel-title") { "Edit private policy" } }
+            div(class="panel-body") {
+                form("hx-post"=quota_url, "hx-target"="main") {
+                    div(class="form-row") {
+                        label(class="dim", "for"="tokens-total") { "tokens total / month" }
+                        input(
+                            class="inline-input",
+                            id="tokens-total",
+                            name="tokens_total",
+                            inputmode="numeric",
+                            placeholder="e.g. 2000000 — empty removes the cap",
+                            "aria-label"="Tokens total per month"
+                        )
+                    }
+                    div(class="form-row") {
+                        label(class="dim", "for"="cost-total") { "cost cap / month" }
+                        span(class="dim mono") { "$" }
+                        input(
+                            class="inline-input policy-cost-input",
+                            id="cost-total",
+                            name="cost_total_dollars",
+                            inputmode="decimal",
+                            placeholder="e.g. 50",
+                            "aria-label"="Cost cap in dollars per month"
+                        )
+                    }
+                    div(class="form-row") {
+                        button(class="btn btn-primary", r#type="submit") { "Save private policy" }
+                        span(class="form-note") {
+                            "applies within seconds — enforcement recomputes on every request"
+                        }
+                    }
+                }
+            }
+        }
+        section(class="panel table-panel", style="margin-top:20px") {
+            div(class="panel-header") { h2(class="panel-title") { "Tokens" } }
+            div(class="table-scroll") {
+                table(class="data-table") {
+                    thead {
+                        tr {
+                            th { "Name" }
+                            th { "Prefix" }
+                            th { "Status" }
+                            th { "Actions" }
+                        }
+                    }
+                    tbody { (tokens) }
+                }
+            }
+        }
+        section(class="panel table-panel", style="margin-top:20px") {
+            div(class="panel-header") { h2(class="panel-title") { "Request history" } }
+            RequestTable(
+                rows=recent.to_vec(),
+                cost_heading="Cost",
+                empty_message="No requests this month."
+            )
+        }
+    };
+    crate::shell::main_column(content)
 }

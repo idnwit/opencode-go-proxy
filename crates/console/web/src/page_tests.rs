@@ -4,7 +4,7 @@
 use axum::http::{Request, StatusCode};
 use tower::ServiceExt;
 
-use crate::testsupport::{VerdictKind, authed, authed_post, body_string, harness};
+use crate::testsupport::{VerdictKind, authed, authed_post, body_string, get, harness};
 
 #[tokio::test]
 async fn dashboard_renders_shell_structure_for_member() {
@@ -313,4 +313,109 @@ async fn duplicate_team_name_conflicts() {
         .await
         .expect("second");
     assert_eq!(second.status(), StatusCode::CONFLICT, "case=duplicate 409");
+}
+
+fn assert_no_hydration_artifacts(body: &str, case: &str) {
+    for marker in ["data-hk", "<!--t-->", "<!--/-->", "<!-->"] {
+        assert!(!body.contains(marker), "case={case} marker={marker}");
+    }
+}
+
+#[tokio::test]
+async fn rendered_pages_and_fragments_carry_no_hydration_markers() {
+    let member = harness(VerdictKind::Member);
+    for path in ["/", "/tokens", "/requests", "/tokens/new"] {
+        let response = member
+            .clone()
+            .oneshot(authed(path))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK, "case={path} status");
+        assert_no_hydration_artifacts(&body_string(response).await, path);
+    }
+    let sign_in = member
+        .clone()
+        .oneshot(get("/sign-in"))
+        .await
+        .expect("response");
+    assert_no_hydration_artifacts(&body_string(sign_in).await, "/sign-in");
+    let forbidden = member
+        .clone()
+        .oneshot(authed("/admin/usage"))
+        .await
+        .expect("response");
+    assert_eq!(
+        forbidden.status(),
+        StatusCode::FORBIDDEN,
+        "case=forbidden 403"
+    );
+    assert_no_hydration_artifacts(&body_string(forbidden).await, "forbidden");
+    let fragment = Request::builder()
+        .uri("/")
+        .header("cookie", "__session=fake-test-token")
+        .header("hx-request", "true")
+        .body(axum::body::Body::empty())
+        .expect("request");
+    let response = member.oneshot(fragment).await.expect("response");
+    assert_no_hydration_artifacts(&body_string(response).await, "hx fragment");
+    let admin = harness(VerdictKind::Admin);
+    for path in [
+        "/admin/usage",
+        "/admin/members",
+        "/admin/members/admin-1",
+        "/admin/teams",
+    ] {
+        let response = admin.clone().oneshot(authed(path)).await.expect("response");
+        assert_eq!(response.status(), StatusCode::OK, "case={path} status");
+        assert_no_hydration_artifacts(&body_string(response).await, path);
+    }
+}
+
+#[tokio::test]
+async fn user_data_is_escaped_in_page_text_and_attributes() {
+    let router = harness(VerdictKind::Member);
+    let created = router
+        .clone()
+        .oneshot(authed_post(
+            "/tokens",
+            "name=%22%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E%26x",
+        ))
+        .await
+        .expect("create");
+    assert_eq!(created.status(), StatusCode::OK, "case=token created");
+    let response = router.oneshot(authed("/tokens")).await.expect("response");
+    let body = body_string(response).await;
+    assert!(
+        !body.contains("<script>alert(1)</script>"),
+        "case=no raw script tag"
+    );
+    assert!(
+        body.contains("&lt;script&gt;alert(1)&lt;/script&gt;&amp;x"),
+        "case=text escaped: {body}"
+    );
+    assert!(
+        body.contains(
+            "Revoke &quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;&amp;x? New requests reject immediately."
+        ),
+        "case=attribute escaped: {body}"
+    );
+}
+
+#[tokio::test]
+async fn token_creation_modal_uses_valueless_close_marker() {
+    let router = harness(VerdictKind::Member);
+    let response = router
+        .oneshot(authed("/tokens/new"))
+        .await
+        .expect("response");
+    let body = body_string(response).await;
+    assert!(
+        body.contains(" data-close-dialog>"),
+        "case=bare marker: {body}"
+    );
+    assert!(
+        !body.contains("data-close-dialog="),
+        "case=no marker value: {body}"
+    );
+    assert!(body.contains(" open>"), "case=bare open attr: {body}");
 }

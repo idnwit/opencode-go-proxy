@@ -1,32 +1,51 @@
 //! The admin fleet usage page, copying `admin-usage.html`.
 
 use ocp_console_usecases::{AdminFleetView, Period};
+use sycamore::prelude::*;
 
-use crate::escape::esc;
+use crate::components::{EmptyState, PeriodPills, RankList, StatCard};
 use crate::fmt;
-use crate::pages::dashboard::period_pills;
 
-fn rank_rows(rows: &[(String, u8)]) -> String {
-    let mut out = String::new();
-    for (index, (label, percent)) in rows.iter().enumerate() {
-        out.push_str(&format!(
-            r#"<div class="rank-row">
-  <div class="rank-label">{}</div>
-  <div class="rank-meter"><span style="width:{percent}%;background:var(--chart-{})"></span></div>
-  <div class="rank-percent">{percent}%</div>
-</div>"#,
-            esc(label),
-            index % 6 + 1,
-        ));
+fn member_rows(view: &AdminFleetView) -> View {
+    if view.members.is_empty() {
+        let empty = view! {
+            EmptyState(
+                message="No member usage yet — usage appears here as members start calling inference."
+            )
+        };
+        return view! {
+            tr {
+                td(colspan="6") { (empty) }
+            }
+        };
     }
-    if rows.is_empty() {
-        out.push_str(r#"<div class="empty-state"><p>No fleet usage in this period yet.</p></div>"#);
+    let mut rows = Vec::with_capacity(view.members.len());
+    for row in &view.members {
+        let user = row.user_id.clone();
+        let href = format!("/admin/members/{}", row.user_id);
+        let hx_get = href.clone();
+        let tokens = fmt::tokens(row.tokens);
+        let requests = row.requests.to_string();
+        let cost = fmt::cost(row.cost_micro_usd);
+        let share = format!("{}%", row.share_percent);
+        rows.push(view! {
+            tr {
+                td(class="mono") { (user) }
+                td(class="num") { (tokens) }
+                td(class="num") { (requests) }
+                td(class="num") { (cost) }
+                td(class="num") { (share) }
+                td {
+                    a(href=href, "hx-get"=hx_get, "hx-target"="main") { "view" }
+                }
+            }
+        });
     }
-    out
+    View::from(rows)
 }
 
 /// Renders the full `<main>` fragment for the fleet usage page.
-pub(crate) fn render(view: &AdminFleetView, period: Period) -> String {
+pub(crate) fn render(view: &AdminFleetView, period: Period) -> View {
     let member_ranks: Vec<(String, u8)> = view
         .members
         .iter()
@@ -39,54 +58,63 @@ pub(crate) fn render(view: &AdminFleetView, period: Period) -> String {
         .take(5)
         .map(|row| (row.model.clone(), row.share_percent))
         .collect();
-    let mut member_rows = String::new();
-    for row in &view.members {
-        member_rows.push_str(&format!(
-            r#"<tr>
-  <td class="mono">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}%</td><td><a href="/admin/members/{}" hx-get="/admin/members/{}" hx-target="main">view</a></td>
-</tr>"#,
-            esc(&row.user_id),
-            fmt::tokens(row.tokens),
-            row.requests,
-            fmt::cost(row.cost_micro_usd),
-            row.share_percent,
-            esc(&row.user_id),
-            esc(&row.user_id),
-        ));
-    }
-    if view.members.is_empty() {
-        member_rows = r#"<tr><td colspan="6"><div class="empty-state"><p>No member usage yet — usage appears here as members start calling inference.</p></div></td></tr>"#.to_owned();
-    }
-    let content = format!(
-        r#"    <header class="title-row">
-      <h1>Fleet usage</h1>
-      <a class="view-all" href="/admin/members" hx-get="/admin/members" hx-target="main">Manage quotas →</a>
-    </header>
-    {pills}
-    <section class="kpi-row" aria-label="Fleet usage summary">
-      <article class="stat-card"><div class="stat-label">Fleet tokens</div><div><span class="stat-value">{tokens}</span></div></article>
-      <article class="stat-card"><div class="stat-label">Requests</div><div><span class="stat-value">{requests}</span></div></article>
-      <article class="stat-card"><div class="stat-label">Active members</div><div><span class="stat-value">{members}</span></div></article>
-      <article class="stat-card"><div class="stat-label">Est. cost</div><div><span class="stat-value">~{cost}</span></div></article>
-    </section>
-    <section class="rank-grid" aria-label="Fleet usage breakdowns">
-      <article class="panel"><div class="panel-header"><h2 class="panel-title">Top members</h2></div><div class="panel-body">{member_rank_rows}</div></article>
-      <article class="panel"><div class="panel-header"><h2 class="panel-title">By model</h2></div><div class="panel-body">{model_rank_rows}</div></article>
-    </section>
-    <section class="panel table-panel">
-      <div class="panel-header"><h2 class="panel-title">Per member</h2><span class="chart-note mono">data may lag a few seconds</span></div>
-      <div class="table-scroll"><table class="data-table">
-        <thead><tr><th>Member</th><th class="num">Tokens</th><th class="num">Requests</th><th class="num">Est. cost</th><th class="num">Share</th><th></th></tr></thead>
-        <tbody>{member_rows}</tbody>
-      </table></div>
-    </section>"#,
-        pills = period_pills(period, "/admin/usage"),
-        tokens = fmt::tokens(view.totals.input_tokens + view.totals.output_tokens),
-        requests = view.totals.requests,
-        members = view.members.len(),
-        cost = fmt::cost(view.totals.cost_micro_usd),
-        member_rank_rows = rank_rows(&member_ranks),
-        model_rank_rows = rank_rows(&model_ranks),
-    );
-    crate::shell::main_column(&content)
+    let rows = member_rows(view);
+    let tokens_value = fmt::tokens(view.totals.input_tokens + view.totals.output_tokens);
+    let requests_value = view.totals.requests.to_string();
+    let members_value = view.members.len().to_string();
+    let cost_value = format!("~{}", fmt::cost(view.totals.cost_micro_usd));
+    let content = view! {
+        header(class="title-row") {
+            h1 { "Fleet usage" }
+            a(
+                class="view-all",
+                href="/admin/members",
+                "hx-get"="/admin/members",
+                "hx-target"="main"
+            ) { "Manage quotas →" }
+        }
+        PeriodPills(active=period, base="/admin/usage")
+        section(class="kpi-row", "aria-label"="Fleet usage summary") {
+            StatCard(label="Fleet tokens", value=tokens_value)
+            StatCard(label="Requests", value=requests_value)
+            StatCard(label="Active members", value=members_value)
+            StatCard(label="Est. cost", value=cost_value)
+        }
+        section(class="rank-grid", "aria-label"="Fleet usage breakdowns") {
+            article(class="panel") {
+                div(class="panel-header") { h2(class="panel-title") { "Top members" } }
+                div(class="panel-body") {
+                    RankList(rows=member_ranks, empty_message="No fleet usage in this period yet.")
+                }
+            }
+            article(class="panel") {
+                div(class="panel-header") { h2(class="panel-title") { "By model" } }
+                div(class="panel-body") {
+                    RankList(rows=model_ranks, empty_message="No fleet usage in this period yet.")
+                }
+            }
+        }
+        section(class="panel table-panel") {
+            div(class="panel-header") {
+                h2(class="panel-title") { "Per member" }
+                span(class="chart-note mono") { "data may lag a few seconds" }
+            }
+            div(class="table-scroll") {
+                table(class="data-table") {
+                    thead {
+                        tr {
+                            th { "Member" }
+                            th(class="num") { "Tokens" }
+                            th(class="num") { "Requests" }
+                            th(class="num") { "Est. cost" }
+                            th(class="num") { "Share" }
+                            th {}
+                        }
+                    }
+                    tbody { (rows) }
+                }
+            }
+        }
+    };
+    crate::shell::main_column(content)
 }

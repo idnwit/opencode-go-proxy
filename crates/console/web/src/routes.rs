@@ -13,8 +13,11 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 
 use ocp_console_usecases::{ConsoleIdentity, SessionToken, SessionVerdict};
 use ocp_kernel_accounts::Role;
+use sycamore::prelude::*;
 
 use crate::ops::ConsoleOps;
+use crate::shell::{MainColumn, Nav};
+use crate::ssr;
 use crate::{WebConfig, handlers, handlers_admin, handlers_pool, handlers_teams, shell};
 
 /// Console HTTP state shared by every handler.
@@ -122,10 +125,16 @@ pub(crate) fn require_admin(identity: &ConsoleIdentity) -> Result<(), Response> 
 }
 
 fn forbidden_page() -> String {
-    shell::main_column(
-        r#"    <header class="title-row"><h1>Forbidden</h1></header>
-    <div class="empty-state"><p>This console area requires the admin role.</p></div>"#,
-    )
+    ssr::render(|| {
+        view! {
+            MainColumn {
+                header(class="title-row") { h1 { "Forbidden" } }
+                div(class="empty-state") {
+                    p { "This console area requires the admin role." }
+                }
+            }
+        }
+    })
 }
 
 /// Wraps one main fragment in the full shell for plain navigation, or returns
@@ -134,24 +143,24 @@ pub(crate) fn respond(
     headers: &HeaderMap,
     identity: &ConsoleIdentity,
     title: &str,
-    nav: shell::Nav,
-    main: String,
+    nav: Nav,
+    main: impl FnOnce() -> View,
 ) -> Html<String> {
     if headers.contains_key("hx-request") {
-        return Html(main);
+        return Html(ssr::render(main));
     }
     // The sidebar shows the verified email claim when the token carries one,
     // falling back to the opaque user id — both derive only from the JWT.
     let display = identity
         .email()
-        .unwrap_or_else(|| identity.user_id().as_str());
-    Html(shell::document_shell(
-        title,
-        nav,
-        display,
-        identity.role() == Role::Admin,
-        &main,
-    ))
+        .unwrap_or_else(|| identity.user_id().as_str())
+        .to_owned();
+    let admin = identity.role() == Role::Admin;
+    let title = title.to_owned();
+    Html(ssr::render_document(move || {
+        let main = main();
+        shell::document_shell(&title, nav, &display, admin, main)
+    }))
 }
 
 pub(crate) fn internal_error() -> Response {

@@ -2,7 +2,7 @@
 
 Status: draft — normative once approved. Every future console screen must compose these layouts and components; introducing a new component requires adding it to the catalog first.
 
-Abstract: Dark, dense, single-accent design for the opencode-go-proxy console, in the visual tradition of inference platforms. Server-rendered HTML with htmx fragments; charts are server-rendered SVG; no JavaScript framework. Tokens live in `tokens.css`, implementations in `components.css`, the living catalog is `components.html` and `layouts.html`.
+Abstract: Dark, dense, single-accent design for the opencode-go-proxy console, in the visual tradition of inference platforms. Server-rendered HTML with htmx fragments; charts are server-rendered SVG; no JavaScript framework. Tokens live in `tokens.css`, implementations in `components.css`, the living catalog is `components.html` and `layouts.html`. Typed Rust components live in `crates/console/web/src/components/` and render through sycamore 0.9.4 server-only SSR with no WASM or hydration.
 
 ## Principles
 
@@ -36,7 +36,7 @@ Rules:
 
 ## Components
 
-Canonical implementations live in `components.html` with every state. Class names are stable contracts.
+Canonical implementations live in `components.html` with every state. Class names are stable contracts. Typed Rust components mirror this catalog in `crates/console/web/src/components/` and `crates/console/web/src/shell.rs`.
 
 | Component | Class | States to cover |
 |---|---|---|
@@ -92,3 +92,4 @@ Rules:
 | `layouts.html` | the six layout patterns annotated |
 | `index.html` `tokens.html` `requests.html` `admin-*.html` | screen samples composed from the catalog |
 | `shots/` | reference screenshots |
+| `crates/console/web/src/components/` | typed Rust design-system components rendered via sycamore SSR |

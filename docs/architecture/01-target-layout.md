@@ -86,7 +86,7 @@ The normative graph, exports, links, and complexity budgets live in `brickie.tom
 - TBD: Should key-pool ownership be a distinct edge runtime actor crate when async implementation lands, or remain encapsulated inside `edge/forward`?
 - TBD: Should upstream meter types and key-pool meter inputs share a vocabulary type, or is adapter mapping the correct anti-corruption boundary?
 - TBD: Does the machine admin API on the account service need a separate listener or socket for network isolation?
-- TBD: Which HTTP and SSR frameworks satisfy the ownership and streaming constraints without forcing toolkit types into feature contracts?
+- Resolved: axum serves HTTP and sycamore 0.9.4 renders server-only SSR templates; neither framework type enters feature contracts (see `05-console-rendering.md`).
 
 ## Deployment topology (resolved)
 

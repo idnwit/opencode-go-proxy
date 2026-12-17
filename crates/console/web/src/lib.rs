@@ -1,6 +1,6 @@
 #![doc = include_str!("../README.md")]
 
-mod escape;
+mod components;
 mod fmt;
 mod handlers;
 mod handlers_admin;
@@ -14,6 +14,7 @@ mod pages;
 mod pool_tests;
 mod routes;
 mod shell;
+mod ssr;
 mod svg;
 #[cfg(test)]
 mod tests;

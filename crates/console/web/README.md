@@ -6,39 +6,34 @@ Server-rendered htmx console HTTP adapter.
 
 Composition roots construct a concrete [`ConsoleWeb`], erase it through
 `erase_console!`, and pass the operations to [`console_router`] or
-[`serve_console`]. Pages are hand-rolled string templates with centralized
-escaping, reproducing the design-system markup; htmx loads from the CDN in
-the shell and every handler serves full pages or fragments depending on the
-`HX-Request` header.
+[`serve_console`]. Pages and fragments render with sycamore 0.9.4 server-only
+SSR and typed design-system components in `src/components/` and `shell.rs`;
+`src/ssr.rs` strips hydration artifacts and relies on sycamore escaping. htmx
+loads from the CDN in the shell and every handler serves full pages or
+fragments depending on the `HX-Request` header.
 
 ## Tested behaviors
 
 Auth wiring:
 
-- missing sessions redirect to `/sign-in`; invalid sessions fail closed the same way
-- absent sessions with Clerk client cookies and expired sessions redirect `307` to the FAPI handshake with an encoded `redirect_url` that preserves the query string
-- the sidebar shows the verified email claim instead of the opaque user id
-- sign-out clears every Clerk cookie with `Secure`, `HttpOnly`, and `SameSite=Lax`
-- no console page renders for an unverified session across every route
-- `/admin` routes return 403 for members and render for admins
-- htmx requests receive bare fragments; plain navigation receives the full shell
-- dev-auth mode passes requests without a session cookie to the identity adapter, which verifies them as the dev member
+- missing or invalid sessions redirect to `/sign-in`; expired or absent sessions with Clerk cookies handshake `307` with an encoded redirect preserving the query string
+- no page renders unverified; `/admin` routes 403 members and render admins; sidebar shows verified email; sign-out clears every Clerk cookie with attributes
+- htmx requests receive bare main fragments; plain navigation receives the full shell; dev-auth verifies missing cookies as the dev member
 
 Page structure:
 
-- the dashboard reproduces the shell, sidebar, kpi row, quota card, server-rendered SVG chart, rank rows, and data table; zero-source members see the blocked teaching state
-- the tokens page lists store data with masked prefixes and never re-renders plaintext; the reveal modal carries plaintext exactly once with copy action and warning
-- token revocation round-trips to dimmed rows with revoked pills
-- the requests page renders filter bar, histogram strip, and table skeleton
-- admin pages render fleet KPIs, rankings, member drill-down quota editor, and team semantics notes
-- quota editing through the HTTP surface updates the effective limit display
+- dashboard renders shell, KPI row, quota card, SVG chart, rank rows, recent table; zero-source members see the blocked teaching state
+- tokens list masks prefixes and never re-renders plaintext; reveal modal carries plaintext once with copy action; revocation round-trips to dimmed revoked rows
+- requests page renders filter bar with URL-persisted filters, histogram strip, table skeleton, and detail drawer fragments
+- admin pages render fleet KPIs and rankings, member drill-down quota editor, team notes, and live quota edits
 
 Key pool page:
 
-- `/admin/pool` reproduces the design structure: KPI cards, state pills with cooldown countdowns and disable reasons, mini-meters with reset hints, the table note, and a Pool nav item
-- key material never renders beyond the masked form
-- the live region self-refreshes through a 30-second htmx poll and `poolkeyschanged` events
-- add-key validates shape (422) and duplicates (409); the success response carries the re-rendered live fragment retargeted onto `#pool-live` plus the out-of-band modal close — no dependence on the client event reaching a listener
-- absent meters render as `—` in every tier, never as a fabricated `0%`
-- disable and enable posts return re-rendered row fragments with runtime propagation
-- all pool routes forbid members, including enable and disable posts
+- `/admin/pool` renders KPI cards, state pills with cooldowns and reasons, tier meters with reset hints, table note, and Pool nav item
+- key material never renders beyond the masked form; absent meters render as `—`, never fabricated `0%`
+- live region polls every 30s and `poolkeyschanged`; add-key validates 422/409 and returns the refreshed live fragment plus out-of-band modal close
+- disable/enable posts return re-rendered rows with runtime propagation; all pool routes forbid members including mutations
+
+Rendering:
+
+- rendered pages and fragments carry no sycamore hydration markers; user text and attributes escape tags, quotes, and ampersands; typed components cover stat cards, period pills, ranks, meters, status pills, request tables, modals, and shell
