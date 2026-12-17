@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "ocp-account"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "ocp-console-usecases",
@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "ocp-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -943,7 +943,7 @@ dependencies = [
 
 [[package]]
 name = "ocp-console-clerk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "jsonwebtoken",
@@ -957,7 +957,7 @@ dependencies = [
 
 [[package]]
 name = "ocp-console-usecases"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "ocp-kernel-accounts",
@@ -973,7 +973,7 @@ dependencies = [
 
 [[package]]
 name = "ocp-console-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "ocp-console-clerk",
@@ -995,7 +995,7 @@ dependencies = [
 
 [[package]]
 name = "ocp-edge-admin"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ocp-edge-api",
  "ocp-kernel-accounts",
@@ -1010,7 +1010,7 @@ dependencies = [
 
 [[package]]
 name = "ocp-edge-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ocp-pipeline-core",
  "serde",
@@ -1018,7 +1018,7 @@ dependencies = [
 
 [[package]]
 name = "ocp-edge-forward"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ocp-edge-api",
  "ocp-internal-api",
@@ -1039,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "ocp-edge-http"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "bytes",
@@ -1063,7 +1063,7 @@ dependencies = [
 
 [[package]]
 name = "ocp-internal-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1071,7 +1071,7 @@ dependencies = [
 
 [[package]]
 name = "ocp-internal-client"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "ocp-console-usecases",
@@ -1093,7 +1093,7 @@ dependencies = [
 
 [[package]]
 name = "ocp-kernel-accounts"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ocp-kernel-quota",
  "sha2",
@@ -1101,11 +1101,11 @@ dependencies = [
 
 [[package]]
 name = "ocp-kernel-keypool"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "ocp-kernel-metering"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ocp-kernel-accounts",
  "ocp-kernel-keypool",
@@ -1114,22 +1114,22 @@ dependencies = [
 
 [[package]]
 name = "ocp-kernel-quota"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "ocp-pipeline-core"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "ocp-pipeline-frames"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ocp-pipeline-core",
 ]
 
 [[package]]
 name = "ocp-pipeline-transforms"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ocp-pipeline-core",
  "serde_json",
@@ -1137,7 +1137,7 @@ dependencies = [
 
 [[package]]
 name = "ocp-storage-contract"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ocp-kernel-accounts",
  "ocp-kernel-keypool",
@@ -1147,7 +1147,7 @@ dependencies = [
 
 [[package]]
 name = "ocp-storage-inmem"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ocp-kernel-accounts",
  "ocp-kernel-keypool",
@@ -1159,7 +1159,7 @@ dependencies = [
 
 [[package]]
 name = "ocp-storage-sqlite"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ocp-kernel-accounts",
  "ocp-kernel-keypool",
@@ -1174,11 +1174,11 @@ dependencies = [
 
 [[package]]
 name = "ocp-upstream-contract"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "ocp-upstream-opencode-go"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ocp-upstream-contract",
  "reqwest",
@@ -1195,7 +1195,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "opencode-go-account"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ocp-app",
  "tokio",
@@ -1205,7 +1205,7 @@ dependencies = [
 
 [[package]]
 name = "opencode-go-console"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ocp-app",
  "tokio",
@@ -1215,7 +1215,7 @@ dependencies = [
 
 [[package]]
 name = "opencode-go-proxy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ocp-app",
  "tokio",
