@@ -305,3 +305,96 @@ async fn create_token_conflicts_on_duplicate_hash() {
     assert_eq!(listed.len(), 1, "case=rejected_token_stores_nothing");
     assert_eq!(listed[0].id().as_str(), "tok-1");
 }
+
+#[tokio::test]
+async fn replace_token_atomically_revokes_old_and_inserts_new() {
+    let storage = util::storage().await;
+    let owner = UserId::new("alice");
+    storage
+        .upsert_member(&member("alice"))
+        .await
+        .expect("upsert member");
+
+    let old_tok = token("tok-1", &owner, &secret('a'));
+    let new_tok = token("tok-2", &owner, &secret('b'));
+    storage.create_token(&old_tok).await.expect("seed old");
+
+    storage
+        .replace_token(old_tok.id(), &new_tok)
+        .await
+        .expect("replace succeeds");
+
+    let old_found = storage
+        .find_token(old_tok.hash())
+        .await
+        .expect("find old")
+        .expect("old metadata still visible");
+    assert_eq!(old_found.1.status(), TokenStatus::Revoked);
+
+    let new_found = storage
+        .find_token(new_tok.hash())
+        .await
+        .expect("find new")
+        .expect("new token present");
+    assert_eq!(new_found.1.id().as_str(), "tok-2");
+    assert_eq!(new_found.1.status(), TokenStatus::Active);
+}
+
+#[tokio::test]
+async fn replace_token_rejects_already_revoked_missing_and_colliding_without_mutation() {
+    let storage = util::storage().await;
+    let owner = UserId::new("alice");
+    storage
+        .upsert_member(&member("alice"))
+        .await
+        .expect("upsert member");
+
+    let missing_new = token("tok-new", &owner, &secret('z'));
+    let missing_err = storage
+        .replace_token(
+            &ocp_kernel_accounts::DownstreamKeyId::new("ghost"),
+            &missing_new,
+        )
+        .await
+        .expect_err("missing old token fails");
+    assert_eq!(missing_err, ocp_storage_contract::StorageError::NotFound);
+
+    let active = token("tok-active", &owner, &secret('a'));
+    let other = token("tok-other", &owner, &secret('b'));
+    storage.create_token(&active).await.expect("seed active");
+    storage.create_token(&other).await.expect("seed other");
+
+    // Collision on id/hash must conflict and leave `tok-active` active.
+    let colliding = token("tok-other", &owner, &secret('c'));
+    let collision_err = storage
+        .replace_token(active.id(), &colliding)
+        .await
+        .expect_err("colliding new token conflicts");
+    assert_eq!(collision_err, ocp_storage_contract::StorageError::Conflict);
+    let still_active = storage
+        .find_token(active.hash())
+        .await
+        .expect("find active")
+        .expect("active still exists");
+    assert_eq!(still_active.1.status(), TokenStatus::Active);
+
+    // Replacing an already-revoked token must conflict.
+    storage
+        .revoke_token(active.id())
+        .await
+        .expect("revoke active");
+    let fresh = token("tok-fresh", &owner, &secret('d'));
+    let revoked_err = storage
+        .replace_token(active.id(), &fresh)
+        .await
+        .expect_err("already revoked conflicts");
+    assert_eq!(revoked_err, ocp_storage_contract::StorageError::Conflict);
+    assert!(
+        storage
+            .find_token(fresh.hash())
+            .await
+            .expect("find fresh")
+            .is_none(),
+        "rejected replacement must not insert new token"
+    );
+}

@@ -62,6 +62,14 @@ impl AccountStore for SharedStorage {
         self.inner.revoke_token(id).await
     }
 
+    async fn replace_token(
+        &self,
+        old_id: &DownstreamKeyId,
+        new_token: &DownstreamToken,
+    ) -> Result<(), StorageError> {
+        self.inner.replace_token(old_id, new_token).await
+    }
+
     async fn list_tokens(&self, owner: &UserId) -> Result<Vec<DownstreamToken>, StorageError> {
         self.inner.list_tokens(owner).await
     }
@@ -194,5 +202,9 @@ impl KeyPoolStore for SharedStorage {
         self.inner
             .latch_invalid_credential(id, observed_at_unix)
             .await
+    }
+
+    async fn delete_upstream_key(&self, id: &KeyId) -> Result<(), StorageError> {
+        self.inner.delete_upstream_key(id).await
     }
 }

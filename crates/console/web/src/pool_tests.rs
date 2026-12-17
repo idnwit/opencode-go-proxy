@@ -407,6 +407,59 @@ async fn pool_routes_require_admin() {
             "case={path} forbidden for member"
         );
     }
+
+    let delete_req = axum::http::Request::builder()
+        .method("DELETE")
+        .uri("/admin/pool/keys/k1")
+        .header("cookie", "__session=fake-test-token")
+        .body(axum::body::Body::empty())
+        .expect("request");
+    let deleted = router.oneshot(delete_req).await.expect("response");
+    assert_eq!(
+        deleted.status(),
+        StatusCode::FORBIDDEN,
+        "case=delete forbidden for member"
+    );
+}
+
+#[tokio::test]
+async fn delete_key_removes_row_and_returns_refreshed_live_fragment() {
+    let router = pool_router().await;
+    let delete_req = axum::http::Request::builder()
+        .method("DELETE")
+        .uri("/admin/pool/keys/k1")
+        .header("cookie", "__session=fake-test-token")
+        .body(axum::body::Body::empty())
+        .expect("request");
+    let response = router.clone().oneshot(delete_req).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK, "case=delete succeeds");
+    assert_eq!(
+        response
+            .headers()
+            .get("hx-retarget")
+            .and_then(|v| v.to_str().ok()),
+        Some("#pool-live"),
+        "case=retargets live region"
+    );
+    let body = body_string(response).await;
+    assert_no_hydration_artifacts(&body, "delete key response");
+    assert!(
+        !body.contains("/admin/pool/keys/k1/disable"),
+        "case=deleted key absent from refreshed table: {body}"
+    );
+    assert!(
+        body.contains("/admin/pool/keys/k2/disable"),
+        "case=remaining keys preserved"
+    );
+
+    let missing_req = axum::http::Request::builder()
+        .method("DELETE")
+        .uri("/admin/pool/keys/unknown")
+        .header("cookie", "__session=fake-test-token")
+        .body(axum::body::Body::empty())
+        .expect("request");
+    let missing = router.oneshot(missing_req).await.expect("response");
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND, "case=unknown key");
 }
 
 /// Absent meters render as `—`, never as a fabricated zero percent — a key

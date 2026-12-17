@@ -29,16 +29,30 @@ fn row_view(row: &TokenRow) -> View {
         let url = format!("/tokens/{}", row.id.as_str());
         let confirm = format!("Revoke {}? New requests reject immediately.", row.name);
         let aria = format!("Revoke {} token", row.name);
+        let regen_url = format!("/tokens/{}/regenerate", row.id.as_str());
+        let regen_confirm = "Regenerate this token? The current token stops working immediately.";
+        let regen_aria = format!("Regenerate {} token", row.name);
         view! {
-            button(
-                class="fe-btn fe-btn--ghost fe-btn--sm",
-                r#type="button",
-                "hx-delete"=url,
-                "hx-target"="closest tr",
-                "hx-swap"="outerHTML",
-                "hx-confirm"=confirm,
-                "aria-label"=aria
-            ) { "Revoke" }
+            div(class="fe-btn-group") {
+                button(
+                    class="fe-btn fe-btn--ghost fe-btn--sm",
+                    r#type="button",
+                    "hx-post"=regen_url,
+                    "hx-target"="#modal-root",
+                    "hx-swap"="innerHTML",
+                    "hx-confirm"=regen_confirm,
+                    "aria-label"=regen_aria
+                ) { "Regenerate" }
+                button(
+                    class="fe-btn fe-btn--ghost fe-btn--sm",
+                    r#type="button",
+                    "hx-delete"=url,
+                    "hx-target"="closest tr",
+                    "hx-swap"="outerHTML",
+                    "hx-confirm"=confirm,
+                    "aria-label"=aria
+                ) { "Revoke" }
+            }
         }
     } else {
         View::new()

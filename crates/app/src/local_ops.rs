@@ -125,6 +125,17 @@ where
         self.account.usecases.revoke_token(&identity, &token).await
     }
 
+    async fn regenerate_token(
+        &self,
+        identity: ConsoleIdentity,
+        token: DownstreamKeyId,
+    ) -> Result<TokenCreation, ConsoleError> {
+        self.account
+            .usecases
+            .regenerate_token(&identity, &token)
+            .await
+    }
+
     async fn admin_revoke_token(
         &self,
         identity: ConsoleIdentity,
@@ -294,6 +305,14 @@ where
             .usecases
             .set_pool_key_free_models_enabled(&identity, &key, enabled)
             .await
+    }
+
+    async fn delete_pool_key(
+        &self,
+        identity: ConsoleIdentity,
+        key: KeyId,
+    ) -> Result<(), ConsoleError> {
+        self.account.usecases.delete_pool_key(&identity, &key).await
     }
 
     fn now_unix(&self) -> u64 {

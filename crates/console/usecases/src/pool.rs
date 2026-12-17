@@ -44,6 +44,8 @@ pub trait PoolRuntime: Send + Sync {
     fn set_free_models_enabled(&self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError>;
     /// Adds one key to the live pool in the active state.
     fn add_key(&self, key: &KeyId) -> Result<(), KeyPoolError>;
+    /// Removes one key from the live pool.
+    fn remove_key(&self, key: &KeyId) -> Result<(), KeyPoolError>;
     /// Pushes one polled meter snapshot into the live pool so selection
     /// skips rate-limited keys (`docs/specs/core/02-key-pool.md` quota
     /// awareness rule 2).
@@ -74,6 +76,9 @@ impl PoolRuntime for NullPoolRuntime {
         Ok(())
     }
     fn add_key(&self, _key: &KeyId) -> Result<(), KeyPoolError> {
+        Ok(())
+    }
+    fn remove_key(&self, _key: &KeyId) -> Result<(), KeyPoolError> {
         Ok(())
     }
     fn update_meters(&self, _key: &KeyId, _meters: UpstreamMeters) {}

@@ -220,6 +220,31 @@ pub(crate) async fn revoke_token<B: ConsoleOperations>(
     Ok(Html(pages::tokens::row_html(row)).into_response())
 }
 
+pub(crate) async fn regenerate_token<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(id): Path<String>,
+) -> Result<Response, Response> {
+    let identity = authenticate(&state, &headers, &uri).await?;
+    let token_id = DownstreamKeyId::new(id);
+    let creation = state
+        .ops
+        .regenerate_token(identity_clone(&identity), token_id)
+        .await
+        .map_err(|error| match error {
+            ocp_console_usecases::ConsoleError::NotFound => StatusCode::NOT_FOUND.into_response(),
+            ocp_console_usecases::ConsoleError::Conflict => StatusCode::CONFLICT.into_response(),
+            _ => internal_error(),
+        })?;
+    let rows = state
+        .ops
+        .list_tokens(identity_clone(&identity))
+        .await
+        .map_err(|_| internal_error())?;
+    Ok(Html(pages::tokens::creation_response(&creation, &rows)).into_response())
+}
+
 pub(crate) async fn requests_page<B: ConsoleOperations>(
     State(state): State<Shared<B>>,
     headers: HeaderMap,

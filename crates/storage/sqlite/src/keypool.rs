@@ -198,6 +198,26 @@ impl KeyPoolStore for SqliteStorage {
         tx.commit().await.map_err(map_error)?;
         Ok(())
     }
+
+    async fn delete_upstream_key(&self, id: &KeyId) -> Result<(), StorageError> {
+        let mut db = self.db();
+        let mut tx = db.transaction().await.map_err(map_error)?;
+        let existing = UpstreamKeyRow::filter_by_id(id.as_str())
+            .first()
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        if existing.is_none() {
+            return Err(StorageError::NotFound);
+        }
+        UpstreamKeyRow::filter_by_id(id.as_str())
+            .delete()
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        tx.commit().await.map_err(map_error)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

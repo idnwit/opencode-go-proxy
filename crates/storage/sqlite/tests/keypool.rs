@@ -466,3 +466,31 @@ async fn set_upstream_key_free_models_enabled_toggles_state() {
         "case=missing-key"
     );
 }
+
+#[tokio::test]
+async fn delete_upstream_key_removes_existing_and_returns_not_found_when_missing() {
+    let storage = util::storage().await;
+    storage
+        .upsert_upstream_key(&key("alpha", true))
+        .await
+        .expect("upsert alpha");
+    storage
+        .upsert_upstream_key(&key("beta", true))
+        .await
+        .expect("upsert beta");
+
+    storage
+        .delete_upstream_key(&KeyId::new("alpha"))
+        .await
+        .expect("delete alpha");
+
+    let keys = storage.list_upstream_keys().await.expect("list");
+    let ids: Vec<&str> = keys.iter().map(|k| k.id().as_str()).collect();
+    assert_eq!(ids, vec!["beta"], "case=deleted-alpha-only");
+
+    let missing = storage.delete_upstream_key(&KeyId::new("alpha")).await;
+    assert!(
+        matches!(missing, Err(StorageError::NotFound)),
+        "case=delete-missing"
+    );
+}

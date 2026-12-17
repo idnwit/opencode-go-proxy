@@ -107,6 +107,8 @@ fn build(
     let tokens = extract_tokens(protocol, usage, oc_tokens);
     let cost = opencode
         .and_then(|oc| oc.get("cost"))
+        .or_else(|| usage.get("cost"))
+        .or_else(|| opencode.and_then(|oc| oc.get("list_cost")))
         .and_then(cost_lexeme)
         .map(|lexeme| ObservedCost::from_decimal_lexeme(lexeme.to_owned()));
     let billing_source = opencode

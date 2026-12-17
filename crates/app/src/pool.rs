@@ -41,6 +41,10 @@ impl PoolRuntime for ForwardPoolInspector {
         self.forwarder.add_pool_key(key.clone())
     }
 
+    fn remove_key(&self, key: &KeyId) -> Result<(), KeyPoolError> {
+        self.forwarder.remove_pool_key(key)
+    }
+
     fn update_meters(&self, key: &KeyId, meters: UpstreamMeters) {
         self.forwarder.update_pool_meters(key, meters);
     }

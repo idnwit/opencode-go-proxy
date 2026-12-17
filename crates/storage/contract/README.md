@@ -47,6 +47,13 @@ impl AccountStore for StubStore {
     async fn revoke_token(&self, _id: &DownstreamKeyId) -> Result<(), StorageError> {
         Ok(())
     }
+    async fn replace_token(
+        &self,
+        _old_id: &DownstreamKeyId,
+        _new_token: &DownstreamToken,
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
     async fn list_tokens(&self, _owner: &UserId) -> Result<Vec<DownstreamToken>, StorageError> {
         Ok(vec![])
     }
@@ -153,6 +160,9 @@ impl KeyPoolStore for StubStore {
         _id: &KeyId,
         _observed_at_unix: u64,
     ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn delete_upstream_key(&self, _id: &KeyId) -> Result<(), StorageError> {
         Ok(())
     }
 }

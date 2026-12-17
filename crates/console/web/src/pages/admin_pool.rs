@@ -134,7 +134,7 @@ fn free_models_cell(row: &PoolKeyRow) -> View {
 fn action_cell(row: &PoolKeyRow) -> View {
     let id = row.key_id.as_str().to_owned();
     let masked = row.masked.clone();
-    match row.lifecycle {
+    let toggle_btn = match row.lifecycle {
         KeyLifecycle::Disabled => {
             let url = format!("/admin/pool/keys/{id}/enable");
             let aria = format!("Enable key {masked}");
@@ -163,6 +163,25 @@ fn action_cell(row: &PoolKeyRow) -> View {
                     "aria-label"=aria
                 ) { "disable" }
             }
+        }
+    };
+    let delete_url = format!("/admin/pool/keys/{id}");
+    let delete_aria = format!("Delete key {masked}");
+    let delete_btn = view! {
+        button(
+            class="fe-btn fe-btn--danger fe-btn--sm",
+            r#type="button",
+            "hx-delete"=delete_url,
+            "hx-target"="#pool-live",
+            "hx-swap"="outerHTML",
+            "hx-confirm"="Delete this key from the pool? Sticky sessions will rebind.",
+            "aria-label"=delete_aria
+        ) { "delete" }
+    };
+    view! {
+        div(class="fe-btn-group") {
+            (toggle_btn)
+            (delete_btn)
         }
     }
 }

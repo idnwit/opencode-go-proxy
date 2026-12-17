@@ -15,7 +15,8 @@ Admin-only visibility and management of the upstream key pool, per `core/02-key-
 
 1. `Add key`: modal with a plaintext input; the key is validated for shape, stored in the console service, and never shown again. It enters the proxy's runtime pool through the next pool sync. Duplicate key material conflicts with 409: secret uniqueness is enforced atomically inside the storage write, because list-then-write pre-checks are race-prone by construction.
 2. `disable` / `enable` and `free-models` toggle: persisted in the console service at once, propagated to the proxy's live pool within one sync interval, with a confirmation on disable. On boot the runtime pool seeds from the first successful sync, and stored-disabled keys seed disabled, so operator enablement and free-models settings survive restarts whenever the console service storage backend does.
-3. Members never see pool details; the page and its mutations are admin-guarded htmx routes like every `/admin/*` route.
+3. `delete`: persisted in the console service at once with a confirmation; removes the key from storage and propagates removal to the proxy's live pool within one sync interval (sticky sessions rebind on their next request).
+4. Members never see pool details; the page and its mutations are admin-guarded htmx routes like every `/admin/*` route.
 
 ## Invariants
 

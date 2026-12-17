@@ -125,6 +125,28 @@ where
     Ok(rows)
 }
 
+fn mint_token(
+    owner: &UserId,
+    name: TokenName,
+    randomness: &(dyn Fn() -> [u8; 32] + Send + Sync),
+    now_unix: u64,
+) -> Result<(DownstreamToken, PlaintextToken), ConsoleError> {
+    let plaintext =
+        PlaintextToken::new(token_plaintext(randomness)).map_err(|_| ConsoleError::Backend)?;
+    let hash = hash_token(&plaintext);
+    let id = DownstreamKeyId::new(opaque_id("ocpkey_", &randomness()));
+    let metadata = DownstreamToken::new(
+        id,
+        owner.clone(),
+        name,
+        hash,
+        TokenStatus::Active,
+        now_unix,
+        None,
+    );
+    Ok((metadata, plaintext))
+}
+
 /// Creates one self-service token, enforcing the 20-active bound.
 ///
 /// Plaintext exists only in the returned [`TokenCreation`]; storage receives
@@ -155,23 +177,45 @@ where
     }) {
         return Err(ConsoleError::Conflict);
     }
-    let plaintext =
-        PlaintextToken::new(token_plaintext(randomness)).map_err(|_| ConsoleError::Backend)?;
-    let hash = hash_token(&plaintext);
-    let id = DownstreamKeyId::new(opaque_id("ocpkey_", &randomness()));
-    let metadata = DownstreamToken::new(
-        id,
-        owner.clone(),
-        name,
-        hash,
-        TokenStatus::Active,
-        now_unix,
-        None,
-    );
+    let (metadata, plaintext) = mint_token(owner, name, randomness, now_unix)?;
     storage
         .create_token(&metadata)
         .await
         .map_err(|error| match error {
+            StorageError::Conflict => ConsoleError::Conflict,
+            _ => ConsoleError::Backend,
+        })?;
+    Ok(TokenCreation::new(metadata, plaintext))
+}
+
+/// Regenerates one active token owned by `owner`, atomically revoking the old
+/// token and issuing a replacement with the same name.
+pub(crate) async fn regenerate<S>(
+    storage: &S,
+    owner: &UserId,
+    token_id: &DownstreamKeyId,
+    randomness: &(dyn Fn() -> [u8; 32] + Send + Sync),
+    now_unix: u64,
+) -> Result<TokenCreation, ConsoleError>
+where
+    S: AccountStore,
+{
+    let tokens = storage
+        .list_tokens(owner)
+        .await
+        .map_err(|_| ConsoleError::Backend)?;
+    let Some(existing) = tokens.iter().find(|token| token.id() == token_id) else {
+        return Err(ConsoleError::NotFound);
+    };
+    if existing.status() == TokenStatus::Revoked {
+        return Err(ConsoleError::Conflict);
+    }
+    let (metadata, plaintext) = mint_token(owner, existing.name().clone(), randomness, now_unix)?;
+    storage
+        .replace_token(token_id, &metadata)
+        .await
+        .map_err(|error| match error {
+            StorageError::NotFound => ConsoleError::NotFound,
             StorageError::Conflict => ConsoleError::Conflict,
             _ => ConsoleError::Backend,
         })?;

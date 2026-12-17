@@ -30,7 +30,7 @@ Abstract: Every inference response is metered by parsing token and cost data out
 | `protocol` | endpoint family | `messages` / `responses` / `chat-completions` |
 | `model` | request body | as sent |
 | `input_tokens` `output_tokens` `reasoning_tokens` `cache_read` `cache_write` | `usage` / `usage.opencode.tokens` | absent fields stay absent |
-| `cost` | `usage.opencode.cost` | micro-USD integer, normalized at write time from the upstream-reported dollar figure |
+| `cost` | `usage.opencode.cost`, `usage.cost`, or `usage.opencode.list_cost` | micro-USD integer, normalized at write time from the upstream-reported dollar figure |
 | `billing_source` `allowance` | `usage.opencode` | as reported upstream |
 | `status` | proxy | `completed` / `incomplete` / `failed` |
 | `latency_ms` | proxy clock | first byte and total |
@@ -40,7 +40,7 @@ Abstract: Every inference response is metered by parsing token and cost data out
 
 ## Cost normalization
 
-1. Cost comes from upstream-reported `usage.opencode.cost`; the proxy uses it as-is and never computes prices itself.
+1. Cost comes from upstream-reported `usage.opencode.cost` (falling back to top-level `usage.cost`, then `usage.opencode.list_cost`); the proxy uses it as-is and never computes prices itself.
 2. Cost is stored as integer micro-USD (1/1,000,000 dollar); floating point never enters metering or quota paths.
 3. A response without upstream cost data records tokens only; cost fields stay absent.
 4. TODO: if a future provider does not report per-request cost, compute it from a price list derived from its catalog. Out of scope for the opencode-go adapter.
