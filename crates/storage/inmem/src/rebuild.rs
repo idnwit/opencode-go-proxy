@@ -6,11 +6,8 @@
 //! constructors are fallible in general.
 
 use ocp_kernel_accounts::{DownstreamToken, Team};
-use ocp_kernel_metering::{
-    Attribution, RequestTiming, UsageRecord, UsageRecordId, record_from_observation,
-};
+use ocp_kernel_metering::{Attribution, UsageRecord, UsageRecordId};
 use ocp_kernel_quota::QuotaPolicy;
-use ocp_pipeline_core::{ObservedCost, ObservedTokens, UsageObservation};
 use ocp_storage_contract::{StorageError, StoredUpstreamKey, UpstreamKeySecret};
 
 /// Copies a quota policy dimension by dimension.
@@ -56,56 +53,35 @@ pub(crate) fn upstream_key(source: &StoredUpstreamKey) -> StoredUpstreamKey {
         source.created_at_unix(),
     )
     .with_last_enabled_at_unix(source.last_enabled_at_unix())
+    .with_disable_cause(source.disable_cause())
 }
 
-/// Renders integer micro-USD as an exact six-digit decimal lexeme so the
-/// metering normalization round-trips losslessly.
-fn micro_lexeme(micros: u64) -> String {
-    format!("{}.{:06}", micros / 1_000_000, micros % 1_000_000)
-}
-
-/// Copies one usage record through the metering constructor.
+/// Copies one usage record through the flat record constructor.
 ///
-/// Every field visible through the record's getters is carried over. The cost
-/// round-trips exactly because the micro-USD integer renders as a six-digit
-/// decimal and normalization never rounds at that precision.
-pub(crate) fn usage_record(source: &UsageRecord) -> Result<UsageRecord, StorageError> {
-    let model = source.model().ok_or(StorageError::InvalidInput)?.to_owned();
-    let tokens = ObservedTokens::new(
+/// Every field visible through the record's getters is carried over,
+/// including an absent model, matching the SQLite adapter's round-trip.
+pub(crate) fn usage_record(source: &UsageRecord) -> UsageRecord {
+    UsageRecord::from_parts(
+        UsageRecordId::new(source.id().as_str()),
+        source.timestamp_unix_ms(),
+        Attribution::new(
+            source.attribution().user_id().clone(),
+            source.attribution().downstream_key_id().clone(),
+            source.attribution().upstream_key_id().clone(),
+            source.attribution().session_id().clone(),
+        ),
+        source.protocol(),
+        source.model().map(str::to_owned),
         source.input_tokens(),
         source.output_tokens(),
         source.reasoning_tokens(),
         source.cache_read_tokens(),
         source.cache_write_tokens(),
-    );
-    let cost = source
-        .cost()
-        .map(|c| ObservedCost::from_decimal_lexeme(micro_lexeme(c.value())));
-    let observation = UsageObservation::new(
-        source.protocol(),
-        Some(model),
-        tokens,
-        cost,
+        source.cost(),
         source.billing_source().map(str::to_owned),
         source.allowance(),
-    );
-    let attribution = Attribution::new(
-        source.attribution().user_id().clone(),
-        source.attribution().downstream_key_id().clone(),
-        source.attribution().upstream_key_id().clone(),
-        source.attribution().session_id().clone(),
-    );
-    let timing = RequestTiming::new(
-        source.timestamp_unix_ms(),
+        source.status(),
         source.first_byte_ms(),
         source.total_ms(),
-    );
-    record_from_observation(
-        UsageRecordId::new(source.id().as_str()),
-        &observation,
-        attribution,
-        timing,
-        source.status(),
     )
-    .map_err(|_| StorageError::InvalidInput)
 }

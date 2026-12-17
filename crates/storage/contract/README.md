@@ -4,7 +4,7 @@ Hexagonal storage ports for accounts, usage, quota, and upstream keys.
 
 ## Quick start
 
-Implement the narrow store traits for a persistence backend. The public interface is a typed skeleton in this revision; behavior is intentionally unimplemented.
+Implement the narrow store traits for a persistence backend. The in-memory and SQLite adapters provide production references.
 
 ## Mock implementation
 
@@ -124,11 +124,24 @@ impl KeyPoolStore for StubStore {
     async fn upsert_upstream_key(&self, _key: &StoredUpstreamKey) -> Result<(), StorageError> {
         Ok(())
     }
+    async fn upsert_upstream_keys(
+        &self,
+        _keys: &[StoredUpstreamKey],
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
     async fn set_upstream_key_enabled(
         &self,
         _id: &KeyId,
         _enabled: bool,
         _now_unix: u64,
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn latch_invalid_credential(
+        &self,
+        _id: &KeyId,
+        _observed_at_unix: u64,
     ) -> Result<(), StorageError> {
         Ok(())
     }
@@ -142,3 +155,8 @@ impl KeyPoolStore for StubStore {
 - Behavioral port coverage lives in the in-memory adapter's contract tests,
   including member and team reads and both membership listing directions.
 - enablement writes carry the enablement timestamp used by cross-service invalid-credential recovery ordering.
+- disable-cause records persist through upserts; operator disable records manual cause, enable clears it, and invalid-credential latch preserves the last-enablement instant.
+- invalid-credential latches are conditional and atomic: stale observations no-op, manual disables stay manual, and missing keys return not found.
+- batch upstream-key upserts validate uniqueness against original state and apply atomically; conflicts mutate nothing.
+- team-name uniqueness is enforced atomically by upserts in every adapter; collisions conflict without mutation.
+- usage dedupe enforces unique ids; bounded in-memory retention can lose dedupe for evicted ids (`TBD: bounded dedupe horizon`).

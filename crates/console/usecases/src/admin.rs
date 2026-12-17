@@ -101,16 +101,14 @@ where
                 tokens,
                 requests: row.requests(),
                 cost_micro_usd: row.cost_micro_usd(),
-                share_percent: if fleet_tokens == 0 {
-                    0
-                } else {
-                    u8::try_from((tokens.saturating_mul(100) / fleet_tokens).min(100))
-                        .unwrap_or(100)
-                },
+                share_percent: tokens
+                    .saturating_mul(100)
+                    .checked_div(fleet_tokens)
+                    .map_or(0, |share| u8::try_from(share.min(100)).unwrap_or(100)),
             }
         })
         .collect();
-    members.sort_by(|a, b| b.tokens.cmp(&a.tokens));
+    members.sort_by_key(|row| std::cmp::Reverse(row.tokens));
 
     let total_model_tokens: u64 = model_rows
         .iter()
@@ -125,16 +123,14 @@ where
                 requests: row.requests(),
                 tokens,
                 cost_micro_usd: row.cost_micro_usd(),
-                share_percent: if total_model_tokens == 0 {
-                    0
-                } else {
-                    u8::try_from((tokens.saturating_mul(100) / total_model_tokens).min(100))
-                        .unwrap_or(100)
-                },
+                share_percent: tokens
+                    .saturating_mul(100)
+                    .checked_div(total_model_tokens)
+                    .map_or(0, |share| u8::try_from(share.min(100)).unwrap_or(100)),
             }
         })
         .collect();
-    models.sort_by(|a, b| b.tokens.cmp(&a.tokens));
+    models.sort_by_key(|row| std::cmp::Reverse(row.tokens));
 
     Ok(AdminFleetView {
         totals,

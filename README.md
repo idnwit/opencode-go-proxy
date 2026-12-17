@@ -38,8 +38,9 @@ flowchart LR
 Images publish to `ghcr.io/idnwit/ocp-{proxy,account,console}` on release.
 
 ```sh
-# 1. account service — owns all state (in-memory in v1: restart wipes data)
+# 1. account service — owns all state in durable SQLite under /data
 docker run -d --name ocp-account -p 8082:8082 \
+  -v ocp-account-data:/data \
   -e OCP_SERVICE_TOKEN_PROXY=$(openssl rand -hex 24) \
   -e OCP_SERVICE_TOKEN_CONSOLE=$(openssl rand -hex 24) \
   -e OCP_ADMIN_KEYS=$(openssl rand -hex 16) \
@@ -87,9 +88,14 @@ account `127.0.0.1:8082`.
 | `OCP_SERVICE_TOKEN_PROXY` | yes | bearer token authorizing the proxy pair (≥32 chars) |
 | `OCP_SERVICE_TOKEN_CONSOLE` | yes | bearer token authorizing the console pair (≥32 chars) |
 | `OCP_ADMIN_KEYS` | yes | comma-separated machine admin keys (≥16 chars each) |
-| `OCP_UPSTREAM_KEYS` | no | comma-separated upstream key material, boot seeding |
+| `OCP_UPSTREAM_KEYS` | no | comma-separated upstream key material, atomic positional `boot-key-N` boot seeding; conflicts fail closed, removal leaves stored keys |
 | `OCP_ACCOUNT_BIND` | no | listen address, default `127.0.0.1:8082` |
+| `OCP_ACCOUNT_DB_PATH` | no | SQLite path; default `ocp-account.sqlite`, image uses `/data/account.sqlite` |
 | `OCP_BOOTSTRAP_ADMIN_EMAILS` | recommended | comma-separated emails granted admin at provisioning |
+
+The account image declares `VOLUME /data`; attach a volume to keep state across container replacement.
+Accounts, tokens, quotas, teams, memberships, usage records, and key metadata survive restarts.
+New SQLite files are created mode `0600`; existing files with group/other permissions fail closed on Unix.
 
 ### Inference proxy
 
@@ -126,8 +132,8 @@ account `127.0.0.1:8082`.
 | R5 | Console (Clerk/dev auth, tokens, usage, teams, key pool UI) | done — incl. runtime key management |
 | R6 | End-to-end proof | done — harness plus real Claude Code, Codex, and Pi clients |
 | R7 | Three-service split | done — proxy, account, console binaries |
-| R8 | Thin console completion | in progress — admin mutations and pool screen still degrade |
-| R9 | Durable storage adapter | planned — sqlite or postgres; today state is in-memory |
+| R8 | Thin console completion | done — admin mutations and key-pool view over internal endpoints |
+| R9 | Durable storage adapter | done — SQLite landed; retention and schema migration TBD |
 | R10 | Hardening | planned — bounded report queue, audit log, meter concurrency |
 
 ## Development

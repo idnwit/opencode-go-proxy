@@ -1,0 +1,58 @@
+# SQLite storage
+
+Durable SQLite adapter for accounts, usage, quota, and upstream keys.
+
+## Quick start
+
+Create or reopen a file-backed database with [`SqliteStorage::open`].
+Use [`SqliteStorage::in_memory`] for tests.
+
+```rust
+use ocp_storage_contract::{AccountStore, StorageError};
+use ocp_storage_sqlite::SqliteStorage;
+
+async fn run() -> Result<(), StorageError> {
+    let storage = SqliteStorage::open("ocp.sqlite").await?;
+    let _ = storage.list_members().await?;
+    Ok(())
+}
+```
+
+## Design
+
+The adapter uses toasty 0.7 with one pooled SQLite connection.
+Multi-step writes run inside one SQLite transaction.
+An absent path creates a fresh file; a fresh file creates the schema.
+Existing files validate tables, columns, nullability, primary keys, and unique constraints before use.
+Partial, foreign, malformed, or constraint-missing databases fail closed with `StorageError::Unavailable`.
+Fresh files use mode `0600` on Unix. Existing files must already deny group and other permission bits; open fails closed when they do not. Run `chmod 600 <path>` on an existing database before reopening.
+TBD: how should schema evolution beyond the initial schema be applied? Toasty 0.7 migrations are not applied automatically.
+TBD: what usage retention policy applies? Appended records are kept without eviction.
+Token hashes persist as lowercase hex; only digests are stored.
+Quota policies persist as canonical tab-separated text in dimension order.
+Empty policies persist as present entries with an empty encoding.
+Downstream token plaintext never reaches the file; only the hex hash is stored.
+Disable causes persist as encoded nullable text with fail-closed decoding.
+Usage query bounds above `i64::MAX` are rejected as unreachable.
+Corrupt stored rows decode to `StorageError::Unavailable`, never `InvalidInput`.
+Secrets never enter adapter logs, errors, or `Debug` output.
+
+## Tested behaviors
+
+- Token lookup returns member/token pairs only for enabled owners and matching stored hashes.
+- Member upserts round-trip identity, sync carried policies, and never clear operator-set policies; reads merge the policy store.
+- Token creation rejects duplicate ids and hashes; revocation, touch, and listings round-trip.
+- Private and team policies round-trip every dimension and bound, including empty policies.
+- Team and membership listings use deterministic order; removal drops policy access.
+- Team names are unique: collisions conflict without mutation; same-id updates keep their own name.
+- Upstream key listings use deterministic id order and round-trip secrets, enablement, and disable causes.
+- Secret duplicates conflict atomically; same-id re-upserts replace idempotently and carry disable causes; batch upserts validate ids and secrets against original state and apply atomically with no mutation on conflict.
+- Disabling a key records the manual cause and preserves its last-enablement instant; enabling clears the cause and records the mutation instant.
+- Invalid-credential latching is conditional and atomic: it requires an observation newer than last enablement, preserves last enablement, ignores stale observations, and keeps the manual cause on manually disabled keys.
+- Usage appends persist every field, reject duplicate ids, and survive concurrent appends.
+- Aggregation filters ranges and users, groups deterministically, saturates sums, and counts failed rows correctly.
+- Member usage returns newest records first within the limit with deterministic id tiebreaks.
+- Usage queries reject bounds above `i64::MAX`; representable bounds return records.
+- Corrupt stored rows fail closed as `StorageError::Unavailable`.
+- Reopening a file preserves all data, enablement, and disable causes; malformed or non-file paths fail closed, foreign or partial schemas and missing unique constraints fail closed, and absent paths create fresh files.
+- Downstream token plaintext never appears in the database file; fresh files use mode `0600` on Unix, and existing files with group or other permission bits fail closed.

@@ -3,9 +3,13 @@
 use ocp_internal_api::{
     DisableCauseWire, FailureClassWire, MetersWire, PoolSyncRequest, RuntimeKeyStatusWire,
 };
-use ocp_kernel_keypool::KeyId;
+use ocp_kernel_keypool::{DisableReason, KeyId};
 use ocp_storage_contract::{KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
 use ocp_storage_inmem::InMemoryStorage;
+
+use ocp_edge_admin::PoolInspector;
+
+use crate::registry_pool::RegistryPoolInspector;
 
 use super::{RuntimeRegistry, sync};
 
@@ -43,7 +47,7 @@ async fn response_carries_full_authoritative_set_with_material() {
     seed_key(&storage, "uk-a", "oc_sk_alpha0000000000000", true).await;
     seed_key(&storage, "uk-b", "oc_sk_bravo0000000000000", false).await;
     let registry = RuntimeRegistry::new();
-    let response = sync(&storage, &registry, &PoolSyncRequest::default(), NOW)
+    let response = sync(&storage, &registry, &PoolSyncRequest::default())
         .await
         .unwrap();
     assert_eq!(response.keys().len(), 2, "case=full-set");
@@ -74,7 +78,7 @@ async fn invalid_credential_report_latches_disable() {
         "uk-a",
         Some(FailureClassWire::InvalidCredential),
     )]);
-    let response = sync(&storage, &registry, &request, NOW).await.unwrap();
+    let response = sync(&storage, &registry, &request).await.unwrap();
     let key = &response.keys()[0];
     assert!(!key.enabled(), "case=latched-disabled");
     assert_eq!(
@@ -83,7 +87,7 @@ async fn invalid_credential_report_latches_disable() {
         "case=latched-cause"
     );
     // Sync never resurrects the key by itself: repeated rounds keep it disabled.
-    let response = sync(&storage, &registry, &PoolSyncRequest::default(), NOW)
+    let response = sync(&storage, &registry, &PoolSyncRequest::default())
         .await
         .unwrap();
     assert!(!response.keys()[0].enabled(), "case=never-resurrected");
@@ -99,9 +103,7 @@ async fn stale_report_after_admin_reenable_signals_clear_and_key_recovers() {
         Some(FailureClassWire::InvalidCredential),
         100,
     )]);
-    sync(&storage, &registry, &stale_request, 150)
-        .await
-        .unwrap();
+    sync(&storage, &registry, &stale_request).await.unwrap();
 
     // Explicit admin re-enable at t=200. The stale proxy report at t=100 is
     // still in flight and must not latch again.
@@ -109,9 +111,7 @@ async fn stale_report_after_admin_reenable_signals_clear_and_key_recovers() {
         .set_upstream_key_enabled(&KeyId::new("uk-a"), true, 200)
         .await
         .unwrap();
-    let response = sync(&storage, &registry, &stale_request, 210)
-        .await
-        .unwrap();
+    let response = sync(&storage, &registry, &stale_request).await.unwrap();
     let key = &response.keys()[0];
     assert!(key.enabled(), "case=stale-report-not-relatched");
     assert_eq!(key.disable_cause(), None, "case=enabled-cause-clear");
@@ -119,9 +119,7 @@ async fn stale_report_after_admin_reenable_signals_clear_and_key_recovers() {
 
     // Repeating the same stale round (as after a lost response) repeats the
     // clear signal instead of flapping back to disabled.
-    let response = sync(&storage, &registry, &stale_request, 220)
-        .await
-        .unwrap();
+    let response = sync(&storage, &registry, &stale_request).await.unwrap();
     assert!(
         response.keys()[0].enabled() && response.keys()[0].clear_invalid_credential(),
         "case=clear-repeated-until-proxy-recovers"
@@ -130,9 +128,7 @@ async fn stale_report_after_admin_reenable_signals_clear_and_key_recovers() {
     // Once the proxy applied the signal it stops reporting invalid credential;
     // the account retires the recovery signal and the key serves normally.
     let recovered_report = PoolSyncRequest::new(vec![report_for("uk-a", None)]);
-    let response = sync(&storage, &registry, &recovered_report, 230)
-        .await
-        .unwrap();
+    let response = sync(&storage, &registry, &recovered_report).await.unwrap();
     let key = &response.keys()[0];
     assert!(key.enabled(), "case=key-serves-again");
     assert!(!key.clear_invalid_credential(), "case=clear-signal-retired");
@@ -152,7 +148,7 @@ async fn new_invalid_credential_after_reenable_latches_again() {
         Some(FailureClassWire::InvalidCredential),
         201,
     )]);
-    let response = sync(&storage, &registry, &request, NOW).await.unwrap();
+    let response = sync(&storage, &registry, &request).await.unwrap();
     assert!(!response.keys()[0].enabled(), "case=new-failure-latches");
     assert_eq!(
         response.keys()[0].disable_cause(),
@@ -169,7 +165,7 @@ async fn runtime_reports_are_recorded_as_last_known() {
     let report = report_for("uk-a", Some(FailureClassWire::RateLimited))
         .with_cooldown_until(Some(1_700_000_300));
     let request = PoolSyncRequest::new(vec![report]);
-    sync(&storage, &registry, &request, NOW).await.unwrap();
+    sync(&storage, &registry, &request).await.unwrap();
     let status = registry.status("uk-a").unwrap();
     assert_eq!(
         status.cooldown_until_unix(),
@@ -190,6 +186,192 @@ async fn reports_for_unknown_keys_never_latch() {
         "uk-ghost",
         Some(FailureClassWire::InvalidCredential),
     )]);
-    let response = sync(&storage, &registry, &request, NOW).await.unwrap();
+    let response = sync(&storage, &registry, &request).await.unwrap();
     assert!(response.keys().is_empty(), "case=empty-set");
+}
+
+#[tokio::test]
+async fn disable_cause_and_latch_survive_restart() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "uk-a", "oc_sk_alpha0000000000000", true).await;
+    let first_run = RuntimeRegistry::new();
+    let invalid = PoolSyncRequest::new(vec![report_for(
+        "uk-a",
+        Some(FailureClassWire::InvalidCredential),
+    )]);
+    let response = sync(&storage, &first_run, &invalid).await.unwrap();
+    assert_eq!(
+        response.keys()[0].disable_cause(),
+        Some(DisableCauseWire::InvalidCredential),
+        "case=first-run-latch"
+    );
+    let stored = storage.list_upstream_keys().await.unwrap();
+    assert_eq!(
+        stored[0].disable_cause(),
+        Some(DisableReason::InvalidCredential),
+        "case=cause-persisted"
+    );
+
+    // New registry over the same storage models an account-service restart.
+    let restarted = RuntimeRegistry::new();
+    let response = sync(&storage, &restarted, &PoolSyncRequest::default())
+        .await
+        .unwrap();
+    let key = &response.keys()[0];
+    assert!(!key.enabled(), "case=stays-disabled-across-restart");
+    assert_eq!(
+        key.disable_cause(),
+        Some(DisableCauseWire::InvalidCredential),
+        "case=cause-survives-restart"
+    );
+    let statuses = RegistryPoolInspector::new(restarted.clone()).statuses(NOW + 100);
+    assert_eq!(
+        statuses[0].disabled_reason(),
+        Some(DisableReason::InvalidCredential),
+        "case=status-cause-survives-restart"
+    );
+
+    // Another restart round still reports the persisted cause.
+    let restarted_again = RuntimeRegistry::new();
+    let response = sync(&storage, &restarted_again, &PoolSyncRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        response.keys()[0].disable_cause(),
+        Some(DisableCauseWire::InvalidCredential),
+        "case=cause-still-reported"
+    );
+}
+
+#[tokio::test]
+async fn operator_manual_disable_overrides_invalid_credential_cause() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "uk-a", "oc_sk_alpha0000000000000", true).await;
+    let registry = RuntimeRegistry::new();
+    let invalid = PoolSyncRequest::new(vec![report_for(
+        "uk-a",
+        Some(FailureClassWire::InvalidCredential),
+    )]);
+    sync(&storage, &registry, &invalid).await.unwrap();
+    storage
+        .set_upstream_key_enabled(&KeyId::new("uk-a"), false, 350)
+        .await
+        .unwrap();
+    let response = sync(&storage, &registry, &PoolSyncRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        response.keys()[0].disable_cause(),
+        Some(DisableCauseWire::Manual),
+        "case=manual-overrides-invalid"
+    );
+    let stored = storage.list_upstream_keys().await.unwrap();
+    assert_eq!(
+        stored[0].disable_cause(),
+        Some(DisableReason::Manual),
+        "case=manual-cause-persisted"
+    );
+}
+
+#[tokio::test]
+async fn continuing_invalid_report_never_restores_invalid_cause_over_manual_disable() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "uk-a", "oc_sk_alpha0000000000000", true).await;
+    let registry = RuntimeRegistry::new();
+    let invalid = PoolSyncRequest::new(vec![report_invalid_at(
+        "uk-a",
+        Some(FailureClassWire::InvalidCredential),
+        100,
+    )]);
+    sync(&storage, &registry, &invalid).await.unwrap();
+    storage
+        .set_upstream_key_enabled(&KeyId::new("uk-a"), false, 350)
+        .await
+        .unwrap();
+
+    // A genuine proxy report newer than last_enabled still arrives while the
+    // key is manually disabled: the manual cause stays authoritative.
+    let continuing = PoolSyncRequest::new(vec![report_invalid_at(
+        "uk-a",
+        Some(FailureClassWire::InvalidCredential),
+        400,
+    )]);
+    let response = sync(&storage, &registry, &continuing).await.unwrap();
+    let key = &response.keys()[0];
+    assert!(!key.enabled(), "case=remains-disabled");
+    assert_eq!(
+        key.disable_cause(),
+        Some(DisableCauseWire::Manual),
+        "case=manual-cause-preserved"
+    );
+    let stored = storage.list_upstream_keys().await.unwrap();
+    assert_eq!(
+        stored[0].disable_cause(),
+        Some(DisableReason::Manual),
+        "case=stored-manual-cause"
+    );
+    assert_eq!(
+        stored[0].last_enabled_at_unix(),
+        1,
+        "case=last-enabled-kept"
+    );
+    let statuses = RegistryPoolInspector::new(registry).statuses(NOW + 100);
+    assert_eq!(
+        statuses[0].disabled_reason(),
+        Some(DisableReason::Manual),
+        "case=inspector-manual-cause"
+    );
+}
+
+#[tokio::test]
+async fn stale_report_after_restart_and_admin_reenable_signals_clear() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "uk-a", "oc_sk_alpha0000000000000", true).await;
+    let first_run = RuntimeRegistry::new();
+    let stale_request = PoolSyncRequest::new(vec![report_invalid_at(
+        "uk-a",
+        Some(FailureClassWire::InvalidCredential),
+        100,
+    )]);
+    sync(&storage, &first_run, &stale_request).await.unwrap();
+    storage
+        .set_upstream_key_enabled(&KeyId::new("uk-a"), true, 200)
+        .await
+        .unwrap();
+
+    // The account restarted after the admin re-enable: the new registry has
+    // no latch memory, but an enabled key reporting invalid credential still
+    // triggers the clear signal until the proxy recovers.
+    let restarted = RuntimeRegistry::new();
+    let response = sync(&storage, &restarted, &stale_request).await.unwrap();
+    let key = &response.keys()[0];
+    assert!(key.enabled(), "case=stored-enabled");
+    assert!(key.clear_invalid_credential(), "case=clear-signalled");
+    let recovered = PoolSyncRequest::new(vec![report_for("uk-a", None)]);
+    let response = sync(&storage, &restarted, &recovered).await.unwrap();
+    assert!(
+        !response.keys()[0].clear_invalid_credential(),
+        "case=clear-retired"
+    );
+}
+
+#[tokio::test]
+async fn manual_disable_of_unlatched_key_reports_manual_cause_after_restart() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "uk-a", "oc_sk_alpha0000000000000", false).await;
+    let restarted = RuntimeRegistry::new();
+    let response = sync(&storage, &restarted, &PoolSyncRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        response.keys()[0].disable_cause(),
+        Some(DisableCauseWire::Manual),
+        "case=manual-cause"
+    );
+    let statuses = RegistryPoolInspector::new(restarted).statuses(NOW);
+    assert_eq!(
+        statuses[0].disabled_reason(),
+        Some(DisableReason::Manual),
+        "case=manual-status"
+    );
 }

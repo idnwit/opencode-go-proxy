@@ -20,7 +20,10 @@ mod thin_ops;
 mod validate;
 
 pub use compose::{AppServices, build};
-pub use compose_account::{AccountBinConfig, AccountServices, build_account, run_account};
+pub use compose_account::{
+    AccountBinConfig, AccountServices, DEFAULT_ACCOUNT_DB_PATH, ENV_ACCOUNT_DB_PATH, build_account,
+    run_account,
+};
 pub use compose_console::{ConsoleBinConfig, ConsoleServices, build_console, run_console};
 pub use compose_proxy::{ProxyBinConfig, ProxyServices, build_proxy, run_proxy};
 pub use config::{

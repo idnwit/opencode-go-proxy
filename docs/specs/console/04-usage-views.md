@@ -31,7 +31,7 @@ Abstract: Members see their own usage dashboard and request history. Admins see 
 2. Filters: model, status, token, date range; filter state persists in the URL.
 3. Row detail expands in place and shows every field of the usage record except ids of upstream keys.
 4. History contains metadata only; there is no prompt or completion content anywhere in the console.
-5. `TBD: retention window` — in-memory storage means history resets on restart until the durable adapter lands.
+5. `TBD: retention window?` — durable SQLite history persists across restarts; no automated eviction exists yet.
 
 ## Admin views
 

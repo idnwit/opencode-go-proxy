@@ -61,8 +61,9 @@ pub fn reconcile_ops(
         // The invalid-credential latch: the proxy applies cause-disabled as
         // disabled until the service reports enablement again, which only an
         // explicit admin re-enable produces.
-        let disabled =
-            !key.enabled() || key.disable_cause() == Some(DisableCauseWire::InvalidCredential);
+        let invalid_cause = key.disable_cause() == Some(DisableCauseWire::InvalidCredential);
+        let disabled = !key.enabled() || invalid_cause;
+        let manual_cause = disabled && !invalid_cause;
         let existing = current.iter().find(|s| s.key_id().as_str() == key.key_id());
         match existing {
             None => {
@@ -77,7 +78,9 @@ pub fn reconcile_ops(
                     status.disabled_reason() == Some(DisableReason::InvalidCredential);
                 if key.enabled() && key.clear_invalid_credential() && invalid_latched {
                     ops.push(ReconcileOp::ClearInvalidCredential(id));
-                } else if disabled && !currently_disabled {
+                } else if disabled && (!currently_disabled || (manual_cause && invalid_latched)) {
+                    // A manual disable replaces a local invalid-credential
+                    // latch so the operator sees the authoritative cause.
                     ops.push(ReconcileOp::SetEnabled(id, false));
                 } else if !disabled && currently_disabled {
                     ops.push(ReconcileOp::SetEnabled(id, true));

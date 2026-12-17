@@ -142,7 +142,13 @@ reason = "The composition root selects Clerk for console identity"
 from = "app"
 to = "storage/inmem"
 kinds = ["uses"]
-reason = "The v1 composition root selects the in-memory storage adapter"
+reason = "The single-process dev/test composition keeps the in-memory storage adapter"
+
+[[link]]
+from = "app"
+to = "storage/sqlite"
+kinds = ["uses"]
+reason = "The account-service binary selects the durable SQLite storage adapter"
 
 [[link]]
 from = "app"

@@ -4,6 +4,10 @@ mod util;
 
 use std::sync::Arc;
 
+use ocp_kernel_accounts::{DownstreamKeyId, UserId};
+use ocp_kernel_keypool::{KeyId, SessionId};
+use ocp_kernel_metering::{Attribution, UsageRecord, UsageRecordId, UsageStatus};
+use ocp_pipeline_core::ProtocolFamily;
 use ocp_storage_contract::{StorageError, UsageGroup, UsageQuery, UsageStore};
 use ocp_storage_inmem::InMemoryStorage;
 use util::{block_on, record};
@@ -119,4 +123,108 @@ fn member_usage_orders_by_timestamp_not_insertion_order() {
         vec!["r-fast", "r-mid", "r-slow"],
         "case=timestamp_desc_despite_insertion_order"
     );
+}
+
+#[test]
+fn duplicate_record_id_conflicts_without_storing() {
+    let storage = InMemoryStorage::new();
+    block_on(storage.append_usage(record("dup", "alice", 100, "m", 1, 1, 1))).expect("append");
+    block_on(storage.append_usage(record("other", "alice", 200, "m", 1, 1, 1))).expect("append");
+
+    let duplicate = block_on(storage.append_usage(record("dup", "bob", 300, "m", 2, 2, 2)));
+    assert_eq!(
+        duplicate,
+        Err(StorageError::Conflict),
+        "case=duplicate-conflict"
+    );
+
+    let alice = block_on(storage.member_usage(&ocp_kernel_accounts::UserId::new("alice"), 10))
+        .expect("member usage");
+    let bob = block_on(storage.member_usage(&ocp_kernel_accounts::UserId::new("bob"), 10))
+        .expect("member usage");
+    assert_eq!(alice.len(), 2, "case=original-and-other-retained");
+    assert!(bob.is_empty(), "case=duplicate-stored-nothing");
+}
+
+#[test]
+fn concurrent_duplicate_ids_store_exactly_once() {
+    let storage = Arc::new(InMemoryStorage::new());
+    const THREADS: usize = 8;
+    let results: Vec<Result<(), StorageError>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..THREADS)
+            .map(|thread| {
+                let storage = Arc::clone(&storage);
+                scope.spawn(move || {
+                    let rec = record("shared-id", "alice", 100 + thread as u64, "m", 1, 1, 1);
+                    block_on(storage.append_usage(rec))
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("join"))
+            .collect()
+    });
+    let successes = results.iter().filter(|result| result.is_ok()).count();
+    let conflicts = results
+        .iter()
+        .filter(|result| matches!(result, Err(StorageError::Conflict)))
+        .count();
+    assert_eq!(successes, 1, "case=one-winner");
+    assert_eq!(conflicts, THREADS - 1, "case=rest-conflict");
+    let rows = block_on(storage.member_usage(&ocp_kernel_accounts::UserId::new("alice"), 10))
+        .expect("member usage");
+    assert_eq!(rows.len(), 1, "case=stored-once");
+}
+
+#[test]
+fn usage_query_rejects_unreachable_bounds() {
+    let cases = [
+        ("u64_max_end", 0, u64::MAX),
+        ("i64_max_plus_one_end", 0, i64::MAX as u64 + 1),
+        ("i64_max_plus_one_start", i64::MAX as u64 + 1, u64::MAX),
+    ];
+    for (name, from, to) in cases {
+        let result = UsageQuery::new(None, from, to, UsageGroup::User);
+        assert!(
+            matches!(result, Err(StorageError::InvalidInput)),
+            "case={name}"
+        );
+    }
+    let max = UsageQuery::new(None, 0, i64::MAX as u64, UsageGroup::User)
+        .expect("i64 max bound is representable");
+    assert_eq!(max.to_unix_ms(), i64::MAX as u64, "case=i64_max_allowed");
+}
+
+#[test]
+fn member_usage_roundtrips_record_without_model() {
+    let storage = InMemoryStorage::new();
+    let sparse = UsageRecord::from_parts(
+        UsageRecordId::new("sparse"),
+        100,
+        Attribution::new(
+            UserId::new("alice"),
+            DownstreamKeyId::new("dk-1"),
+            KeyId::new("uk-1"),
+            SessionId::new("session-1"),
+        ),
+        ProtocolFamily::AnthropicMessages,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        UsageStatus::Completed,
+        None,
+        0,
+    );
+    block_on(storage.append_usage(sparse)).expect("append");
+    let rows = block_on(storage.member_usage(&UserId::new("alice"), 10)).expect("member usage");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].model(), None, "case=absent-model-roundtrips");
+    assert_eq!(rows[0].id().as_str(), "sparse", "case=id");
 }

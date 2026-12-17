@@ -1,7 +1,9 @@
 //! `KeyPoolStore` implementation: upstream key records in deterministic order.
 
-use ocp_kernel_keypool::KeyId;
-use ocp_storage_contract::{KeyPoolStore, StorageError, StoredUpstreamKey};
+use std::collections::HashSet;
+
+use ocp_kernel_keypool::{DisableReason, KeyId};
+use ocp_storage_contract::{KeyPoolStore, StorageError, StoredUpstreamKey, UpstreamKeySecret};
 
 use crate::{InMemoryStorage, rebuild};
 
@@ -16,19 +18,30 @@ impl KeyPoolStore for InMemoryStorage {
     }
 
     async fn upsert_upstream_key(&self, key: &StoredUpstreamKey) -> Result<(), StorageError> {
-        let copy = rebuild::upstream_key(key);
+        self.upsert_upstream_keys(std::slice::from_ref(key)).await
+    }
+
+    async fn upsert_upstream_keys(&self, keys: &[StoredUpstreamKey]) -> Result<(), StorageError> {
+        let copies: Vec<StoredUpstreamKey> = keys.iter().map(rebuild::upstream_key).collect();
         let mut state = self.write()?;
-        // Secret uniqueness is enforced inside the same critical section as
-        // the insert (single storage owner), so concurrent additions of one
-        // credential under different ids cannot both succeed — the console
-        // and machine-admin pre-checks are race-prone by construction.
-        let duplicate_secret = state.upstream_keys.values().any(|existing| {
-            existing.id() != copy.id() && existing.secret().expose() == copy.secret().expose()
-        });
-        if duplicate_secret {
-            return Err(StorageError::Conflict);
+        // Uniqueness checks run against original state inside the same write
+        // lock, before any insert, so conflicts mutate nothing atomically.
+        let mut ids = HashSet::new();
+        let mut secrets = HashSet::new();
+        for key in &copies {
+            if !ids.insert(key.id().as_str()) || !secrets.insert(key.secret().expose()) {
+                return Err(StorageError::Conflict);
+            }
+            let duplicate = state.upstream_keys.values().any(|existing| {
+                existing.id() != key.id() && existing.secret().expose() == key.secret().expose()
+            });
+            if duplicate {
+                return Err(StorageError::Conflict);
+            }
         }
-        state.upstream_keys.insert(copy.id().clone(), copy);
+        for copy in copies {
+            state.upstream_keys.insert(copy.id().clone(), copy);
+        }
         Ok(())
     }
 
@@ -46,13 +59,42 @@ impl KeyPoolStore for InMemoryStorage {
         } else {
             copy.last_enabled_at_unix()
         };
+        let cause = if enabled {
+            None
+        } else {
+            Some(DisableReason::Manual)
+        };
         let updated = StoredUpstreamKey::new(
             copy.id().clone(),
-            ocp_storage_contract::UpstreamKeySecret::new(copy.secret().expose().to_owned()),
+            UpstreamKeySecret::new(copy.secret().expose().to_owned()),
             enabled,
             copy.created_at_unix(),
         )
-        .with_last_enabled_at_unix(last_enabled);
+        .with_last_enabled_at_unix(last_enabled)
+        .with_disable_cause(cause);
+        state.upstream_keys.insert(id.clone(), updated);
+        Ok(())
+    }
+
+    async fn latch_invalid_credential(
+        &self,
+        id: &KeyId,
+        observed_at_unix: u64,
+    ) -> Result<(), StorageError> {
+        let mut state = self.write()?;
+        let existing = state.upstream_keys.get(id).ok_or(StorageError::NotFound)?;
+        let copy = rebuild::upstream_key(existing);
+        if !copy.enabled() || observed_at_unix <= copy.last_enabled_at_unix() {
+            return Ok(());
+        }
+        let updated = StoredUpstreamKey::new(
+            copy.id().clone(),
+            UpstreamKeySecret::new(copy.secret().expose().to_owned()),
+            false,
+            copy.created_at_unix(),
+        )
+        .with_last_enabled_at_unix(copy.last_enabled_at_unix())
+        .with_disable_cause(Some(DisableReason::InvalidCredential));
         state.upstream_keys.insert(id.clone(), updated);
         Ok(())
     }

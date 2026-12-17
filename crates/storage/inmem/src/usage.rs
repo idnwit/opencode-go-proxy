@@ -123,6 +123,13 @@ fn group_key(record: &UsageRecord, group: UsageGroup) -> String {
 impl UsageStore for InMemoryStorage {
     async fn append_usage(&self, record: UsageRecord) -> Result<(), StorageError> {
         let mut state = self.write()?;
+        if state
+            .usage
+            .iter()
+            .any(|existing| existing.id() == record.id())
+        {
+            return Err(StorageError::Conflict);
+        }
         if state.usage.len() >= MAX_USAGE_RECORDS {
             state.usage.pop_front();
         }
@@ -168,11 +175,11 @@ impl UsageStore for InMemoryStorage {
             .collect();
         matching
             .sort_by(|a, b| (b.timestamp_unix_ms(), b.id()).cmp(&(a.timestamp_unix_ms(), a.id())));
-        matching
+        Ok(matching
             .into_iter()
             .take(limit)
             .map(rebuild::usage_record)
-            .collect()
+            .collect())
     }
 }
 

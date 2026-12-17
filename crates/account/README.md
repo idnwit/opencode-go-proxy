@@ -23,8 +23,8 @@ and key-pool metadata behind the storage port, per
 ## Tested behaviors
 
 - Invalid-credential latches recover through the full cycle: runtime failure, admin re-enable, sync clear signal, and restored service.
-- Pool sync latches only failures newer than stored enablement; repeated stale reports retire the clear signal only after the proxy is clean.
-- Usage-report dedupe appends each record once, makes duplicates success no-ops, and lets a retry through after a failed append.
+- Pool sync latches only failures newer than stored enablement atomically in storage; repeated stale reports retire the clear signal only after the proxy is clean, and continuing invalid reports never overwrite a manual disable cause.
+- Usage-report dedupe appends each record once, makes duplicates success no-ops across dedupe resets and storage conflicts, and lets a retry through after a failed append.
 - Validation touches `last_used_at_unix` for active tokens and never for revoked tokens.
 - Distinct proxy and console service tokens never cross-authenticate; neither service token authenticates machine admin.
 - Organization-role and bootstrap provisioning resolve admin server-side, case-insensitively for bootstrap email, and refresh stored role changes without restart.

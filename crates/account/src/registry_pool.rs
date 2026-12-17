@@ -25,7 +25,7 @@ fn statuses_of(registry: &RuntimeRegistry, now: UnixSeconds) -> Vec<KeyStatus> {
     registry
         .authoritative_entries()
         .into_iter()
-        .map(|(key_id, enabled)| {
+        .map(|(key_id, enabled, cause)| {
             let report = registry.status(&key_id);
             let cooldown_until = report.and_then(|status| status.cooldown_until_unix());
             let lifecycle = if !enabled {
@@ -43,13 +43,7 @@ fn statuses_of(registry: &RuntimeRegistry, now: UnixSeconds) -> Vec<KeyStatus> {
                 ),
                 None => (0, UpstreamMeters::new(None, None, None), None),
             };
-            let disabled_reason = (!enabled).then_some({
-                if registry.invalid_latch(&key_id).is_some() {
-                    DisableReason::InvalidCredential
-                } else {
-                    DisableReason::Manual
-                }
-            });
+            let disabled_reason = (!enabled).then_some(cause.unwrap_or(DisableReason::Manual));
             KeyStatus::new(KeyId::new(key_id), lifecycle, sticky, meters)
                 .with_cooldown_until(
                     (lifecycle == KeyLifecycle::Cooldown)

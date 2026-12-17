@@ -31,14 +31,15 @@ Abstract: Internal users authenticate with downstream keys issued through the co
 ```mermaid
 flowchart LR
     Acct[account service core] --> Port[storage port trait]
-    Port --> Mem[in-memory adapter, first implementation]
-    Port -. later .-> Sqlite[SQLite adapter]
+    Port --> Mem[in-memory adapter, first and test adapter]
+    Port --> Sqlite[SQLite durable adapter]
 ```
 
 1. All persistence goes through a storage port interface inside the account service; neither the proxy nor the console ever reaches storage directly.
-2. The first adapter is in-memory: accounts, usage records, and pool metadata reset on restart.
-3. Every adapter passes the same contract test suite. `TBD: suite location`
-4. `TBD: retention policy for usage records` — depends on the first durable adapter.
+2. The in-memory adapter remains the first and test adapter: accounts, usage records, and pool metadata reset on restart.
+3. The durable SQLite adapter persists accounts, tokens, quotas, teams, memberships, usage records, and key metadata across restarts.
+4. Every adapter passes the same contract test suite. `TBD: suite location`
+5. Retention policy remains `TBD: which policy applies to SQLite-kept usage records?`; SQLite keeps records until defined.
 
 ## Secret handling
 

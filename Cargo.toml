@@ -21,6 +21,7 @@ members = [
     "crates/pipeline/transforms",
     "crates/storage/contract",
     "crates/storage/inmem",
+    "crates/storage/sqlite",
     "crates/upstream/contract",
     "crates/upstream/opencode-go",
     "crates/internal-api",

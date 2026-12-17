@@ -223,3 +223,49 @@ fn removed_membership_disappears_from_listings() {
             .is_empty()
     );
 }
+
+fn named_team(id: &str, name: &str, amount: u64) -> Team {
+    Team::new(TeamId::new(id), name.to_owned(), policy(amount), 1_000).expect("valid team")
+}
+
+#[test]
+fn duplicate_team_name_conflicts_without_mutation() {
+    let storage = InMemoryStorage::new();
+    block_on(storage.upsert_team(&named_team("red", "Shared", 10))).expect("first team");
+    block_on(storage.upsert_team(&named_team("blue", "Blue", 20))).expect("second team");
+
+    let conflict = block_on(storage.upsert_team(&named_team("green", "Shared", 30)))
+        .expect_err("duplicate name conflicts");
+    assert_eq!(conflict, StorageError::Conflict, "case=duplicate-name");
+
+    // Re-upserting the same team id while keeping its own name succeeds.
+    block_on(storage.upsert_team(&named_team("red", "Shared", 99))).expect("same-name update");
+    let red = block_on(storage.find_team(&TeamId::new("red")))
+        .expect("read")
+        .expect("red exists");
+    assert_eq!(
+        red.policy().get(&Dimension::TokensTotal),
+        Some(QuotaBound::Finite(99)),
+        "case=same-id-update-applied"
+    );
+
+    // Renaming onto another team's name conflicts and leaves the team intact.
+    let rename = block_on(storage.upsert_team(&named_team("blue", "Shared", 50)))
+        .expect_err("rename onto existing name conflicts");
+    assert_eq!(rename, StorageError::Conflict, "case=rename-conflict");
+    let blue = block_on(storage.find_team(&TeamId::new("blue")))
+        .expect("read")
+        .expect("blue exists");
+    assert_eq!(blue.name(), "Blue", "case=rejected-rename-preserved");
+    assert_eq!(
+        blue.policy().get(&Dimension::TokensTotal),
+        Some(QuotaBound::Finite(20)),
+        "case=rejected-rename-policy-preserved"
+    );
+    assert!(
+        block_on(storage.find_team(&TeamId::new("green")))
+            .expect("read")
+            .is_none(),
+        "case=rejected-create-stored-nothing"
+    );
+}

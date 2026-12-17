@@ -14,7 +14,7 @@ Abstract: A team is a configuration convenience: the admin configures one quota 
 
 1. Teams exist only inside the console; Clerk knows nothing about them.
 2. A membership is unique per (team, user) pair.
-3. Team names are unique, 1–64 characters.
+3. Team names are unique, 1–64 characters, enforced atomically by storage upserts.
 4. Editing a team's policy changes the allocation of every member at once — that is the point of teams.
 
 ## Effective limit
