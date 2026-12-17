@@ -8,6 +8,7 @@ use ocp_console_usecases::{ConsoleIdentity, Period, RequestFilters};
 use ocp_kernel_accounts::{DownstreamKeyId, TokenName};
 use ocp_kernel_metering::UsageStatus;
 
+use crate::components::dim_note;
 use crate::pages;
 use crate::routes::{Shared, authenticate, internal_error, require_admin, respond};
 use crate::shell;
@@ -100,7 +101,7 @@ pub(crate) async fn dashboard(
         &identity,
         "Dashboard",
         shell::Nav::Dashboard,
-        pages::dashboard::render(&view),
+        || pages::dashboard::render(&view),
     ))
 }
 
@@ -118,7 +119,7 @@ pub(crate) async fn tokens_page(
         &identity,
         "Tokens",
         shell::Nav::Tokens,
-        pages::tokens::render(&rows),
+        || pages::tokens::render(&rows),
     ))
 }
 
@@ -146,7 +147,7 @@ pub(crate) async fn create_token(
     let name = TokenName::new(form.name.trim()).map_err(|_| {
         (
             StatusCode::UNPROCESSABLE_ENTITY,
-            Html("<p class=\"dim\">token names are 1–64 characters</p>".to_owned()),
+            Html(dim_note("token names are 1–64 characters")),
         )
             .into_response()
     })?;
@@ -159,7 +160,7 @@ pub(crate) async fn create_token(
             };
             (
                 status,
-                Html("<p class=\"dim\">token limit reached or name already active</p>".to_owned()),
+                Html(dim_note("token limit reached or name already active")),
             )
                 .into_response()
         })?;
@@ -206,8 +207,14 @@ pub(crate) async fn requests_page(
         let bucket = (age / 60_000).min(59) as usize;
         buckets[59 - bucket] = buckets[59 - bucket].saturating_add(1);
     }
-    let main = pages::requests::render(&page, &filters, &buckets);
-    Ok(respond(&headers, &identity, "Requests", shell::Nav::Requests, main).into_response())
+    Ok(respond(
+        &headers,
+        &identity,
+        "Requests",
+        shell::Nav::Requests,
+        || pages::requests::render(&page, &filters, &buckets),
+    )
+    .into_response())
 }
 
 pub(crate) async fn request_drawer(
@@ -250,7 +257,7 @@ pub(crate) async fn admin_usage(
         &identity,
         "Fleet usage",
         shell::Nav::AdminUsage,
-        pages::admin_usage::render(&view, period),
+        || pages::admin_usage::render(&view, period),
     ))
 }
 

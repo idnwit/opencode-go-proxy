@@ -296,3 +296,23 @@ fn absent_meter_renders_dash_never_zero_percent() {
         "case=never a fabricated zero percent: {html}"
     );
 }
+
+#[tokio::test]
+async fn pool_responses_carry_no_hydration_markers() {
+    let router = pool_router().await;
+    for path in ["/admin/pool", "/admin/pool/live", "/admin/pool/keys/new"] {
+        let response = router
+            .clone()
+            .oneshot(authed(path))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK, "case={path}");
+        let body = body_string(response).await;
+        for marker in ["data-hk", "<!--t-->", "<!--/-->", "<!-->"] {
+            assert!(
+                !body.contains(marker),
+                "case={path} marker={marker}: {body}"
+            );
+        }
+    }
+}

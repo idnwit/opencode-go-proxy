@@ -4,9 +4,13 @@
 
 use ocp_console_usecases::{AdminPoolView, PoolKeyRow};
 use ocp_kernel_keypool::{DisableReason, KeyLifecycle, MeterSnapshot};
+use sycamore::prelude::*;
 
-use crate::escape::esc;
+use crate::components::{
+    EmptyState, MeterTone, MiniMeter, Modal, PillTone, StatCard, StatusPill, bare_marker,
+};
 use crate::fmt;
+use crate::ssr;
 
 /// Formats a cooldown remainder as the pill shows it: `3m12s`, `45s`.
 fn cooldown_clock(secs: u64) -> String {
@@ -31,134 +35,178 @@ fn reset_hint(snapshot: &MeterSnapshot, now: u64) -> String {
 
 /// One quota-tier meter cell: mini-meter with percent and reset hint, or the
 /// empty `—` form when the meter was never observed (never a fabricated zero).
-fn meter_cell(snapshot: Option<&MeterSnapshot>, now: u64) -> String {
-    let (width, percent, hint, class) = match snapshot {
+fn meter_cell(snapshot: Option<&MeterSnapshot>, now: u64) -> View {
+    let (percent, percent_text, hint, tone) = match snapshot {
         Some(snapshot) => {
             let percent = snapshot.percent().min(100);
-            let class = if percent >= 100 {
-                " err"
-            } else if percent >= 80 {
-                " warn"
-            } else {
-                ""
-            };
             (
-                format!("{percent}%"),
+                percent,
                 format!("{percent}%"),
                 reset_hint(snapshot, now),
-                class,
+                MeterTone::pool(percent),
             )
         }
-        None => ("0%".to_owned(), "—".to_owned(), "rst —".to_owned(), ""),
+        None => (0, "—".to_owned(), "rst —".to_owned(), MeterTone::Plain),
     };
-    format!(
-        r#"<div class="month-top"><div class="mini-meter{class}" style="width:90px"><span style="width:{width}"></span></div><span class="month-percent">{percent}</span></div><div class="month-tokens">{hint}</div>"#
-    )
+    view! {
+        MiniMeter(
+            percent=percent,
+            percent_text=percent_text,
+            label=hint,
+            tone=tone,
+            width_style="width:90px"
+        )
+    }
 }
 
-fn state_cell(row: &PoolKeyRow) -> String {
+fn state_cell(row: &PoolKeyRow) -> View {
     match row.lifecycle {
         KeyLifecycle::Active if row.rate_limited_skip => {
-            r#"<span class="pill pill-ok">active</span> <span class="pill pill-dim">rate-limited skip</span>"#.to_owned()
+            let active = view! { StatusPill(tone=PillTone::Ok, label="active") };
+            let limited = view! { StatusPill(tone=PillTone::Dim, label="rate-limited skip") };
+            view! {
+                (active) " " (limited)
+            }
         }
-        KeyLifecycle::Active => r#"<span class="pill pill-ok">active</span>"#.to_owned(),
+        KeyLifecycle::Active => view! {
+            StatusPill(tone=PillTone::Ok, label="active")
+        },
         KeyLifecycle::Cooldown => {
             let remaining = cooldown_clock(row.cooldown_remaining_secs.unwrap_or(0));
-            format!(r#"<span class="pill pill-warn">cooldown {remaining}</span>"#)
+            let label = format!("cooldown {remaining}");
+            view! {
+                StatusPill(tone=PillTone::Warn, label=label)
+            }
         }
         KeyLifecycle::Disabled => {
-            let (class, reason) = match row.disabled_reason {
-                Some(DisableReason::InvalidCredential) => ("pill-err", "invalid credential"),
-                _ => ("pill-dim", "manual"),
+            let (tone, reason) = match row.disabled_reason {
+                Some(DisableReason::InvalidCredential) => (PillTone::Err, "invalid credential"),
+                _ => (PillTone::Dim, "manual"),
             };
-            format!(
-                r#"<span class="pill {class}">disabled</span><div class="month-tokens">{reason}</div>"#
-            )
+            view! {
+                StatusPill(tone=tone, label="disabled")
+                div(class="month-tokens") { (reason) }
+            }
         }
     }
 }
 
-fn action_cell(row: &PoolKeyRow) -> String {
-    let id = esc(row.key_id.as_str());
-    let masked = esc(&row.masked);
+fn action_cell(row: &PoolKeyRow) -> View {
+    let id = row.key_id.as_str().to_owned();
+    let masked = row.masked.clone();
     match row.lifecycle {
-        KeyLifecycle::Disabled => format!(
-            r#"<button class="btn-text" type="button" hx-post="/admin/pool/keys/{id}/enable" hx-target="closest tr" aria-label="Enable key {masked}">enable</button>"#
-        ),
-        _ => format!(
-            r#"<button class="btn-text" type="button" hx-post="/admin/pool/keys/{id}/disable" hx-target="closest tr" hx-confirm="Disable this key? Sticky sessions will be re-bound." aria-label="Disable key {masked}">disable</button>"#
-        ),
+        KeyLifecycle::Disabled => {
+            let url = format!("/admin/pool/keys/{id}/enable");
+            let aria = format!("Enable key {masked}");
+            view! {
+                button(
+                    class="btn-text",
+                    r#type="button",
+                    "hx-post"=url,
+                    "hx-target"="closest tr",
+                    "aria-label"=aria
+                ) { "enable" }
+            }
+        }
+        _ => {
+            let url = format!("/admin/pool/keys/{id}/disable");
+            let aria = format!("Disable key {masked}");
+            view! {
+                button(
+                    class="btn-text",
+                    r#type="button",
+                    "hx-post"=url,
+                    "hx-target"="closest tr",
+                    "hx-confirm"="Disable this key? Sticky sessions will be re-bound.",
+                    "aria-label"=aria
+                ) { "disable" }
+            }
+        }
+    }
+}
+
+fn row_view(row: &PoolKeyRow, now: u64) -> View {
+    let class = if row.lifecycle == KeyLifecycle::Disabled {
+        Some("dimmed")
+    } else {
+        None
+    };
+    let masked = row.masked.clone();
+    let added = format!("added {}", fmt::date(row.added_at_unix));
+    let state = state_cell(row);
+    let sticky = row.sticky_sessions.to_string();
+    let rolling = meter_cell(row.rolling.as_ref(), now);
+    let weekly = meter_cell(row.weekly.as_ref(), now);
+    let monthly = meter_cell(row.monthly.as_ref(), now);
+    let action = action_cell(row);
+    view! {
+        tr(class=class) {
+            td {
+                div(class="mono") { (masked) }
+                div(class="month-tokens") { (added) }
+            }
+            td { (state) }
+            td(class="num") { (sticky) }
+            td { (rolling) }
+            td { (weekly) }
+            td { (monthly) }
+            td { (action) }
+        }
     }
 }
 
 /// Renders one pool table row; also the htmx fragment returned after
 /// enable/disable mutations (`hx-target="closest tr"`).
 pub(crate) fn row_html(row: &PoolKeyRow, now: u64) -> String {
-    let dimmed = if row.lifecycle == KeyLifecycle::Disabled {
-        r#" class="dimmed""#
-    } else {
-        ""
-    };
-    format!(
-        r#"<tr{dimmed}>
-  <td><div class="mono">{}</div><div class="month-tokens">added {}</div></td>
-  <td>{}</td>
-  <td class="num">{}</td>
-  <td>{}</td>
-  <td>{}</td>
-  <td>{}</td>
-  <td>{}</td>
-</tr>"#,
-        esc(&row.masked),
-        fmt::date(row.added_at_unix),
-        state_cell(row),
-        row.sticky_sessions,
-        meter_cell(row.rolling.as_ref(), now),
-        meter_cell(row.weekly.as_ref(), now),
-        meter_cell(row.monthly.as_ref(), now),
-        action_cell(row),
-    )
+    ssr::render(move || row_view(row, now))
 }
 
-fn kpi_cards(view: &AdminPoolView) -> String {
-    let cooldown_class = if view.cooldown > 0 {
-        "stat-card warn-accent"
-    } else {
-        "stat-card"
-    };
+fn kpi_cards(view: &AdminPoolView) -> View {
     let cooldown_sub = match view.next_cooldown_in_secs {
         Some(secs) => format!("next expiry in {}", cooldown_clock(secs)),
         None => "none cooling".to_owned(),
     };
-    format!(
-        r#"<article class="stat-card"><div class="stat-label">Active keys</div><div><span class="stat-value">{}</span></div><div class="stat-sub">of {} in pool</div></article>
-      <article class="{cooldown_class}"><div class="stat-label">Cooldown</div><div><span class="stat-value">{}</span></div><div class="stat-sub">{}</div></article>
-      <article class="stat-card"><div class="stat-label">Disabled</div><div><span class="stat-value">{}</span></div><div class="stat-sub">{} invalid credential · {} manual</div></article>
-      <article class="stat-card"><div class="stat-label">Sessions sticky</div><div><span class="stat-value">{}</span></div><div class="stat-sub">bound to a pool key</div></article>"#,
-        view.active,
-        view.total,
-        view.cooldown,
-        esc(&cooldown_sub),
-        view.disabled,
-        view.invalid_credential,
-        view.manual,
-        view.sticky_total,
-    )
+    let active = view.active.to_string();
+    let cooldown = view.cooldown.to_string();
+    let disabled = view.disabled.to_string();
+    let sticky = view.sticky_total.to_string();
+    let active_sub = format!("of {} in pool", view.total);
+    let disabled_sub = format!(
+        "{} invalid credential · {} manual",
+        view.invalid_credential, view.manual
+    );
+    view! {
+        StatCard(label="Active keys", value=active, sub=active_sub)
+        StatCard(
+            label="Cooldown",
+            value=cooldown,
+            warn=view.cooldown > 0,
+            sub=cooldown_sub
+        )
+        StatCard(label="Disabled", value=disabled, sub=disabled_sub)
+        StatCard(
+            label="Sessions sticky",
+            value=sticky,
+            sub="bound to a pool key"
+        )
+    }
 }
 
-/// Renders the live region — KPI cards plus the pool table — inside the
-/// self-refreshing `#pool-live` wrapper. The same fragment answers
-/// `/admin/pool/live` htmx polls (every 30 s,
-/// `docs/specs/console/06-key-pool.md` rule 6) and `poolkeyschanged` events
-/// raised after mutations.
-pub(crate) fn live_html(view: &AdminPoolView, now: u64) -> String {
-    let mut rows = String::new();
-    for row in &view.rows {
-        rows.push_str(&row_html(row, now));
-    }
-    if view.rows.is_empty() {
-        rows = r#"<tr><td colspan="7"><div class="empty-state"><p>No upstream keys in the pool yet.</p></div></td></tr>"#.to_owned();
-    }
+fn live_view(view: &AdminPoolView, now: u64) -> View {
+    let kpis = kpi_cards(view);
+    let rows: View = if view.rows.is_empty() {
+        let empty = view! {
+            EmptyState(message="No upstream keys in the pool yet.")
+        };
+        view! {
+            tr {
+                td(colspan="7") { (empty) }
+            }
+        }
+    } else {
+        let rendered: Vec<View> = view.rows.iter().map(|row| row_view(row, now)).collect();
+        View::from(rendered)
+    };
     // Honest propagation timing (`docs/specs/console/06-key-pool.md`
     // actions rules 1-2): last-known sync views disclose that mutations and
     // meters lag one pool sync interval; a live-pool view stays silent.
@@ -167,61 +215,122 @@ pub(crate) fn live_html(view: &AdminPoolView, now: u64) -> String {
     } else {
         ""
     };
-    format!(
-        r##"<div id="pool-live" hx-get="/admin/pool/live" hx-trigger="every 30s, poolkeyschanged from:body" hx-swap="outerHTML">
-    <section class="kpi-row" aria-label="Pool summary">
-      {}
-    </section>
-    <section class="panel table-panel">
-      <div class="table-scroll"><table class="data-table">
-        <thead><tr><th>Key</th><th>State</th><th class="num">Sticky</th><th>Rolling 5h</th><th>Weekly</th><th>Monthly</th><th aria-label="Actions"></th></tr></thead>
-        <tbody>{rows}</tbody>
-      </table></div>
-    </section>
-    <p class="table-note">Selection is sticky-session first, then round-robin skipping keys whose rolling or monthly meter is rate-limited. Cooldowns expire automatically.{propagation}</p>
-</div>"##,
-        kpi_cards(view),
-    )
+    let note = format!(
+        "Selection is sticky-session first, then round-robin skipping keys whose rolling or monthly meter is rate-limited. Cooldowns expire automatically.{propagation}"
+    );
+    view! {
+        div(
+            id="pool-live",
+            "hx-get"="/admin/pool/live",
+            "hx-trigger"="every 30s, poolkeyschanged from:body",
+            "hx-swap"="outerHTML"
+        ) {
+            section(class="kpi-row", "aria-label"="Pool summary") { (kpis) }
+            section(class="panel table-panel") {
+                div(class="table-scroll") {
+                    table(class="data-table") {
+                        thead {
+                            tr {
+                                th { "Key" }
+                                th { "State" }
+                                th(class="num") { "Sticky" }
+                                th { "Rolling 5h" }
+                                th { "Weekly" }
+                                th { "Monthly" }
+                                th("aria-label"="Actions") {}
+                            }
+                        }
+                        tbody { (rows) }
+                    }
+                }
+            }
+            p(class="table-note") { (note) }
+        }
+    }
+}
+
+/// Renders the live region — KPI cards plus the pool table — inside the
+/// self-refreshing `#pool-live` wrapper. The same fragment answers
+/// `/admin/pool/live` htmx polls (every 30 s,
+/// `docs/specs/console/06-key-pool.md` rule 6) and `poolkeyschanged` events
+/// raised after mutations.
+pub(crate) fn live_html(view: &AdminPoolView, now: u64) -> String {
+    ssr::render(move || live_view(view, now))
 }
 
 /// Renders the full pool page main column.
-pub(crate) fn render_page(view: &AdminPoolView, now: u64) -> String {
-    let content = format!(
-        r##"    <header class="title-row">
-      <h1>Key pool</h1>
-      <button class="btn btn-primary" type="button" hx-get="/admin/pool/keys/new" hx-target="#key-dialog" aria-label="Add upstream key">Add key</button>
-    </header>
-    {}
-    <div id="key-dialog"></div>"##,
-        live_html(view, now),
-    );
-    crate::shell::main_column(&content)
+pub(crate) fn render_page(view: &AdminPoolView, now: u64) -> View {
+    let live = live_view(view, now);
+    let content = view! {
+        header(class="title-row") {
+            h1 { "Key pool" }
+            button(
+                class="btn btn-primary",
+                r#type="button",
+                "hx-get"="/admin/pool/keys/new",
+                "hx-target"="#key-dialog",
+                "aria-label"="Add upstream key"
+            ) { "Add key" }
+        }
+        (live)
+        div(id="key-dialog") {}
+    };
+    crate::shell::main_column(content)
+}
+
+/// Renders the add-key success response: refreshed live fragment plus the
+/// out-of-band modal close.
+pub(crate) fn add_key_response(view: &AdminPoolView, now: u64) -> String {
+    ssr::render(move || {
+        let live = live_view(view, now);
+        view! {
+            (live)
+            div(id="key-dialog", "hx-swap-oob"="true") {}
+        }
+    })
 }
 
 /// Renders the add-key modal fragment; `error` carries a validation or
 /// conflict message when a submission failed.
 pub(crate) fn add_key_dialog(error: Option<&str>) -> String {
-    let error_html = error.map_or(String::new(), |message| {
-        format!(
-            r#"<p class="modal-help" style="color:var(--err,#b00);margin-bottom:10px">{}</p>"#,
-            esc(message)
-        )
-    });
-    format!(
-        r##"<dialog class="modal" open aria-modal="true" aria-labelledby="add-key-title">
-  <div class="modal-inner">
-    <h2 class="modal-title" id="add-key-title">Add upstream key</h2>
-    <p class="modal-help">Paste an opencode-go upstream key. It enters the pool as active immediately.</p>
-    <form hx-post="/admin/pool/keys" hx-target="#key-dialog">
-      <input class="inline-input mono" type="text" name="key" placeholder="oc_sk_…" aria-label="Upstream key" autocomplete="off" spellcheck="false" style="width:100%;height:32px;margin-bottom:10px">
-      {error_html}
-      <p class="modal-help" style="margin-bottom:15px">The key is stored in the proxy storage and never shown again.</p>
-      <div class="modal-actions">
-        <button class="btn btn-ghost" type="button" data-close-dialog>Cancel</button>
-        <button class="btn btn-primary" type="submit">Add key</button>
-      </div>
-    </form>
-  </div>
-</dialog>"##
-    )
+    let error_message = error.map(str::to_owned);
+    ssr::render(move || {
+        let error_view = match error_message {
+            Some(message) => view! {
+                p(
+                    class="modal-help",
+                    style="color:var(--err,#b00);margin-bottom:10px"
+                ) { (message) }
+            },
+            None => View::new(),
+        };
+        let cancel_attrs = bare_marker("data-close-dialog");
+        view! {
+            Modal(title_id="add-key-title", title="Add upstream key") {
+                p(class="modal-help") {
+                    "Paste an opencode-go upstream key. It enters the pool as active immediately."
+                }
+                form("hx-post"="/admin/pool/keys", "hx-target"="#key-dialog") {
+                    input(
+                        class="inline-input mono",
+                        r#type="text",
+                        name="key",
+                        placeholder="oc_sk_…",
+                        "aria-label"="Upstream key",
+                        autocomplete="off",
+                        "spellcheck"="false",
+                        style="width:100%;height:32px;margin-bottom:10px"
+                    )
+                    (error_view)
+                    p(class="modal-help", style="margin-bottom:15px") {
+                        "The key is stored in the proxy storage and never shown again."
+                    }
+                    div(class="modal-actions") {
+                        button(class="btn btn-ghost", r#type="button", ..cancel_attrs) { "Cancel" }
+                        button(class="btn btn-primary", r#type="submit") { "Add key" }
+                    }
+                }
+            }
+        }
+    })
 }

@@ -1,0 +1,79 @@
+# 05 — Console rendering
+
+Status: draft
+Owns: console HTML rendering with sycamore SSR, htmx boundary, SSR helper, typed design-system components, escaping
+
+Abstract: The console renders HTML on the server with sycamore 0.9.4 in native SSR mode. It ships no client WASM and never hydrates; htmx remains the sole interaction model. Typed Rust components implement the design-system catalog in `.generated/console-design/DESIGN.md`. One helper strips sycamore's hydration artifacts and relies on sycamore escaping for every dynamic value.
+
+## Dependencies
+
+1. `crates/console/web` depends on `sycamore = "0.9.4"` only for `view!`, `#[component]`, and `render_to_string`.
+2. Builds target native server binaries; no wasm target or `hydrate` feature is enabled.
+3. htmx loads from the CDN once in the shell; interactions stay server-side.
+
+## Rendering pipeline
+
+```mermaid
+flowchart LR
+    H[handler] --> V[sycamore view tree]
+    V --> R[ssr::render]
+    R --> S[strip hydration artifacts]
+    S --> O[HTML fragment or document]
+```
+
+1. Pages and fragments build a sycamore `View` inside the render closure.
+2. `ssr::render` calls `sycamore::render_to_string`, then removes hydration-only artifacts.
+3. `ssr::render_document` prepends the static `<!doctype html>` line.
+4. `ssr::render` must own view construction so the sycamore reactive root exists.
+
+## Hydration artifact stripping
+
+1. Sycamore 0.9.4 always enables its hydration registry during SSR.
+2. Output carries `data-hk="suspense.element"` attributes and marker comments `<!--t-->`, `<!-->`, `<!--/-->`.
+3. `ssr::strip_hydration_artifacts` removes them in one linear, regex-free pass.
+4. The pass strips `data-hk` only inside start tags; text nodes and attribute values are copied unchanged.
+5. Escaping turns `<` and `>` into entities in text, so marker comments cannot occur in user data.
+6. Tests prove user text shaped like `data-hk="0.0"` survives stripping.
+
+## Escaping guarantee
+
+1. Every dynamic value renders through sycamore text or attribute nodes; sycamore escapes it.
+2. `dangerously_set_inner_html` is allowed only for the trusted static `GLOBAL_SCRIPT` constant.
+3. No dynamic or user data reaches `dangerously_set_inner_html`.
+4. Tests cover `</script>`, `<script>`, quotes, and ampersands in text and attributes.
+
+## Typed component catalog
+
+Location: `crates/console/web/src/components/` plus shell components in `crates/console/web/src/shell.rs`.
+Components mirror `.generated/console-design/DESIGN.md` names and stable class contracts.
+
+| Component | Module | Contract |
+|---|---|---|
+| `StatusPill` / `PillTone` | `components/primitives.rs` | `.pill-*` tones |
+| `QuotaMeter` | `components/primitives.rs` | `.quota-meter` width |
+| `StatCard` | `components/primitives.rs` | `.stat-card`, optional sub/meter/warn |
+| `PeriodPills` | `components/primitives.rs` | `.filter-bar` period buttons |
+| `EmptyState` | `components/primitives.rs` | `.empty-state` teaching text, optional action |
+| `MiniMeter` / `MeterTone` | `components/data.rs` | `.mini-meter` rows and thresholds |
+| `RankRow` / `RankList` | `components/data.rs` | `.rank-row` list and empty state |
+| `RequestTable` / `RequestRowView` / `RequestStatusPill` | `components/requests.rs` | Request history table and rows |
+| `Modal` | `components/modal.rs` | `dialog.modal` shell |
+| `Sidebar` / `DocumentShell` / `MainColumn` / `SignInSplash` | `shell.rs` | Layouts L1 and L6 |
+| SVG charts | `svg.rs` | server-rendered chart geometry |
+
+Rules:
+
+1. Components take typed props; defaults cover omitted optional fields.
+2. Component output preserves design-system classes, IDs, aria labels, forms, and htmx attributes.
+3. Page-specific dialogs, drawers, and fragments compose these components through `view!`.
+4. `bare_marker` spreads valueless marker attributes such as `data-close-dialog` and `open`.
+
+## Interaction boundary
+
+1. htmx owns filter swaps, inline edits, drawer fragments, modal morph, and cursor pagination.
+2. One handler serves a full page or bare fragment based on `HX-Request`.
+3. No client WASM bundle, hydration script, or client router exists.
+
+## Open questions
+
+- TBD: should static assets move from CDN to self-hosted bundles?

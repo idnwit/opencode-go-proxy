@@ -28,7 +28,7 @@ pub(crate) async fn admin_members(
         &identity,
         "Members",
         shell::Nav::AdminMembers,
-        pages::admin_members::render_list(&rows),
+        || pages::admin_members::render_list(&rows),
     ))
 }
 
@@ -49,13 +49,12 @@ pub(crate) async fn admin_member_detail(
         .await
         .map(|page| page.rows)
         .unwrap_or_default();
-    let main = pages::admin_members::render_detail(&view, &recent, (state.ops.now_unix)());
     Ok(respond(
         &headers,
         &identity,
         "Member",
         shell::Nav::AdminMembers,
-        main,
+        || pages::admin_members::render_detail(&view, &recent, (state.ops.now_unix)()),
     ))
 }
 
@@ -83,13 +82,12 @@ pub(crate) async fn admin_revoke_token(
     let view = (state.ops.member_detail)((identity_clone(&identity), user))
         .await
         .map_err(|_| internal_error())?;
-    let main = pages::admin_members::render_detail(&view, &[], (state.ops.now_unix)());
     Ok(respond(
         &headers,
         &identity,
         "Member",
         shell::Nav::AdminMembers,
-        main,
+        || pages::admin_members::render_detail(&view, &[], (state.ops.now_unix)()),
     )
     .into_response())
 }
@@ -161,13 +159,12 @@ pub(crate) async fn edit_quota(
     let view = (state.ops.member_detail)((identity_clone(&identity), user))
         .await
         .map_err(|_| internal_error())?;
-    let main = pages::admin_members::render_detail(&view, &[], (state.ops.now_unix)());
     Ok(respond(
         &headers,
         &identity,
         "Member",
         shell::Nav::AdminMembers,
-        main,
+        || pages::admin_members::render_detail(&view, &[], (state.ops.now_unix)()),
     )
     .into_response())
 }

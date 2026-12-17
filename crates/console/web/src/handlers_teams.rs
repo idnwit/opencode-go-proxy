@@ -28,7 +28,7 @@ pub(crate) async fn admin_teams(
         &identity,
         "Teams",
         shell::Nav::AdminTeams,
-        pages::admin_teams::render_list(&rows),
+        || pages::admin_teams::render_list(&rows),
     ))
 }
 
@@ -102,7 +102,7 @@ pub(crate) async fn admin_team_detail(
         &identity,
         "Team",
         shell::Nav::AdminTeams,
-        pages::admin_teams::render_detail(&view),
+        || pages::admin_teams::render_detail(&view),
     ))
 }
 

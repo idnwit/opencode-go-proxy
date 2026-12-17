@@ -25,13 +25,12 @@ pub(crate) async fn admin_pool(
     let view = (state.ops.pool_view)(identity_clone(&identity))
         .await
         .map_err(|_| internal_error())?;
-    let main = pages::admin_pool::render_page(&view, (state.ops.now_unix)());
     Ok(respond(
         &headers,
         &identity,
         "Key pool",
         shell::Nav::AdminPool,
-        main,
+        || pages::admin_pool::render_page(&view, (state.ops.now_unix)()),
     ))
 }
 
@@ -94,8 +93,7 @@ pub(crate) async fn add_key(
             let view = (state.ops.pool_view)(identity_clone(&identity))
                 .await
                 .map_err(|_| internal_error())?;
-            let live = pages::admin_pool::live_html(&view, (state.ops.now_unix)());
-            let body = format!(r#"{live}<div id="key-dialog" hx-swap-oob="true"></div>"#);
+            let body = pages::admin_pool::add_key_response(&view, (state.ops.now_unix)());
             Ok((
                 StatusCode::OK,
                 [

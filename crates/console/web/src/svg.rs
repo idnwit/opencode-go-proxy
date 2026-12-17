@@ -5,8 +5,8 @@
 //! Empty data renders ghost bars per the design catalog.
 
 use ocp_console_usecases::DaySeriesRow;
+use sycamore::prelude::*;
 
-use crate::escape::esc;
 use crate::fmt::tokens;
 
 /// Column pitch in px between day bars in the sample charts.
@@ -24,24 +24,30 @@ const MAX_HEIGHT: f64 = 126.0;
 ///
 /// Series stack bottom-up in `--chart-1..6` fixed order per model rank, tooltips
 /// are native `<title>` elements, and the baseline is the only gridline.
-pub(crate) fn stacked_bars(days: &[DaySeriesRow], models: &[String], label: &str) -> String {
-    let mut svg = format!(
-        r#"<svg viewBox="0 0 1160 180" role="img" aria-label="{}">"#,
-        esc(label)
-    );
+pub(crate) fn stacked_bars(days: &[DaySeriesRow], models: &[String], label: &str) -> View {
     let max_total = days.iter().map(|day| day.total).max().unwrap_or(0);
+    let mut shapes = Vec::new();
     if max_total == 0 {
         // Empty ghost bars: uniform low-opacity columns teaching the shape.
         for (index, _day) in days.iter().enumerate().take(30) {
-            let x = ORIGIN_X + index * PITCH;
-            svg.push_str(&format!(
-                r#"<rect x="{x}" y="100" width="{WIDTH}" height="50" rx="2" fill="var(--chart-1)" opacity=".12"></rect>"#
-            ));
+            let x = (ORIGIN_X + index * PITCH).to_string();
+            let width = WIDTH.to_string();
+            shapes.push(view! {
+                rect(
+                    x=x,
+                    y="100",
+                    width=width,
+                    height="50",
+                    rx="2",
+                    fill="var(--chart-1)",
+                    opacity=".12"
+                ) {}
+            });
         }
     } else {
+        let scale = MAX_HEIGHT / max_total as f64;
         for (index, day) in days.iter().enumerate() {
-            let x = ORIGIN_X + index * PITCH;
-            let scale = MAX_HEIGHT / max_total as f64;
+            let x_value = ORIGIN_X + index * PITCH;
             let mut y = BASELINE;
             for (series_index, (model, value)) in day.series.iter().enumerate() {
                 if *value == 0 {
@@ -59,24 +65,55 @@ pub(crate) fn stacked_bars(days: &[DaySeriesRow], models: &[String], label: &str
                     crate::fmt::date_ms(day.day_start_ms),
                     tokens(*value)
                 );
-                svg.push_str(&format!(
-                    r#"<rect x="{x}" y="{y:.0}" width="{WIDTH}" height="{height:.0}" rx="2" fill="var(--chart-{color_index})"><title>{}</title></rect>"#,
-                    esc(&title)
-                ));
+                let x_text = x_value.to_string();
+                let width_text = WIDTH.to_string();
+                let y_text = format!("{y:.0}");
+                let height_text = format!("{height:.0}");
+                let fill = format!("var(--chart-{color_index})");
+                shapes.push(view! {
+                    rect(
+                        x=x_text,
+                        y=y_text,
+                        width=width_text,
+                        height=height_text,
+                        rx="2",
+                        fill=fill
+                    ) {
+                        title { (title) }
+                    }
+                });
             }
             if (index + 1) % 5 == 0 || index == 0 {
-                let label_x = x + WIDTH / 2;
+                let label_x = (x_value + WIDTH / 2).to_string();
                 let text = crate::fmt::date_ms(day.day_start_ms);
-                svg.push_str(&format!(
-                    r#"<text x="{label_x}" y="169" text-anchor="middle" fill="var(--text-faint)" font-family="IBM Plex Mono" font-size="10">{text}</text>"#
-                ));
+                shapes.push(view! {
+                    text(
+                        x=label_x,
+                        y="169",
+                        "text-anchor"="middle",
+                        fill="var(--text-faint)",
+                        "font-family"="IBM Plex Mono",
+                        "font-size"="10"
+                    ) { (text) }
+                });
             }
         }
     }
-    svg.push_str(
-        r#"<line x1="16" y1="150.5" x2="1154" y2="150.5" stroke="var(--border-strong)" stroke-width="1"/></svg>"#,
-    );
-    svg
+    let label_attr = label.to_owned();
+    let shapes = View::from(shapes);
+    view! {
+        svg("viewBox"="0 0 1160 180", "role"="img", "aria-label"=label_attr) {
+            (shapes)
+            line(
+                x1="16",
+                y1="150.5",
+                x2="1154",
+                y2="150.5",
+                stroke="var(--border-strong)",
+                "stroke-width"="1"
+            ) {}
+        }
+    }
 }
 
 /// Renders the request-volume histogram strip over 60 buckets.
@@ -85,21 +122,40 @@ pub(crate) fn stacked_bars(days: &[DaySeriesRow], models: &[String], label: &str
 /// bars, accent fill at 40% opacity. The label states honestly what the
 /// buckets cover: the loaded history rows bucketed by minute-of-age across
 /// the last hour, not a fleet-wide per-minute series.
-pub(crate) fn histogram(bucket_counts: &[u64]) -> String {
+pub(crate) fn histogram(bucket_counts: &[u64]) -> View {
     let max = bucket_counts.iter().copied().max().unwrap_or(0).max(1);
-    let mut svg = String::from(
-        r#"<svg viewBox="0 0 299 40" preserveAspectRatio="none" role="img" aria-label="Loaded requests per minute over the last hour" style="width:100%;height:40px;display:block">"#,
-    );
+    let mut bars = Vec::new();
     for (index, count) in bucket_counts.iter().enumerate().take(60) {
         let height = ((*count as f64 / max as f64) * 38.0).max(1.0) as u32;
-        let x = index * 5;
-        let y = 40 - height;
-        svg.push_str(&format!(
-            r#"<rect x="{x}" y="{y}" width="3" height="{height}" fill="var(--accent)" opacity=".4"><title>{count} requests</title></rect>"#
-        ));
+        let x = (index * 5).to_string();
+        let y = (40 - height).to_string();
+        let height = height.to_string();
+        let title = format!("{count} requests");
+        bars.push(view! {
+            rect(
+                x=x,
+                y=y,
+                width="3",
+                height=height,
+                fill="var(--accent)",
+                opacity=".4"
+            ) {
+                title { (title) }
+            }
+        });
     }
-    svg.push_str("</svg>");
-    svg
+    let bars = View::from(bars);
+    view! {
+        svg(
+            "viewBox"="0 0 299 40",
+            "preserveAspectRatio"="none",
+            "role"="img",
+            "aria-label"="Loaded requests per minute over the last hour",
+            style="width:100%;height:40px;display:block"
+        ) {
+            (bars)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -116,7 +172,8 @@ mod tests {
 
     #[test]
     fn empty_data_renders_ghost_bars() {
-        let svg = stacked_bars(&[day(0, 0, vec![])], &[], "test");
+        let days = [day(0, 0, vec![])];
+        let svg = crate::ssr::render(move || stacked_bars(&days, &[], "test"));
         assert!(svg.contains("opacity=\".12\""), "case=ghost bars");
         assert!(svg.contains("viewBox=\"0 0 1160 180\""), "case=geometry");
     }
@@ -124,7 +181,8 @@ mod tests {
     #[test]
     fn stacked_bars_render_series_and_titles() {
         let days = vec![day(1_708_560_000_000, 100, vec![("kimi-k3", 100)])];
-        let svg = stacked_bars(&days, &["kimi-k3".to_owned()], "test");
+        let models = vec!["kimi-k3".to_owned()];
+        let svg = crate::ssr::render(move || stacked_bars(&days, &models, "test"));
         assert!(svg.contains("var(--chart-1)"), "case=accent fill");
         assert!(svg.contains("<title>"), "case=native tooltips");
         assert!(
@@ -135,7 +193,8 @@ mod tests {
 
     #[test]
     fn histogram_renders_bucket_bars() {
-        let svg = &histogram(&[5, 10, 1]);
+        let buckets = [5, 10, 1];
+        let svg = crate::ssr::render(move || histogram(&buckets));
         assert!(svg.matches("<rect").count() == 3, "case=one bar per bucket");
     }
 }
