@@ -27,6 +27,7 @@ Quota:
 - Team reads round-trip name, policy, and creation time; listings use deterministic id order.
 - Team names are unique: collisions conflict without mutation, while same-id updates keep their own name.
 - Membership listings per member and per team use deterministic order and round-trip creation time.
+- Team deletion removes the team and cascades its memberships.
 - Membership determines team policies in deterministic team order.
 - Removing membership drops policy access and listing rows.
 

@@ -1,4 +1,4 @@
-//! Client-side failures of the internal service API.
+//! Client-side failures of the `/proxy/` service API.
 //!
 //! Errors never carry the service token, key material, or hashes; the stable
 //! `code()` string is the only operator-facing detail.
@@ -20,10 +20,10 @@ impl ClientError {
     /// Returns the stable error code for logs.
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Unreachable => "account_service_unreachable",
-            Self::UnexpectedStatus => "account_service_unexpected_status",
-            Self::MalformedResponse => "account_service_malformed_response",
-            Self::InvalidConfig => "account_service_invalid_config",
+            Self::Unreachable => "console_service_unreachable",
+            Self::UnexpectedStatus => "console_service_unexpected_status",
+            Self::MalformedResponse => "console_service_malformed_response",
+            Self::InvalidConfig => "console_service_invalid_config",
         }
     }
 }

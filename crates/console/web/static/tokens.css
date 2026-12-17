@@ -1,94 +1,99 @@
-/* opencode-go-proxy console — design tokens
-   dark, dense, single-accent. inference-platform style. */
-
 :root {
-  /* surfaces — near-black neutral, slightly cool */
-  --bg: #0c0e11;
-  --bg-raised: #12161b;
-  --bg-overlay: #181e25;
-  --bg-hover: rgba(255, 255, 255, 0.03);
-  --bg-active: rgba(255, 255, 255, 0.05);
-
-  /* borders */
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.14);
-  --border-dashed: rgba(255, 255, 255, 0.16);
-
-  /* text */
-  --text: #d7dee6;
-  --text-strong: #f2f5f8;
-  --text-dim: #8598ab;
-  --text-faint: #5a6a7a;
-
-  /* single accent — cyan-teal */
-  --accent: #3bc9cf;
-  --accent-strong: #5fd9de;
-  --accent-dim: rgba(59, 201, 207, 0.12);
-  --accent-text: #0c0e11;
-
-  /* status — never decorative */
-  --ok: #4cc38a;
-  --ok-dim: rgba(76, 195, 138, 0.12);
-  --warn: #f0a832;
-  --warn-dim: rgba(240, 168, 50, 0.12);
-  --err: #e5534b;
-  --err-dim: rgba(229, 83, 75, 0.12);
-  --info: #9d8cff;
-  --info-dim: rgba(157, 140, 255, 0.12);
-
-  /* chart series — categorical, ordered, max 6 */
-  --chart-1: #3bc9cf;
-  --chart-2: #9d8cff;
-  --chart-3: #4cc38a;
-  --chart-4: #f0a832;
-  --chart-5: #e58bb1;
-  --chart-6: #8598ab;
-
-  /* typography */
-  --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
-  --text-xs: 11px;
-  --text-sm: 12.5px;
-  --text-md: 13.5px;
-  --text-lg: 15px;
-  --text-xl: 20px;
-  --text-2xl: 26px;
-
-  /* density */
-  --row-h: 38px;
-  --pad-card: 16px;
-  --pad-page: 24px;
-  --gap: 12px;
-
-  /* shape */
-  --radius: 6px;
-  --radius-lg: 8px;
-
-  /* layout */
-  --sidebar-w: 220px;
-  --content-max: 1200px;
-
-  /* elevation — sparing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-full: 9999px;
+  --control-sm: 24px;
+  --control-md: 28px;
+  --control-lg: 32px;
+  --row: 32px;
+  --sidebar: 224px;
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --dur-fast: 120ms;
+  --dur-spin: 700ms;
+  --ease: linear;
+  --z-sticky: 10;
+  --z-dropdown: 100;
+  --z-drawer: 200;
+  --z-dialog: 300;
+  --z-toast: 400;
+  --z-tooltip: 500;
+}
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d0e10;
+  --surface: #141619;
+  --surface-raised: #1b1e22;
+  --line: #272b31;
+  --line-strong: #3a4049;
+  --line-control: #646b76;
+  --ink: #e4e6e9;
+  --ink-muted: #9ba2ac;
+  --ink-faint: #858c97;
+  --accent: #ee8a45;
+  --accent-soft: #33200f;
+  --on-accent: #0d0e10;
+  --focus: #6cb0ff;
+  --ok: #4cc26a;
+  --ok-soft: #10281a;
+  --warn: #d9a53a;
+  --warn-soft: #2d230c;
+  --err: #f2675e;
+  --err-soft: #33150f;
+  --info: #6cb0ff;
+  --info-soft: #0f2236;
+  --overlay: rgba(0, 0, 0, 0.6);
+  --series-1: #3987e5;
+  --series-2: #199e70;
+  --series-3: #9085e9;
+  --series-4: #d55181;
+  --heat-0: #1b1e22;
+  --heat-1: #4a2a14;
+  --heat-2: #7f4119;
+  --heat-3: #b8611f;
+  --heat-4: #ee8a45;
   --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.5);
-
-  /* motion */
-  --dur: 150ms;
-  --ease: ease-out;
 }
-
-/* type classes */
-.mono { font-family: var(--font-mono); font-size: var(--text-sm); }
-.tnum { font-variant-numeric: tabular-nums; }
-.dim { color: var(--text-dim); }
-.faint { color: var(--text-faint); }
-
-/* status pill */
-.pill {
-  display: inline-flex; align-items: center; gap: 5px;
-  font-family: var(--font-mono); font-size: var(--text-xs);
-  padding: 2px 8px; border-radius: 99px; border: 1px solid transparent;
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f5f6f7;
+  --surface: #ffffff;
+  --surface-raised: #eef0f2;
+  --line: #dde0e4;
+  --line-strong: #b9bfc7;
+  --line-control: #7d848e;
+  --ink: #15171a;
+  --ink-muted: #565d67;
+  --ink-faint: #636a74;
+  --accent: #b04d0c;
+  --accent-soft: #fbeadd;
+  --on-accent: #ffffff;
+  --focus: #0b62cc;
+  --ok: #1b7a3a;
+  --ok-soft: #e2f3e7;
+  --warn: #8a5c00;
+  --warn-soft: #f8eed5;
+  --err: #c4282b;
+  --err-soft: #fbe5e3;
+  --info: #0b62cc;
+  --info-soft: #e1ecfa;
+  --overlay: rgba(21, 23, 26, 0.4);
+  --series-1: #2a78d6;
+  --series-2: #1baf7a;
+  --series-3: #6250d6;
+  --series-4: #e87ba4;
+  --heat-0: #eef0f2;
+  --heat-1: #f6d3b8;
+  --heat-2: #eaa26e;
+  --heat-3: #c96a26;
+  --heat-4: #8f3d06;
+  --shadow-overlay: 0 8px 24px rgba(21, 23, 26, 0.12);
 }
-.pill-ok   { color: var(--ok);   background: var(--ok-dim);   border-color: rgba(76,195,138,.25); }
-.pill-warn { color: var(--warn); background: var(--warn-dim); border-color: rgba(240,168,50,.25); }
-.pill-err  { color: var(--err);  background: var(--err-dim);  border-color: rgba(229,83,75,.25); }
-.pill-dim  { color: var(--text-dim); background: var(--bg-active); border-color: var(--border); }

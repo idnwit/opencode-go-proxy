@@ -17,6 +17,10 @@ pub struct FleetMemberRow {
     /// Internal member id; fleet rows rank by usage before member records
     /// exist for them, so this row stays keyed on the opaque id.
     pub user_id: String,
+    /// Member display name when provisioned, otherwise the opaque id.
+    pub display_name: String,
+    /// Verified email when provisioned.
+    pub email: String,
     /// Total tokens in the window.
     pub tokens: u64,
     /// Requests in the window.
@@ -53,6 +57,8 @@ pub struct AdminMemberView {
     pub usage: UsageTotals,
     /// Total-tokens progress.
     pub total: DimensionProgress,
+    /// Total-cost progress.
+    pub cost: DimensionProgress,
     /// Quota sources with labels.
     pub sources: Vec<(String, QuotaPolicy)>,
     /// The member's token rows for admin revocation; never carries plaintext.
@@ -66,8 +72,20 @@ pub(crate) async fn fleet<S>(
     to_ms: u64,
 ) -> Result<AdminFleetView, ConsoleError>
 where
-    S: UsageStore,
+    S: AccountStore + UsageStore,
 {
+    let roster: std::collections::BTreeMap<String, (String, String)> = storage
+        .list_members()
+        .await
+        .map_err(|_| ConsoleError::Backend)?
+        .into_iter()
+        .map(|member| {
+            (
+                member.id().as_str().to_owned(),
+                (member.display_name().to_owned(), member.email().to_owned()),
+            )
+        })
+        .collect();
     let by_user = UsageQuery::new(None, from_ms, to_ms, UsageGroup::User)
         .map_err(|_| ConsoleError::Backend)?;
     let user_rows = storage
@@ -96,8 +114,14 @@ where
         .iter()
         .map(|row| {
             let tokens = row.input_tokens() + row.output_tokens() + row.cache_read_tokens();
+            let (display_name, email) = roster
+                .get(row.group())
+                .cloned()
+                .unwrap_or_else(|| (row.group().to_owned(), String::new()));
             FleetMemberRow {
                 user_id: row.group().to_owned(),
+                display_name,
+                email,
                 tokens,
                 requests: row.requests(),
                 cost_micro_usd: row.cost_micro_usd(),
@@ -170,6 +194,7 @@ where
         .await
         .map_err(|_| ConsoleError::Backend)?;
     let total = DimensionProgress::derive(&quota, &usage, &Dimension::TokensTotal);
+    let cost = DimensionProgress::derive(&quota, &usage, &Dimension::CostTotal);
     let sources = labeled
         .into_iter()
         .map(|(label, policy)| (label, crate::quota_view::clone_policy(&policy)))
@@ -193,6 +218,7 @@ where
         quota,
         usage,
         total,
+        cost,
         sources,
         tokens,
     })
@@ -216,6 +242,8 @@ pub struct AdminMemberRow {
     pub month_tokens: u64,
     /// Effective total-tokens progress.
     pub progress: DimensionProgress,
+    /// Effective total-cost progress.
+    pub cost_progress: DimensionProgress,
 }
 
 /// Assembles the admin members list with quota composition per member.
@@ -255,6 +283,7 @@ where
             .await
             .map_err(|_| ConsoleError::Backend)?;
         let progress = DimensionProgress::derive(&quota, &usage, &Dimension::TokensTotal);
+        let cost_progress = DimensionProgress::derive(&quota, &usage, &Dimension::CostTotal);
         let private_policy = storage
             .private_policy(user)
             .await
@@ -273,6 +302,7 @@ where
                 .collect(),
             month_tokens,
             progress,
+            cost_progress,
         });
     }
     rows.sort_by(|a, b| a.user_id.cmp(&b.user_id));

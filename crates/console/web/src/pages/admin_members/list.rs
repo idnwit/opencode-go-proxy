@@ -10,27 +10,37 @@ use super::compact_policy;
 
 fn member_meter(percent: u8, label: String) -> View {
     let percent_text = format!("{percent}%");
-    let gauge = view! {
+    view! {
         MiniMeter(
             percent=percent,
             percent_text=percent_text,
             label=label,
             tone=MeterTone::from_percent(percent)
         )
-    };
-    view! {
-        div(class="month-usage") { (gauge) }
     }
 }
 
 fn member_row(row: &AdminMemberRow) -> View {
-    let percent = row.progress.percent;
-    let limit = row
-        .progress
-        .limit
-        .map(fmt::tokens)
-        .unwrap_or_else(|| "∞".to_owned());
-    let label = format!("{} / {} tokens", fmt::tokens(row.progress.used), limit);
+    let cost_primary = row.cost_progress.limit.is_some();
+    let progress = if cost_primary {
+        row.cost_progress
+    } else {
+        row.progress
+    };
+    let percent = progress.percent;
+    let label = if cost_primary {
+        let limit = progress
+            .limit
+            .map(fmt::quota_cost)
+            .unwrap_or_else(|| "∞".to_owned());
+        format!("{} / {} cost", fmt::quota_cost(progress.used), limit)
+    } else {
+        let limit = progress
+            .limit
+            .map(fmt::tokens)
+            .unwrap_or_else(|| "∞".to_owned());
+        format!("{} / {} tokens", fmt::tokens(progress.used), limit)
+    };
     let meter = member_meter(percent, label);
     let role_pill = match row.role {
         ocp_kernel_accounts::Role::Admin => {
@@ -43,33 +53,46 @@ fn member_row(row: &AdminMemberRow) -> View {
     let private = match row.private_policy.as_ref() {
         Some(policy) => {
             let text = compact_policy(policy);
-            view! { (text) }
+            view! { span(class="fe-mono") { (text) } }
         }
-        None => view! { span(class="mono dim") { "none" } },
+        None => view! { span(class="fe-mono fe-muted") { "none" } },
     };
     let teams = if row.teams.is_empty() {
-        view! { span(class="mono dim") { "—" } }
+        view! { span(class="fe-mono fe-muted") { "—" } }
     } else {
         let joined = row.teams.join(" · ");
-        view! { span(class="mono") { (joined) } }
+        view! { span(class="fe-mono") { (joined) } }
     };
     let display_name = row.display_name.clone();
     let email = row.email.clone();
+    let email_view = if email.is_empty() {
+        View::new()
+    } else {
+        view! { div(class="fe-help") { (email) } }
+    };
     let user_id = row.user_id.as_str().to_owned();
     let href = format!("/admin/members/{user_id}");
     let hx_get = href.clone();
+    let view_aria = format!("View {}", row.display_name);
     view! {
         tr {
-            td(class="member-cell") {
+            td {
                 strong { (display_name) }
-                span { (email) }
+                (email_view)
             }
             td { (role_pill) }
             td { (private) }
             td { (teams) }
             td { (meter) }
-            td {
-                a(href=href, "hx-get"=hx_get, "hx-target"="main") { "view" }
+            td(class="fe-table__actions fe-table__actions--visible") {
+                a(
+                    class="fe-btn fe-btn--ghost fe-btn--sm",
+                    href=href,
+                    "hx-get"=hx_get,
+                    "hx-target"="main",
+                    "hx-push-url"="true",
+                    "aria-label"=view_aria
+                ) { "view" }
             }
         }
     }
@@ -84,7 +107,7 @@ fn list_body(rows: &[AdminMemberRow]) -> View {
         };
         return view! {
             tr {
-                td(colspan="6") { (empty) }
+                td(class="fe-table__empty", colspan="6") { (empty) }
             }
         };
     }
@@ -95,24 +118,34 @@ fn list_body(rows: &[AdminMemberRow]) -> View {
 /// Renders the members list with real roster rows.
 pub(crate) fn render_list(rows: &[AdminMemberRow]) -> View {
     let body = list_body(rows);
+    let count_label = match rows.len() {
+        1 => "1 member".to_owned(),
+        n => format!("{n} members"),
+    };
     let content = view! {
-        header(class="title-row") {
-            h1 { "Members" }
+        header(class="fe-pagehead") {
+            div {
+                h1(class="fe-pagehead__title") { "Members" }
+                div(class="fe-muted") { "Manage member quotas, team memberships, and API tokens." }
+            }
+            span(class="fe-panel__meta") { (count_label) }
         }
-        section(class="panel table-panel") {
-            div(class="table-scroll") {
-                table(class="data-table") {
-                    thead {
-                        tr {
-                            th { "Member" }
-                            th { "Role" }
-                            th { "Private quota" }
-                            th { "Teams quota" }
-                            th { "This month" }
-                            th { "Actions" }
+        section(class="fe-panel") {
+            div(class="fe-panel__body fe-panel__body--flush") {
+                div(class="fe-table-wrap") {
+                    table(class="fe-table") {
+                        thead {
+                            tr {
+                                th { "Member" }
+                                th { "Role" }
+                                th { "Private quota" }
+                                th { "Teams quota" }
+                                th { "This month" }
+                                th(class="num") { "Actions" }
+                            }
                         }
+                        tbody { (body) }
                     }
-                    tbody { (body) }
                 }
             }
         }

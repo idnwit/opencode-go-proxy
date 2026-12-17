@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use crate::types::{
     DisableReason, KeyId, KeyLifecycle, KeyPoolError, KeySelection, KeyState, KeyStatus,
-    MeterStatus, SessionId, UpstreamMeters,
+    MeterPolicy, MeterStatus, SessionId, UpstreamMeters,
 };
 use crate::{
     FAILURE_COOLDOWN_SECS, FailureKind, MAX_STICKY_SESSIONS, RATE_LIMIT_COOLDOWN_SECS,
@@ -21,6 +21,7 @@ struct KeyEntry {
     id: KeyId,
     state: KeyState,
     meters: UpstreamMeters,
+    free_models_enabled: bool,
 }
 
 struct StickyEntry {
@@ -51,6 +52,7 @@ impl KeyPool {
                     id,
                     state: KeyState::Active,
                     meters: UpstreamMeters::new(None, None, None),
+                    free_models_enabled: true,
                 })
                 .collect(),
             sticky: HashMap::new(),
@@ -82,6 +84,7 @@ impl KeyPool {
             id: key,
             state: KeyState::Active,
             meters: UpstreamMeters::new(None, None, None),
+            free_models_enabled: true,
         });
         Ok(())
     }
@@ -116,22 +119,41 @@ impl KeyPool {
         self.cursor
     }
 
-    /// Selects or reuses a key for one session at the supplied time.
-    ///
-    /// A live sticky mapping wins when its key is still eligible; a mapping
-    /// whose key is cooling or disabled is rebound, because the request would
-    /// fail upstream anyway (spec: "existing sticky sessions may still
-    /// failover away"). Otherwise the next eligible key in round-robin order
-    /// is bound to the session.
+    /// Selects or reuses a key for one session at the supplied time using
+    /// [`MeterPolicy::Strict`].
     pub fn select(
         &mut self,
         session: &SessionId,
         now: UnixSeconds,
     ) -> Result<KeySelection, KeyPoolError> {
+        self.select_with_policy(session, MeterPolicy::Strict, now)
+    }
+
+    /// Selects or reuses a key for one session at the supplied time under
+    /// the given [`MeterPolicy`].
+    ///
+    /// A live sticky mapping wins when its key is still eligible under
+    /// `policy`; a mapping whose key is ineligible is rebound, because the
+    /// request would fail upstream anyway (spec: "existing sticky sessions may
+    /// still failover away"). Under [`MeterPolicy::AllowRateLimitedFallback`],
+    /// a sticky key that is `Active` remains sticky even if its meter reports
+    /// `rate-limited`, while `Disabled` and `Cooldown` keys are rebound.
+    pub fn select_with_policy(
+        &mut self,
+        session: &SessionId,
+        policy: MeterPolicy,
+        now: UnixSeconds,
+    ) -> Result<KeySelection, KeyPoolError> {
         if let Some(entry) = self.sticky.get(session) {
             if entry.live(now) {
                 let key_index = entry.key_index;
-                if self.eligible(key_index, now) {
+                let sticky_ok = match policy {
+                    MeterPolicy::Strict => self.eligible(key_index, now),
+                    MeterPolicy::AllowRateLimitedFallback => {
+                        self.is_active(key_index, now) && self.keys[key_index].free_models_enabled
+                    }
+                };
+                if sticky_ok {
                     if let Some(entry) = self.sticky.get_mut(session) {
                         entry.last_seen = now;
                     }
@@ -143,20 +165,36 @@ impl KeyPool {
             }
         }
         let picked = self
-            .pick_round_robin(now)
+            .pick_round_robin(policy, now)
             .ok_or(KeyPoolError::PoolExhausted)?;
         self.bind(session, picked, now);
         Ok(KeySelection::new(self.keys[picked].id.clone(), false))
     }
 
     /// Moves a session after a pre-first-byte failure and selects another
-    /// eligible key. The failure is recorded even when no other key is
-    /// available, so exhaustion never erases health information.
+    /// eligible key using [`MeterPolicy::Strict`]. The failure is recorded even
+    /// when no other key is available, so exhaustion never erases health
+    /// information.
     pub fn failover(
         &mut self,
         session: &SessionId,
         failed_key: &KeyId,
         failure: FailureKind,
+        now: UnixSeconds,
+    ) -> Result<KeySelection, KeyPoolError> {
+        self.failover_with_policy(session, failed_key, failure, MeterPolicy::Strict, now)
+    }
+
+    /// Moves a session after a pre-first-byte failure and selects another
+    /// eligible key under the given [`MeterPolicy`]. The failure is recorded
+    /// even when no other key is available, so exhaustion never erases health
+    /// information.
+    pub fn failover_with_policy(
+        &mut self,
+        session: &SessionId,
+        failed_key: &KeyId,
+        failure: FailureKind,
+        policy: MeterPolicy,
         now: UnixSeconds,
     ) -> Result<KeySelection, KeyPoolError> {
         let index = self.index_of(failed_key).ok_or(KeyPoolError::UnknownKey)?;
@@ -173,7 +211,7 @@ impl KeyPool {
             },
         };
         let picked = self
-            .pick_round_robin(now)
+            .pick_round_robin(policy, now)
             .ok_or(KeyPoolError::PoolExhausted)?;
         self.bind(session, picked, now);
         Ok(KeySelection::new(self.keys[picked].id.clone(), true))
@@ -204,6 +242,17 @@ impl KeyPool {
                 invalid_observed_at: None,
             }
         };
+        Ok(())
+    }
+
+    /// Sets whether one key is eligible for free-model fallback selection.
+    pub fn set_free_models_enabled(
+        &mut self,
+        key: &KeyId,
+        enabled: bool,
+    ) -> Result<(), KeyPoolError> {
+        let index = self.index_of(key).ok_or(KeyPoolError::UnknownKey)?;
+        self.keys[index].free_models_enabled = enabled;
         Ok(())
     }
 
@@ -267,6 +316,7 @@ impl KeyPool {
         .with_cooldown_until(cooldown_until)
         .with_disabled_reason(disabled_reason)
         .with_invalid_credential_observed_at(invalid_observed_at)
+        .with_free_models_enabled(entry.free_models_enabled)
     }
 
     fn index_of(&self, key: &KeyId) -> Option<usize> {
@@ -312,21 +362,38 @@ impl KeyPool {
     }
 
     /// Next eligible key in round-robin order starting at the cursor.
-    fn pick_round_robin(&mut self, now: UnixSeconds) -> Option<usize> {
+    fn pick_round_robin(&mut self, policy: MeterPolicy, now: UnixSeconds) -> Option<usize> {
         let len = self.keys.len();
         if len == 0 {
             return None;
         }
-        (0..len)
+        let allowed_for_policy = |index: usize| match policy {
+            MeterPolicy::Strict => true,
+            MeterPolicy::AllowRateLimitedFallback => self.keys[index].free_models_enabled,
+        };
+        if let Some(index) = (0..len)
             .map(|offset| (self.cursor + offset) % len)
-            .find(|&index| self.eligible(index, now))
+            .find(|&index| allowed_for_policy(index) && self.eligible(index, now))
+        {
+            return Some(index);
+        }
+        if policy == MeterPolicy::AllowRateLimitedFallback {
+            return (0..len)
+                .map(|offset| (self.cursor + offset) % len)
+                .find(|&index| self.keys[index].free_models_enabled && self.is_active(index, now));
+        }
+        None
+    }
+
+    fn is_active(&self, index: usize, now: UnixSeconds) -> bool {
+        self.keys[index].state.at(now) == KeyLifecycle::Active
     }
 
     /// A key is eligible when lifecycle-active at `now` and no fresh rolling
     /// or monthly meter reports `rate-limited` (spec: quota awareness).
     fn eligible(&self, index: usize, now: UnixSeconds) -> bool {
         let entry = &self.keys[index];
-        if entry.state.at(now) != KeyLifecycle::Active {
+        if !self.is_active(index, now) {
             return false;
         }
         !meter_rate_limited(entry.meters.rolling(), now)

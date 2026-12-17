@@ -8,10 +8,12 @@ use ocp_console_usecases::{ConsoleIdentity, Period, RequestFilters};
 use ocp_kernel_accounts::{DownstreamKeyId, TokenName};
 use ocp_kernel_metering::UsageStatus;
 
-use crate::components::dim_note;
 use crate::ops::ConsoleOperations;
 use crate::pages;
-use crate::routes::{Shared, authenticate, internal_error, require_admin, respond};
+use crate::routes::{
+    Shared, authenticate, fragment_or_error, internal_error, is_htmx, redirect_or_hx,
+    require_admin, respond,
+};
 use crate::shell;
 
 #[derive(serde::Deserialize)]
@@ -82,7 +84,10 @@ pub(crate) fn identity_clone(identity: &ConsoleIdentity) -> ConsoleIdentity {
 pub(crate) async fn sign_in_page<B: ConsoleOperations>(
     State(state): State<Shared<B>>,
 ) -> Html<String> {
-    Html(shell::sign_in_page(state.config.sign_in_url()))
+    Html(shell::sign_in_page(
+        state.config.sign_in_url(),
+        state.config.dev_auth(),
+    ))
 }
 
 pub(crate) async fn dashboard<B: ConsoleOperations>(
@@ -90,13 +95,8 @@ pub(crate) async fn dashboard<B: ConsoleOperations>(
     headers: HeaderMap,
     uri: Uri,
     Query(query): Query<PeriodQuery>,
-) -> Result<Html<String>, Response> {
+) -> Result<Response, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
-    state
-        .ops
-        .provision(identity_clone(&identity))
-        .await
-        .map_err(|_| internal_error())?;
     let period = Period::parse(query.period.as_deref());
     let view = state
         .ops
@@ -116,7 +116,7 @@ pub(crate) async fn tokens_page<B: ConsoleOperations>(
     State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
-) -> Result<Html<String>, Response> {
+) -> Result<Response, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
     let rows = state
         .ops
@@ -153,29 +153,46 @@ pub(crate) async fn create_token<B: ConsoleOperations>(
     Form(form): Form<TokenForm>,
 ) -> Result<Response, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
-    let name = TokenName::new(form.name.trim()).map_err(|_| {
-        (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Html(dim_note("token names are 1–64 characters")),
-        )
-            .into_response()
-    })?;
-    let creation = state
+    let submitted = form.name.trim().to_owned();
+    let name = match TokenName::new(&submitted) {
+        Ok(name) => name,
+        Err(_) => {
+            const MESSAGE: &str = "Token names are 1–64 characters.";
+            let fragment = pages::tokens::create_form_with_error(Some(MESSAGE), &submitted);
+            return Ok(fragment_or_error(
+                &headers,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                fragment,
+                "Token not created",
+                MESSAGE,
+            ));
+        }
+    };
+    let creation = match state
         .ops
         .create_token(identity_clone(&identity), name)
         .await
-        .map_err(|error| {
-            let status = match error {
-                ocp_console_usecases::ConsoleError::Conflict => StatusCode::CONFLICT,
-                _ => StatusCode::INTERNAL_SERVER_ERROR,
-            };
-            (
-                status,
-                Html(dim_note("token limit reached or name already active")),
-            )
-                .into_response()
-        })?;
-    Ok(Html(pages::tokens::reveal(&creation)).into_response())
+    {
+        Ok(creation) => creation,
+        Err(ocp_console_usecases::ConsoleError::Conflict) => {
+            const MESSAGE: &str = "That name is already used by an active token, or you reached the 20 active token limit.";
+            let fragment = pages::tokens::create_form_with_error(Some(MESSAGE), &submitted);
+            return Ok(fragment_or_error(
+                &headers,
+                StatusCode::CONFLICT,
+                fragment,
+                "Token not created",
+                MESSAGE,
+            ));
+        }
+        Err(_) => return Err(internal_error()),
+    };
+    let rows = state
+        .ops
+        .list_tokens(identity_clone(&identity))
+        .await
+        .map_err(|_| internal_error())?;
+    Ok(Html(pages::tokens::creation_response(&creation, &rows)).into_response())
 }
 
 pub(crate) async fn revoke_token<B: ConsoleOperations>(
@@ -183,14 +200,24 @@ pub(crate) async fn revoke_token<B: ConsoleOperations>(
     headers: HeaderMap,
     uri: Uri,
     Path(id): Path<String>,
-) -> Result<StatusCode, Response> {
+) -> Result<Response, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
+    let token_id = DownstreamKeyId::new(id);
     state
         .ops
-        .revoke_token(identity_clone(&identity), DownstreamKeyId::new(id))
+        .revoke_token(identity_clone(&identity), token_id.clone())
         .await
         .map_err(|_| StatusCode::NOT_FOUND.into_response())?;
-    Ok(StatusCode::OK)
+    let rows = state
+        .ops
+        .list_tokens(identity_clone(&identity))
+        .await
+        .map_err(|_| internal_error())?;
+    let row = rows
+        .iter()
+        .find(|row| row.id == token_id)
+        .ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
+    Ok(Html(pages::tokens::row_html(row)).into_response())
 }
 
 pub(crate) async fn requests_page<B: ConsoleOperations>(
@@ -211,7 +238,7 @@ pub(crate) async fn requests_page<B: ConsoleOperations>(
         )
         .await
         .map_err(|_| internal_error())?;
-    if query.cursor.is_some() && headers.contains_key("hx-request") {
+    if query.cursor.is_some() && is_htmx(&headers) {
         let rows: String = page.rows.iter().map(pages::requests::row_html).collect();
         return Ok(Html(rows).into_response());
     }
@@ -222,14 +249,23 @@ pub(crate) async fn requests_page<B: ConsoleOperations>(
         let bucket = (age / 60_000).min(59) as usize;
         buckets[59 - bucket] = buckets[59 - bucket].saturating_add(1);
     }
-    Ok(respond(
+    let mut response = respond(
         &headers,
         &identity,
         "Requests",
         shell::Nav::Requests,
         || pages::requests::render(&page, &filters, &buckets),
-    )
-    .into_response())
+    );
+    if is_htmx(&headers)
+        && let Ok(value) =
+            axum::http::HeaderValue::from_str(&pages::requests::canonical_url(&filters))
+    {
+        response.headers_mut().insert(
+            axum::http::header::HeaderName::from_static("hx-push-url"),
+            value,
+        );
+    }
+    Ok(response)
 }
 
 pub(crate) async fn request_drawer<B: ConsoleOperations>(
@@ -262,7 +298,7 @@ pub(crate) async fn admin_usage<B: ConsoleOperations>(
     headers: HeaderMap,
     uri: Uri,
     Query(query): Query<PeriodQuery>,
-) -> Result<Html<String>, Response> {
+) -> Result<Response, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
     let period = Period::parse(query.period.as_deref());
@@ -300,11 +336,7 @@ pub(crate) async fn logout<B: ConsoleOperations>(
             .revoke_session(identity.session_id().to_owned())
             .await;
     }
-    let mut response = StatusCode::SEE_OTHER.into_response();
-    response.headers_mut().insert(
-        axum::http::header::LOCATION,
-        axum::http::HeaderValue::from_static("/sign-in"),
-    );
+    let mut response = redirect_or_hx(&headers, "/sign-in");
     for name in CLERK_COOKIES {
         let value = format!("{name}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
         if let Ok(value) = axum::http::HeaderValue::from_str(&value) {

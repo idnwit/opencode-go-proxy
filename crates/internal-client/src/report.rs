@@ -16,7 +16,7 @@ use crate::client::InternalClient;
 
 /// Maximum delivery attempts per usage record, including the first.
 ///
-/// The bound keeps a dead account service from queueing unbounded work in
+/// The bound keeps a dead console service from queueing unbounded work in
 /// proxy memory; exhaustion drops the record per spec rule 2.
 pub const REPORT_MAX_ATTEMPTS: u32 = 3;
 
@@ -64,7 +64,7 @@ pub fn to_wire(record: &UsageRecord) -> UsageRecordWire {
     .with_first_byte_ms(record.first_byte_ms())
 }
 
-/// Builds the forwarder usage sink reporting to the account service.
+/// Builds the forwarder usage sink reporting to the console service.
 ///
 /// The sink is synchronous fire-and-forget (it may run from `Drop` on
 /// downstream disconnect): each record spawns one bounded-retry delivery

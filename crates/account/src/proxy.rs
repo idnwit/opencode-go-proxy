@@ -1,6 +1,6 @@
-//! `/internal/` HTTP surface: validate, usage report, pool sync.
+//! `/proxy/` HTTP surface: validate, usage report, pool sync.
 //!
-//! Every route requires the static bearer service token
+//! Every route requires the static bearer proxy service token
 //! (`docs/specs/core/06-account-service.md` inter-service authentication).
 //! These endpoints are never exposed to members or downstream clients.
 //! Handlers are generic over the static operations port of `ops.rs`.
@@ -10,7 +10,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::middleware::Next;
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{Router, post};
 use ocp_internal_api::{PoolSyncRequest, UsageReportRequest, ValidateRequest};
@@ -22,34 +22,31 @@ use crate::token::ServiceToken;
 /// Clock source type: injected unix-seconds time.
 pub type ClockSource = Arc<dyn Fn() -> u64 + Send + Sync>;
 
-/// State shared by every `/internal/` handler.
-pub(crate) struct InternalState<A> {
-    pub(crate) ops: Arc<A>,
+/// State shared by every `/proxy/` handler.
+struct ProxyState<A> {
+    ops: Arc<A>,
 }
 
-/// Service-token middleware state, shared by the whole `/internal/` surface.
-pub(crate) struct ServiceAuth {
-    pub(crate) token: ServiceToken,
+/// Service-token middleware state, shared by the whole `/proxy/` surface.
+struct ServiceAuth {
+    token: ServiceToken,
 }
 
-/// Builds the `/internal/` router.
-///
-/// Service-token authentication is applied by the composition root over the
-/// merged `/internal/` surface (these endpoints plus the console endpoints);
-/// this router carries endpoint logic only.
-pub(crate) fn internal_router<A>(ops: Arc<A>) -> Router
+/// Builds the `/proxy/` router guarded by the proxy service token.
+pub fn proxy_router<A>(token: ServiceToken, ops: Arc<A>) -> Router
 where
     A: AccountOperations + Send + Sync + 'static,
 {
-    let state = Arc::new(InternalState { ops });
+    let auth = Arc::new(ServiceAuth { token });
     Router::new()
-        .route("/internal/auth/validate", post(handle_validate::<A>))
-        .route("/internal/usage/report", post(handle_report::<A>))
-        .route("/internal/pool/sync", post(handle_sync::<A>))
-        .with_state(state)
+        .route("/proxy/auth/validate", post(handle_validate::<A>))
+        .route("/proxy/usage/report", post(handle_report::<A>))
+        .route("/proxy/pool/sync", post(handle_sync::<A>))
+        .with_state(Arc::new(ProxyState { ops }))
+        .route_layer(middleware::from_fn_with_state(auth, require_service_token))
 }
 
-pub(crate) async fn require_service_token(
+async fn require_service_token(
     State(state): State<Arc<ServiceAuth>>,
     request: Request,
     next: Next,
@@ -61,7 +58,7 @@ pub(crate) async fn require_service_token(
     }
 }
 
-pub(crate) fn valid_service_bearer(headers: &HeaderMap, token: &ServiceToken) -> bool {
+fn valid_service_bearer(headers: &HeaderMap, token: &ServiceToken) -> bool {
     let Some(value) = headers.get("authorization").and_then(|v| v.to_str().ok()) else {
         return false;
     };
@@ -74,7 +71,7 @@ pub(crate) fn valid_service_bearer(headers: &HeaderMap, token: &ServiceToken) ->
 }
 
 async fn handle_validate<A>(
-    State(state): State<Arc<InternalState<A>>>,
+    State(state): State<Arc<ProxyState<A>>>,
     Json(request): Json<ValidateRequest>,
 ) -> Response
 where
@@ -87,7 +84,7 @@ where
 }
 
 async fn handle_report<A>(
-    State(state): State<Arc<InternalState<A>>>,
+    State(state): State<Arc<ProxyState<A>>>,
     Json(request): Json<UsageReportRequest>,
 ) -> Response
 where
@@ -100,7 +97,7 @@ where
 }
 
 async fn handle_sync<A>(
-    State(state): State<Arc<InternalState<A>>>,
+    State(state): State<Arc<ProxyState<A>>>,
     Json(request): Json<PoolSyncRequest>,
 ) -> Response
 where
@@ -113,7 +110,7 @@ where
 }
 
 /// Storage failures answer `503`: the proxy treats any validation failure as
-/// account-service-unreachable and rejects the downstream request — the
+/// console-service-unreachable and rejects the downstream request — the
 /// fail-closed rule of the spec.
 fn storage_failure(error: &AccountError) -> Response {
     (

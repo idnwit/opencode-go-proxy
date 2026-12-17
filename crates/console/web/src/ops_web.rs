@@ -28,14 +28,23 @@ where
         SessionVerifier::verify(self.identity(), &token).await
     }
 
-    async fn provision(&self, identity: ConsoleIdentity) -> Result<(), ConsoleError> {
-        ocp_console_usecases::provision_member(
+    async fn provision(&self, identity: ConsoleIdentity) -> Result<ConsoleIdentity, ConsoleError> {
+        let member = ocp_console_usecases::provision_member(
             self.usecases().storage(),
             self.identity(),
             &identity,
         )
         .await?;
-        Ok(())
+        if !member.enabled() {
+            return Err(ConsoleError::Unauthenticated);
+        }
+        Ok(ConsoleIdentity::new(
+            identity.user_id().clone(),
+            member.role(),
+            identity.session_id().to_owned(),
+        )
+        .with_email(identity.email().map(str::to_owned))
+        .with_org_role(identity.org_role().map(str::to_owned)))
     }
 
     async fn revoke_session(&self, session_id: String) -> Result<(), ConsoleError> {
@@ -129,6 +138,26 @@ where
         self.usecases().create_team(&identity, name, policy).await
     }
 
+    async fn update_team(
+        &self,
+        identity: ConsoleIdentity,
+        team: TeamId,
+        name: String,
+        policy: QuotaPolicy,
+    ) -> Result<(), ConsoleError> {
+        self.usecases()
+            .update_team(&identity, &team, name, policy)
+            .await
+    }
+
+    async fn delete_team(
+        &self,
+        identity: ConsoleIdentity,
+        team: TeamId,
+    ) -> Result<(), ConsoleError> {
+        self.usecases().delete_team(&identity, &team).await
+    }
+
     async fn add_member(
         &self,
         identity: ConsoleIdentity,
@@ -193,6 +222,17 @@ where
     ) -> Result<(), ConsoleError> {
         self.usecases()
             .set_pool_key_enabled(&identity, &key, enabled)
+            .await
+    }
+
+    async fn set_pool_key_free_models_enabled(
+        &self,
+        identity: ConsoleIdentity,
+        key: KeyId,
+        enabled: bool,
+    ) -> Result<(), ConsoleError> {
+        self.usecases()
+            .set_pool_key_free_models_enabled(&identity, &key, enabled)
             .await
     }
 

@@ -9,7 +9,6 @@ ocp-account = { path = "../../crates/account" }
 ocp-console-clerk = { path = "../../crates/console/clerk" }
 ocp-console-usecases = { path = "../../crates/console/usecases" }
 ocp-console-web = { path = "../../crates/console/web" }
-ocp-edge-admin = { path = "../../crates/edge/admin" }
 ocp-edge-api = { path = "../../crates/edge/api" }
 ocp-edge-forward = { path = "../../crates/edge/forward" }
 ocp-edge-http = { path = "../../crates/edge/http" }

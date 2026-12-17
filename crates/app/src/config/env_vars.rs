@@ -1,0 +1,59 @@
+//! Environment variable names and default values for the binaries.
+
+/// Inference edge listener address.
+pub const ENV_EDGE_BIND: &str = "OCP_EDGE_BIND";
+/// Combined console service listener address.
+pub const ENV_CONSOLE_BIND: &str = "OCP_CONSOLE_BIND";
+/// Console service base URL consumed by the proxy.
+pub const ENV_CONSOLE_SERVICE_URL: &str = "OCP_CONSOLE_SERVICE_URL";
+/// Public console origin used in Clerk redirect URLs.
+pub const ENV_PUBLIC_BASE_URL: &str = "OCP_PUBLIC_BASE_URL";
+/// Full opencode-go service base URL.
+pub const ENV_UPSTREAM_BASE_URL: &str = "OCP_UPSTREAM_BASE_URL";
+/// Comma-separated opencode-go upstream key material.
+pub const ENV_UPSTREAM_KEYS: &str = "OCP_UPSTREAM_KEYS";
+/// Clerk frontend API base URL; JWKS is derived below it.
+pub const ENV_CLERK_FRONTEND_API: &str = "OCP_CLERK_FRONTEND_API";
+/// Clerk backend API base URL.
+pub const ENV_CLERK_BACKEND_API: &str = "OCP_CLERK_BACKEND_API";
+/// Clerk backend secret key.
+pub const ENV_CLERK_SECRET_KEY: &str = "OCP_CLERK_SECRET_KEY";
+/// Comma-separated emails receiving the bootstrap admin role.
+pub const ENV_BOOTSTRAP_ADMIN_EMAILS: &str = "OCP_BOOTSTRAP_ADMIN_EMAILS";
+/// Clerk-hosted sign-in URL linked from the local splash page.
+pub const ENV_CLERK_SIGN_IN_URL: &str = "OCP_CLERK_SIGN_IN_URL";
+/// Proxy user-agent prefix sent upstream.
+pub const ENV_USER_AGENT: &str = "OCP_USER_AGENT";
+/// Whether to inject `stream_options.include_usage` when absent.
+pub const ENV_INJECT_INCLUDE_USAGE: &str = "OCP_INJECT_INCLUDE_USAGE";
+/// Dev-mode console sign-in email; skips Clerk verification entirely.
+///
+/// `docs/specs/console/01-identity.md` dev-mode rules: non-production only,
+/// never combined with real Clerk config.
+pub const ENV_DEV_AUTH_EMAIL: &str = "OCP_DEV_AUTH_EMAIL";
+/// Static bearer token shared by the proxy and console service pair.
+pub const ENV_SERVICE_TOKEN_PROXY: &str = "OCP_SERVICE_TOKEN_PROXY";
+/// Pool-sync polling interval in seconds; defaults to 10 per the spec.
+pub const ENV_POOL_SYNC_INTERVAL_SECS: &str = "OCP_POOL_SYNC_INTERVAL_SECS";
+/// Upstream meter-polling interval in seconds.
+pub const ENV_METER_POLL_INTERVAL_SECS: &str = "OCP_METER_POLL_INTERVAL_SECS";
+/// SQLite database path owned by the console service.
+pub const ENV_ACCOUNT_DB_PATH: &str = "OCP_ACCOUNT_DB_PATH";
+/// Default console-service SQLite database path.
+pub const DEFAULT_ACCOUNT_DB_PATH: &str = "ocp-account.sqlite";
+
+/// Default pool-sync interval in seconds; `docs/specs/core/06-account-service.md`
+/// pool-sync rule 1 — pool changes propagate within one interval.
+pub const DEFAULT_POOL_SYNC_INTERVAL_SECS: u64 = 10;
+/// Default console-service listener address.
+pub const DEFAULT_CONSOLE_BIND: &str = "127.0.0.1:8081";
+/// Default console-service base URL consumed by the proxy.
+pub const DEFAULT_CONSOLE_SERVICE_URL: &str = "http://127.0.0.1:8081";
+/// Default public console origin.
+pub const DEFAULT_PUBLIC_BASE_URL: &str = "http://127.0.0.1:8081";
+/// Default proxy edge listener.
+pub const DEFAULT_EDGE_BIND: &str = "127.0.0.1:8080";
+/// Default opencode-go upstream base URL.
+pub const DEFAULT_UPSTREAM_BASE_URL: &str = "https://opencode.ai/inference/go";
+/// Default proxy user-agent prefix.
+pub const DEFAULT_USER_AGENT: &str = "opencode-go-proxy/0.1";

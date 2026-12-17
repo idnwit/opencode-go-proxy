@@ -157,7 +157,7 @@ pub struct UsageRecord {
 impl UsageRecord {
     /// Reconstructs one record from parts already validated at a boundary.
     ///
-    /// The account service uses this to map the wire report schema back into
+    /// The console service uses this to map the wire report schema back into
     /// the kernel record before persistence; every optional field stays
     /// exactly as observed, absent fields stay absent.
     // Allow reason: the constructor mirrors the flat record schema; every

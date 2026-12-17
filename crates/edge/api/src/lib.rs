@@ -215,110 +215,10 @@ pub trait InferenceHandler {
     ) -> impl Future<Output = Result<Self::Exchange, ProxyError>> + Send;
 }
 
-/// HTTP methods meaningful to the machine admin surface
-/// (`docs/specs/core/05-admin-api.md`); any other method maps to `Other` at
-/// the transport and is rejected with 405 by routing.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AdminMethod {
-    /// Read-only retrieval.
-    Get,
-    /// Creation and action endpoints.
-    Post,
-    /// Set, replace, or clear endpoints.
-    Put,
-    /// Revocation and removal endpoints.
-    Delete,
-    /// Any method outside the admin surface vocabulary.
-    Other,
-}
-
-/// A non-streaming machine admin request.
-pub struct AdminRequest {
-    method: AdminMethod,
-    path: String,
-    headers: Vec<DownstreamHeader>,
-    body: Vec<u8>,
-}
-
-impl AdminRequest {
-    /// Creates an admin request after extracting the admin bearer credential into headers.
-    pub fn new(
-        method: AdminMethod,
-        path: String,
-        headers: Vec<DownstreamHeader>,
-        body: Vec<u8>,
-    ) -> Self {
-        Self {
-            method,
-            path,
-            headers,
-            body,
-        }
-    }
-
-    /// Returns the request method.
-    pub fn method(&self) -> AdminMethod {
-        self.method
-    }
-
-    /// Returns the admin path inside `/admin/`.
-    pub fn path(&self) -> &str {
-        &self.path
-    }
-    /// Returns request headers.
-    pub fn headers(&self) -> &[DownstreamHeader] {
-        &self.headers
-    }
-    /// Returns exact body bytes.
-    pub fn body(&self) -> &[u8] {
-        &self.body
-    }
-}
-
-/// A non-streaming machine admin response.
-pub struct AdminResponse {
-    status: u16,
-    headers: Vec<DownstreamHeader>,
-    body: Vec<u8>,
-}
-
-impl AdminResponse {
-    /// Creates an admin response.
-    pub fn new(status: u16, headers: Vec<DownstreamHeader>, body: Vec<u8>) -> Self {
-        Self {
-            status,
-            headers,
-            body,
-        }
-    }
-
-    /// Returns the status code.
-    pub fn status(&self) -> u16 {
-        self.status
-    }
-    /// Returns response headers.
-    pub fn headers(&self) -> &[DownstreamHeader] {
-        &self.headers
-    }
-    /// Returns exact body bytes.
-    pub fn body(&self) -> &[u8] {
-        &self.body
-    }
-}
-
-/// Machine admin lifecycle port implemented by the admin service.
-pub trait AdminHandler {
-    /// Handles one authenticated machine admin request.
-    fn handle(
-        &self,
-        request: AdminRequest,
-    ) -> impl Future<Output = Result<AdminResponse, ProxyError>> + Send;
-}
-
 /// Stable proxy-generated error codes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum ErrorCode {
-    /// Missing or unknown downstream or admin credential.
+    /// Missing or unknown downstream credential.
     UnauthenticatedError,
     /// No upstream key is eligible after failover.
     PoolExhaustedError,
@@ -326,8 +226,8 @@ pub enum ErrorCode {
     UpstreamUnreachableError,
     /// Member quota is exhausted at request start.
     QuotaExceededError,
-    /// The account service could not validate the caller in time.
-    AccountServiceUnreachableError,
+    /// The console service could not validate the caller in time.
+    ConsoleServiceUnreachableError,
     /// Boundary validation failed.
     ValidationError,
 }
@@ -398,7 +298,7 @@ fn error_kind_name(code: ErrorCode) -> &'static str {
         ErrorCode::PoolExhaustedError => "PoolExhaustedError",
         ErrorCode::UpstreamUnreachableError => "UpstreamUnreachableError",
         ErrorCode::QuotaExceededError => "QuotaExceededError",
-        ErrorCode::AccountServiceUnreachableError => "AccountServiceUnreachableError",
+        ErrorCode::ConsoleServiceUnreachableError => "ConsoleServiceUnreachableError",
         ErrorCode::ValidationError => "ValidationError",
     }
 }

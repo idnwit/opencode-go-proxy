@@ -95,46 +95,118 @@ fn filter_bar(page: &HistoryPage, filters: &RequestFilters) -> View {
     let model_options = model_options(page, filters);
     let status_options = status_options(filters);
     let (from_value, to_value) = date_bounds(filters);
+    let clear_link: View = if *filters == RequestFilters::default() {
+        View::new()
+    } else {
+        view! {
+            a(
+                class="fe-btn fe-btn--ghost",
+                href="/requests",
+                style="text-decoration: none;",
+                "hx-get"="/requests",
+                "hx-target"="main",
+                "hx-push-url"="true"
+            ) { "Clear filters" }
+        }
+    };
     // One real form carries every filter control: a change anywhere submits
     // the full state, so filters combine instead of resetting each other.
-    // htmx swaps `main` and pushes the URL; without JavaScript the same form
-    // performs plain GET navigation to the identical URL.
+    // htmx swaps `main`; the handler returns the canonical URL without empty
+    // parameters via `HX-Push-Url`. Without JavaScript the same form performs
+    // plain GET navigation.
     view! {
         form(
-            class="filter-bar",
+            class="fe-filterbar",
             action="/requests",
             method="get",
             "hx-get"="/requests",
             "hx-trigger"="change",
-            "hx-target"="main",
-            "hx-push-url"="true"
+            "hx-target"="main"
         ) {
-            select(class="select-filter", name="token", "aria-label"="Filter by token") {
-                (token_options)
+            div(class="fe-field") {
+                label(class="fe-label-text", "for"="filter-token") { "Token" }
+                select(
+                    class="fe-select",
+                    id="filter-token",
+                    name="token",
+                    "aria-label"="Filter by token"
+                ) { (token_options) }
             }
-            select(class="select-filter", name="model", "aria-label"="Filter by model") {
-                (model_options)
+            div(class="fe-field") {
+                label(class="fe-label-text", "for"="filter-model") { "Model" }
+                select(
+                    class="fe-select",
+                    id="filter-model",
+                    name="model",
+                    "aria-label"="Filter by model"
+                ) { (model_options) }
             }
-            select(class="select-filter", name="status", "aria-label"="Filter by status") {
-                (status_options)
+            div(class="fe-field") {
+                label(class="fe-label-text", "for"="filter-status") { "Status" }
+                select(
+                    class="fe-select",
+                    id="filter-status",
+                    name="status",
+                    "aria-label"="Filter by status"
+                ) { (status_options) }
             }
-            input(
-                class="select-filter",
-                r#type="date",
-                name="from",
-                value=from_value,
-                "aria-label"="Filter from date"
-            )
-            input(
-                class="select-filter",
-                r#type="date",
-                name="to",
-                value=to_value,
-                "aria-label"="Filter to date"
-            )
-            span(class="filter-spacer") {}
-            span(class="filter-note") { "filters persist in URL" }
+            div(class="fe-field") {
+                label(class="fe-label-text", "for"="filter-from") { "From" }
+                input(
+                    class="fe-input",
+                    id="filter-from",
+                    r#type="date",
+                    name="from",
+                    value=from_value,
+                    "aria-label"="Filter from date"
+                )
+            }
+            div(class="fe-field") {
+                label(class="fe-label-text", "for"="filter-to") { "To" }
+                input(
+                    class="fe-input",
+                    id="filter-to",
+                    r#type="date",
+                    name="to",
+                    value=to_value,
+                    "aria-label"="Filter to date"
+                )
+            }
+            span(class="fe-spacer") {}
+            div(class="fe-row", style="align-self: flex-end; min-height: var(--control-md);") {
+                (clear_link)
+                span(class="fe-help") { "filters persist in URL" }
+            }
         }
+    }
+}
+
+/// Builds the clean canonical `/requests` URL, omitting empty filter values.
+/// Returned to htmx via `HX-Push-Url` so the address bar never shows clutter.
+pub(crate) fn canonical_url(filters: &RequestFilters) -> String {
+    let mut parts = Vec::new();
+    if let Some(token) = &filters.token {
+        parts.push(format!("token={}", crate::url_encode(token)));
+    }
+    if let Some(model) = &filters.model {
+        parts.push(format!("model={}", crate::url_encode(model)));
+    }
+    if let Some(status) = filters.status {
+        parts.push(format!("status={}", status_value(Some(status))));
+    }
+    if let Some(from) = filters.from_ms {
+        parts.push(format!("from={}", fmt::date_input_value(from)));
+    }
+    if let Some(to) = filters.to_ms {
+        parts.push(format!(
+            "to={}",
+            fmt::date_input_value(to.saturating_sub(86_400_000))
+        ));
+    }
+    if parts.is_empty() {
+        "/requests".to_owned()
+    } else {
+        format!("/requests?{}", parts.join("&"))
     }
 }
 
@@ -172,10 +244,12 @@ pub(crate) fn render(page: &HistoryPage, filters: &RequestFilters, bucket_counts
     let footer = match &page.next_cursor {
         Some(cursor) => {
             let url = format!("/requests?cursor={}{}", cursor, filter_query(filters));
+            let range_label = format!("Showing {} requests", page.rows.len());
             let footer = view! {
-                div(class="table-footer") {
+                div(class="fe-pager fe-pager--footer") {
+                    span(class="fe-pager__range") { (range_label) }
                     button(
-                        class="btn btn-ghost",
+                        class="fe-btn fe-btn--ghost fe-btn--sm",
                         r#type="button",
                         "hx-get"=url,
                         "hx-target"="tbody",
@@ -187,42 +261,62 @@ pub(crate) fn render(page: &HistoryPage, filters: &RequestFilters, bucket_counts
         }
         None => View::new(),
     };
+    let row_count_label = match page.rows.len() {
+        1 => "1 row".to_owned(),
+        n => format!("{n} rows"),
+    };
+    let empty_message = if *filters == RequestFilters::default() {
+        "No requests yet — requests appear after your agent calls the proxy."
+    } else {
+        "No requests match these filters. Clear or adjust them to see more."
+    };
     let content = view! {
-        header(class="title-row") {
-            h1 { "Requests" }
+        header(class="fe-pagehead") {
+            h1(class="fe-pagehead__title") { "Requests" }
         }
         (filters_view)
-        section(class="panel", style="margin-bottom:20px") {
-            div(class="panel-body", style="padding:10px 14px") { (histogram) }
+        section(class="fe-panel") {
+            div(class="fe-panel__head") {
+                h2(class="fe-panel__title") { "Request activity" }
+                span(class="fe-panel__meta") { "last 60m · per minute" }
+            }
+            div(class="fe-panel__body") {
+                div(class="fe-chart") { (histogram) }
+            }
         }
-        section(class="panel table-panel") {
-            RequestTable(
-                rows=page.rows.clone(),
-                cost_heading="Cost",
-                empty_message="No requests match these filters."
-            )
+        section(class="fe-panel") {
+            div(class="fe-panel__head") {
+                h2(class="fe-panel__title") { "Request log" }
+                span(class="fe-panel__meta") { (row_count_label) }
+            }
+            div(class="fe-panel__body fe-panel__body--flush") {
+                RequestTable(
+                    rows=page.rows.clone(),
+                    cost_heading="Cost",
+                    empty_message=empty_message
+                )
+            }
             (footer)
         }
+        div(id="request-drawer") {}
     };
     crate::shell::main_column(content)
 }
 
 fn detail_row(label: &'static str, value: String) -> View {
     view! {
-        div(class="detail-row") {
-            dt { (label) }
-            dd(class="mono tnum") { (value) }
-        }
+        dt { (label) }
+        dd(class="mono") { (value) }
     }
 }
 
 fn drawer_header() -> View {
-    let close_attrs = bare_marker("data-close-drawer");
+    let close_attrs = bare_marker("data-close-dialog");
     view! {
-        header(class="drawer-header") {
-            h2(class="drawer-title") { "Request detail" }
+        header(class="fe-drawer__head") {
+            h2(class="fe-panel__title") { "Request detail" }
             button(
-                class="icon-btn",
+                class="fe-close",
                 r#type="button",
                 "aria-label"="Close request detail",
                 ..close_attrs
@@ -235,17 +329,15 @@ fn drawer_id_row(id: &str) -> View {
     let id_text = id.to_owned();
     let id_attr = id.to_owned();
     view! {
-        div(class="detail-row") {
-            dt { "request id" }
-            dd(class="with-copy") {
-                span(class="mono") { (id_text) }
-                button(
-                    class="copy-btn",
-                    r#type="button",
-                    "data-copy"=id_attr,
-                    "aria-label"="Copy request id"
-                ) { "copy" }
-            }
+        dt { "request id" }
+        dd(class="fe-row mono") {
+            span(class="fe-mono") { (id_text) }
+            button(
+                class="fe-copy",
+                r#type="button",
+                "data-copy"=id_attr,
+                "aria-label"="Copy request id"
+            ) { "copy" }
         }
     }
 }
@@ -290,16 +382,17 @@ fn drawer_body(row: &RequestRow) -> View {
     let protocol = protocol_label(row);
     let metrics = drawer_metrics(row);
     view! {
-        div(class="drawer-body") {
-            div(class="drawer-status") {
+        div(class="fe-drawer__body") {
+            div(class="fe-row") {
                 (status_pill)
-                span(class="mono tnum dim") { (date) }
+                span(class="fe-spacer") {}
+                span(class="fe-mono fe-muted") { (date) }
             }
-            dl(class="detail-list") {
+            dl(class="fe-kv") {
                 (id_row)
-                div(class="detail-row") { dt { "model" } dd(class="mono") { (model) } }
-                div(class="detail-row") { dt { "token" } dd { (token_name) } }
-                div(class="detail-row") { dt { "protocol" } dd(class="mono") { (protocol) } }
+                dt { "model" } dd(class="mono") { (model) }
+                dt { "token" } dd { (token_name) }
+                dt { "protocol" } dd(class="mono") { (protocol) }
                 (metrics)
             }
         }
@@ -309,16 +402,19 @@ fn drawer_body(row: &RequestRow) -> View {
 fn drawer_view(row: &RequestRow) -> View {
     let header = drawer_header();
     let body = drawer_body(row);
+    let open_attrs = bare_marker("open");
     view! {
-        div(class="drawer-backdrop", "aria-hidden"="true") {}
-        aside(
-            class="detail-drawer",
-            id="request-drawer",
-            "aria-label"="Request detail drawer"
+        dialog(
+            class="fe-drawer",
+            "aria-modal"="true",
+            "aria-label"="Request detail drawer",
+            ..open_attrs
         ) {
             (header)
             (body)
-            footer(class="drawer-footer") { "Prompt and completion content is never stored." }
+            footer(class="fe-drawer__foot") {
+                span(class="fe-help") { "Prompt and completion content is never stored." }
+            }
         }
     }
 }

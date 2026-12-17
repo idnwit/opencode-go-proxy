@@ -32,7 +32,7 @@ stateDiagram-v2
 
 1. Members manage only their own tokens; admins do not create tokens for members — the member must do it, so plaintext never passes through a second party.
 2. Admins may revoke any member's token; the member sees the revoked state but not which admin did it. `TBD: should the admin be named?`
-3. Console access uses Clerk sessions only; tokens are never accepted on console routes.
+3. Console access uses verified sessions only (Clerk or dev auth); tokens are never accepted on console routes.
 
 ## Security rules
 

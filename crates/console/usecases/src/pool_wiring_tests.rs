@@ -45,6 +45,12 @@ impl PoolRuntime for KernelPoolRuntime {
             .expect("test lock")
             .set_enabled(key, enabled)
     }
+    fn set_free_models_enabled(&self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError> {
+        self.pool
+            .lock()
+            .expect("test lock")
+            .set_free_models_enabled(key, enabled)
+    }
     fn add_key(&self, key: &KeyId) -> Result<(), KeyPoolError> {
         self.pool.lock().expect("test lock").add_key(key.clone())
     }
@@ -277,6 +283,9 @@ impl PoolRuntime for DivergedPoolRuntime {
         Vec::new()
     }
     fn set_enabled(&self, _key: &KeyId, _enabled: bool) -> Result<(), KeyPoolError> {
+        Err(KeyPoolError::UnknownKey)
+    }
+    fn set_free_models_enabled(&self, _key: &KeyId, _enabled: bool) -> Result<(), KeyPoolError> {
         Err(KeyPoolError::UnknownKey)
     }
     fn add_key(&self, _key: &KeyId) -> Result<(), KeyPoolError> {

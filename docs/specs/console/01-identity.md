@@ -3,7 +3,7 @@
 Status: draft
 Owns: console sign-in, session verification, roles, user provisioning
 
-Abstract: Console users sign in with Clerk using Google or GitHub OAuth through Clerk-hosted pages; the console itself is server-rendered Rust with no JavaScript auth components. Sessions are Clerk JWTs verified against cached JWKS. The first admin is the email in static config. Users are provisioned lazily on first sign-in.
+Abstract: Console users sign in with Clerk using Google or GitHub OAuth through Clerk-hosted pages; the console itself is server-rendered Rust with no JavaScript auth components. Sessions are Clerk JWTs verified against cached JWKS. The console service owns member records and provisions users lazily on first sign-in through its in-process account core.
 
 ## Sign-in flow
 
@@ -38,14 +38,17 @@ sequenceDiagram
 | Role | Capabilities |
 |---|---|
 | member | manage own tokens, view own usage and request history |
-| admin | all member capabilities, plus member list, quota editing, total usage, pool status |
+| admin | all member capabilities, plus member list, quota editing, team management, fleet usage, key pool management |
 
 1. Role assignment: one Clerk Organization with `admin`/`member` roles, surfaced as the `o.rol` session claim. `TBD: fallback when org features are unavailable on the free tier — privateMetadata?`
 2. Bootstrap: the static config lists at least one admin email; a user whose verified email matches becomes admin regardless of Clerk role state.
-3. The console refuses to start without at least one bootstrap admin email in config.
-4. Provisioning is lazy: on first verified sign-in, the console upserts the user through the account service member API keyed by Clerk `sub`. In the split deployment the provision call first carries claim-derived identity; when a verified email claim is present it is sufficient, with the email as display-name fallback. The Clerk backend profile lookup happens only when a new member's claims are insufficient. Existing members therefore do not cost a Clerk directory call on every dashboard load. The console holds no user records itself.
+3. In Clerk mode, the console refuses to start without all four Clerk settings and at least one bootstrap admin email in config.
+4. Provisioning is lazy: on first verified sign-in, the console service upserts the user through its account core keyed by Clerk `sub`. Claim-derived identity arrives first; a verified email claim is sufficient, with the email as display-name fallback. The Clerk backend profile lookup happens only when a new member's claims are insufficient. Existing members therefore do not cost a Clerk directory call on every dashboard load.
 5. Role resolution refreshes on provisioning: bootstrap admin emails and the verified organization-role claim are reapplied, and the stored role changes when those inputs now resolve differently. Other member profile fields and enablement are not mutated by provisioning.
-6. No webhook is required for correctness; `user.updated` sync is optional hardening. `TBD: in scope for first milestone?`
+6. After provisioning, every request resolves the effective role from the stored member record; a verified claim, header, or request parameter never grants local admin on its own.
+7. Disabled members are rejected before any console page or htmx action runs.
+8. Admin operations use htmx routes under `/admin/*`, guarded by the stored admin role; no machine admin API exists.
+9. No webhook is required for correctness; `user.updated` sync is optional hardening. `TBD: in scope for first milestone?`
 
 ## Sign-out
 
@@ -59,6 +62,8 @@ sequenceDiagram
 | No console page renders for an unverified session | auth middleware test |
 | A member never sees another member's data | authorization integration test |
 | Role changes take effect without console restart | role refresh test |
+| Disabled members never render a console page | auth integration test |
+| `/admin/*` requires the stored admin role | authorization integration test |
 
 ## Open questions
 
@@ -69,5 +74,6 @@ sequenceDiagram
 
 1. When `OCP_DEV_AUTH_EMAIL` is set in the process environment, the console skips Clerk verification entirely: every request is treated as a verified session of the member with that email, auto-provisioned on first access.
 2. Dev mode logs a loud startup warning and never activates silently: the variable must be non-empty and well-formed.
-3. Dev mode exists for local development and end-to-end tests. Production deployments must not set it; combining it with real Clerk config is a config error (fail closed).
-4. Dev mode resolves roles by the same rules as Clerk mode: the dev user is admin when their email matches a bootstrap admin email.
+3. Dev mode exists for local development and end-to-end tests. Production deployments must not set it; combining it with any Clerk variable is a config error (fail closed).
+4. Dev mode resolves roles by the same rules as Clerk mode: the dev user is admin when their email matches a bootstrap admin email, and later requests use the stored role. If `OCP_BOOTSTRAP_ADMIN_EMAILS` is unset, it defaults to the dev email.
+5. Dev mode has no additional loopback-bind restriction.

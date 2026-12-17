@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+use std::collections::HashSet;
 use std::fmt;
 use std::future::Future;
 
@@ -253,6 +254,15 @@ pub trait UpstreamClient {
         &self,
         credential: &UpstreamCredential,
     ) -> impl Future<Output = Result<UpstreamUsage, UpstreamError>> + Send;
+
+    /// Returns the set of free model IDs advertised in the provider catalog.
+    fn free_models(
+        &self,
+        credential: &UpstreamCredential,
+    ) -> impl Future<Output = Result<HashSet<String>, UpstreamError>> + Send {
+        let _ = credential;
+        async { Ok(HashSet::new()) }
+    }
 }
 
 /// Upstream transport and provider error classes; never secret-bearing.

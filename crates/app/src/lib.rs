@@ -1,41 +1,37 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
-mod admin_edge;
 mod compose;
-mod compose_account;
 mod compose_console;
 mod compose_proxy;
 mod config;
 mod env;
 mod error;
+mod local_ops;
 mod meter_poll;
 mod pool;
 mod pool_sync;
+mod seeding;
 mod serve;
 mod shared_storage;
 mod shared_upstream;
 mod system;
-mod thin_ops;
 mod validate;
 
 pub use compose::{AppServices, build};
-pub use compose_account::{
-    AccountBinConfig, AccountServices, DEFAULT_ACCOUNT_DB_PATH, ENV_ACCOUNT_DB_PATH, build_account,
-    run_account,
-};
 pub use compose_console::{ConsoleBinConfig, ConsoleServices, build_console, run_console};
 pub use compose_proxy::{ProxyBinConfig, ProxyServices, build_proxy, run_proxy};
 pub use config::{
-    AppConfig, ConsoleAuth, ENV_ADMIN_KEYS, ENV_BOOTSTRAP_ADMIN_EMAILS, ENV_CLERK_BACKEND_API,
-    ENV_CLERK_FRONTEND_API, ENV_CLERK_SECRET_KEY, ENV_CLERK_SIGN_IN_URL, ENV_CONSOLE_BIND,
-    ENV_DEV_AUTH_EMAIL, ENV_EDGE_BIND, ENV_INJECT_INCLUDE_USAGE, ENV_PUBLIC_BASE_URL,
+    AppConfig, ConsoleAuth, DEFAULT_ACCOUNT_DB_PATH, DEFAULT_CONSOLE_BIND,
+    DEFAULT_CONSOLE_SERVICE_URL, DEFAULT_EDGE_BIND, ENV_ACCOUNT_DB_PATH,
+    ENV_BOOTSTRAP_ADMIN_EMAILS, ENV_CLERK_BACKEND_API, ENV_CLERK_FRONTEND_API,
+    ENV_CLERK_SECRET_KEY, ENV_CLERK_SIGN_IN_URL, ENV_CONSOLE_BIND, ENV_CONSOLE_SERVICE_URL,
+    ENV_DEV_AUTH_EMAIL, ENV_EDGE_BIND, ENV_INJECT_INCLUDE_USAGE, ENV_METER_POLL_INTERVAL_SECS,
+    ENV_POOL_SYNC_INTERVAL_SECS, ENV_PUBLIC_BASE_URL, ENV_SERVICE_TOKEN_PROXY,
     ENV_UPSTREAM_BASE_URL, ENV_UPSTREAM_KEYS, ENV_USER_AGENT,
 };
 pub use error::AppError;
-pub use serve::run;
 
-use ocp_edge_admin::AdminService;
 use ocp_edge_forward::{
     Forwarder, LocalValidate, MaterialMode, SharedKeyMaterial, StorageKeyMaterial, ValidateMode,
 };
@@ -57,7 +53,5 @@ pub type ProductionMaterial =
 /// Concrete inference forwarding service.
 pub type ProductionForwarder =
     Forwarder<ProductionUpstream, ProductionValidator, ProductionMaterial>;
-/// Concrete machine admin service.
-pub type ProductionAdmin = AdminService<ProductionStorage>;
-/// Concrete inference and admin HTTP edge.
+/// Concrete inference HTTP edge.
 pub type ProductionEdge = HttpServer;

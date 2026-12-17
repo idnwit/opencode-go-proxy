@@ -36,12 +36,12 @@ impl MeterTone {
         }
     }
 
-    fn class(self) -> &'static str {
+    fn data_level(self) -> Option<&'static str> {
         match self {
-            Self::Ok => "mini-meter ok",
-            Self::Warn => "mini-meter warn",
-            Self::Err => "mini-meter err",
-            Self::Plain => "mini-meter",
+            Self::Ok => Some("ok"),
+            Self::Warn => Some("warn"),
+            Self::Err => Some("err"),
+            Self::Plain => None,
         }
     }
 }
@@ -59,22 +59,35 @@ pub(crate) struct MiniMeterProps {
     width_style: Option<&'static str>,
 }
 
-/// Compact meter cell (`mini meter` catalog component).
+/// Compact meter cell (`fe-meter` catalog component).
 #[component]
 pub(crate) fn MiniMeter(props: MiniMeterProps) -> View {
-    let class = props.tone.class();
-    let width = format!("width:{}%", props.percent);
+    let level = props.tone.data_level();
+    let fill_style = format!("--value:{}%", props.percent);
     let percent_text = props.percent_text;
     let label = props.label;
     let width_style = props.width_style;
     view! {
-        div(class="month-top") {
-            div(class=class, style=width_style) {
-                span(style=width) {}
+        div(class="fe-meter", "data-level"=level, style=width_style) {
+            div(class="fe-meter__row") {
+                span { (label) }
+                span { (percent_text) }
             }
-            span(class="month-percent") { (percent_text) }
+            div(class="fe-meter__track") {
+                div(class="fe-meter__fill", style=fill_style) {}
+            }
         }
-        div(class="month-tokens") { (label) }
+    }
+}
+
+fn series_color(color_index: u8) -> &'static str {
+    match color_index {
+        1 => "var(--series-1)",
+        2 => "var(--series-2)",
+        3 => "var(--series-3)",
+        4 => "var(--series-4)",
+        5 => "var(--accent)",
+        _ => "var(--warn)",
     }
 }
 
@@ -87,20 +100,22 @@ pub(crate) struct RankRowProps {
     color_index: u8,
 }
 
-/// One ranked-list row (`ranked list` catalog component).
+/// One ranked-list row (`fe-meter` catalog component).
 #[component]
 pub(crate) fn RankRow(props: RankRowProps) -> View {
     let label = props.label;
-    let style = format!(
-        "width:{}%;background:var(--chart-{})",
-        props.percent, props.color_index
-    );
+    let color = series_color(props.color_index);
+    let style = format!("--value:{}%;background:{color}", props.percent);
     let percent_text = format!("{}%", props.percent);
     view! {
-        div(class="rank-row") {
-            div(class="rank-label") { (label) }
-            div(class="rank-meter") { span(style=style) {} }
-            div(class="rank-percent") { (percent_text) }
+        div(class="fe-meter") {
+            div(class="fe-meter__row") {
+                span { (label) }
+                span { (percent_text) }
+            }
+            div(class="fe-meter__track") {
+                div(class="fe-meter__fill", style=style) {}
+            }
         }
     }
 }
@@ -134,7 +149,12 @@ pub(crate) fn RankList(props: RankListProps) -> View {
     if items.is_empty() {
         view! { EmptyState(message=empty_message) }
     } else {
-        View::from(items)
+        let items = View::from(items);
+        view! {
+            div(class="fe-stack") {
+                (items)
+            }
+        }
     }
 }
 
@@ -146,12 +166,12 @@ mod tests {
     #[test]
     fn mini_meter_tones_cover_thresholds_and_absent_dash() {
         let cases = [
-            (0u8, "mini-meter ok"),
-            (79, "mini-meter ok"),
-            (80, "mini-meter warn"),
-            (100, "mini-meter err"),
+            (0u8, r#"data-level="ok""#),
+            (79, r#"data-level="ok""#),
+            (80, r#"data-level="warn""#),
+            (100, r#"data-level="err""#),
         ];
-        for (percent, class) in cases {
+        for (percent, attr) in cases {
             let html = ssr::render(move || {
                 view! {
                     MiniMeter(
@@ -163,7 +183,7 @@ mod tests {
                 }
             });
             assert!(
-                html.contains(&format!(r#"<div class="{class}">"#)),
+                html.contains(r#"class="fe-meter""#) && html.contains(attr),
                 "case={percent}: {html}"
             );
         }
@@ -180,20 +200,16 @@ mod tests {
             }
         });
         assert!(
-            absent.contains(r#"<div class="mini-meter" style="width:90px">"#),
+            absent.contains(r#"<div class="fe-meter" style="width:90px">"#),
             "case=plain tone: {absent}"
         );
         assert!(
-            absent.contains(r#"<span style="width:0%"></span>"#),
-            "case=zero width: {absent}"
+            absent.contains(r#"<div class="fe-meter__fill" style="--value:0%"></div>"#),
+            "case=zero value: {absent}"
         );
         assert!(
-            absent.contains(r#"<span class="month-percent">—</span>"#),
-            "case=dash: {absent}"
-        );
-        assert!(
-            absent.contains(r#"<div class="month-tokens">rst —</div>"#),
-            "case=hint: {absent}"
+            absent.contains(r#"<div class="fe-meter__row"><span>rst —</span><span>—</span></div>"#),
+            "case=row labels: {absent}"
         );
     }
 
@@ -208,19 +224,19 @@ mod tests {
             }
         });
         assert_eq!(
-            rows.matches(r#"class="rank-row""#).count(),
+            rows.matches(r#"class="fe-meter""#).count(),
             2,
             "case=two rows: {rows}"
         );
         assert!(
-            rows.contains(r#"width:60%;background:var(--chart-1)"#),
-            "case=chart color: {rows}"
+            rows.contains(r#"--value:60%;background:var(--series-1)"#),
+            "case=series color: {rows}"
         );
         assert!(
-            rows.contains(r#"width:40%;background:var(--chart-2)"#),
+            rows.contains(r#"--value:40%;background:var(--series-2)"#),
             "case=next color: {rows}"
         );
-        assert!(!rows.contains("empty-state"), "case=no empty: {rows}");
+        assert!(!rows.contains("fe-empty"), "case=no empty: {rows}");
 
         let empty = ssr::render(|| {
             view! {
@@ -228,7 +244,8 @@ mod tests {
             }
         });
         assert!(
-            empty.contains(r#"<div class="empty-state"><p>No usage.</p></div>"#),
+            empty
+                .contains(r#"<div class="fe-empty"><p class="fe-empty__body">No usage.</p></div>"#),
             "case=empty: {empty}"
         );
     }

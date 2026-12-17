@@ -1,11 +1,11 @@
 //! The upstream meter-polling background loop of the proxy composition.
 //!
-//! `docs/specs/core/06-account-service.md` pool-sync rule 6: in the split
-//! composition the proxy owns upstream `/v1/usage` polling — it is the only
-//! service holding key material. Polled snapshots feed key selection
-//! directly (`02-key-pool.md` quota-awareness), and the pool-sync loop
-//! re-exports them to the account service inside runtime status reports, so
-//! one polling round serves both consumers.
+//! `docs/specs/core/06-account-service.md` pool-sync rule 6: the proxy owns
+//! upstream `/v1/usage` polling — it is the only service holding key
+//! material. Polled snapshots feed key selection directly (`02-key-pool.md`
+//! quota-awareness), and the pool-sync loop re-exports them to the console
+//! service inside runtime status reports, so one polling round serves both
+//! consumers.
 
 use std::sync::Arc;
 

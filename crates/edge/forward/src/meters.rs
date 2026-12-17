@@ -1,7 +1,7 @@
 //! Upstream meter conversion shared by the proxy-owned polling path.
 //!
 //! `docs/specs/core/06-account-service.md` pool-sync rule 6: in the
-//! three-service composition the proxy polls upstream `/v1/usage` per key
+//! two-service composition the proxy polls upstream `/v1/usage` per key
 //! itself. Conversion mirrors the console-side logic of the single-binary
 //! composition; wave 4 moves polling ownership fully and retires the
 //! console-side duplicate.

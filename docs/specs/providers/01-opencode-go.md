@@ -68,6 +68,7 @@ Base URL: `https://opencode.ai/inference/go`
 1. `GET /v1/models` returns models.dev v2 entries: `capabilities` (tools, reasoning effort), `limit.context/output`, `cost` including cache prices, `modalities`, native `api` family.
 2. The catalog changes as models come and go; the proxy must not hardcode model lists.
 3. The proxy derives its price list from catalog `cost` fields: `text.input.price`, `text.input.cache.read/write`, `text.output.price` per 1M tokens.
+4. A model is free when `cost.text.input.price == 0` and `cost.text.output.price == 0` (models missing `cost.text` or with positive prices are treated as paid).
 
 ## Known model quirks
 

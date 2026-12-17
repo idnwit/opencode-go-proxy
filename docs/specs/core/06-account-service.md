@@ -1,41 +1,41 @@
-# 06 — Account service boundary
+# 06 — Console service boundary
 
 Status: draft
-Owns: the separation of the proxy and account/usage business domains, and every inter-service contract surface
+Owns: the two-service topology and every inter-service contract surface served under `/proxy/`
 
-Abstract: The system is three logical services. The inference proxy is a thin routing edge: it validates callers, enforces quota verdicts, routes and streams inference traffic, and reports outcomes. The account service owns members, tokens, quotas, teams, usage records, and key pool metadata. The console is a thin web client over the account service API. The proxy never writes usage records or account data to storage; it consumes validation and pool state from the account service and reports outcomes back.
+Abstract: The system is two services: the inference proxy and the console service. The proxy is a thin routing edge that validates callers, enforces quota verdicts, routes and streams inference traffic, and reports outcomes. The console service combines the server-rendered htmx web UI, the account core, and durable SQLite storage. It owns members, tokens, quotas, teams, usage records, key metadata, and the pool runtime registry. The proxy never writes account state to storage; it consumes validation and pool state from the console service and reports outcomes back.
 
 ## Services
 
-| Service | Owns | Consumes |
-|---|---|---|
-| Inference proxy | routing, streaming, failover, live key selection state machine | internal service API of the account service |
-| Account service | members, tokens, quotas, teams, usage records, key metadata and enablement | nothing upstream; serves member, admin, and internal APIs |
-| Console | sign-in, rendering, operator experience | member API and machine admin API of the account service |
+| Service | Process | Owns | Consumes |
+|---|---|---|---|
+| Inference proxy | `opencode-go-proxy` | routing, streaming, failover, live key selection state machine, live key pool, upstream meter polling | proxy API of the console service |
+| Console service | `opencode-go-console` | htmx UI, account core, members, tokens, quotas, teams, usage records, key metadata and enablement, pool runtime registry, SQLite storage | nothing upstream; serves htmx UI and proxy API |
 
-1. Provider-specific logic stays in the proxy's provider adapters; the account service is provider-neutral.
-2. The console holds no business state; every read and mutation goes through the account service.
-3. Single-writer rule: exactly one writer per record type — the account service for all persisted state, the proxy for runtime pool state.
+1. Provider-specific logic stays in the proxy's provider adapters; the account core is provider-neutral.
+2. Console UI handlers call account core use cases directly in process; no HTTP API exists between UI and account core.
+3. Single-writer rule: the console service owns all persisted state; the proxy owns the live runtime key pool.
+4. Exactly three surfaces exist: htmx UI routes on the console service, `/proxy/*` on the console service, and the inference API on the proxy (`01-downstream-api.md`).
 
-## Internal service API (proxy-facing)
+## Proxy API
 
-Served by the account service under `/internal/`; never exposed to members or downstream clients.
+Served by the console service under `/proxy/`; it is the only service-to-service HTTP API and is never exposed to members or downstream clients.
 
 | Endpoint | Direction | Purpose |
 |---|---|---|
-| `POST /internal/auth/validate` | proxy → account | validate a downstream key, return principal plus quota verdict |
-| `POST /internal/usage/report` | proxy → account | submit one usage record, idempotent by record id |
-| `POST /internal/pool/sync` | bidirectional | proxy reports runtime pool status and meters; receives authoritative key set |
+| `POST /proxy/auth/validate` | proxy → console service | validate a downstream key, return principal plus quota verdict |
+| `POST /proxy/usage/report` | proxy → console service | submit one usage record, idempotent by record id |
+| `POST /proxy/pool/sync` | bidirectional | proxy reports runtime pool status and meters; receives authoritative key set |
 
 ### Auth validate
 
 1. The proxy calls validate synchronously at request start, before any upstream call; this is the v1 hot-path design — simple and correct. Validation carries a bounded deadline of 5 seconds; a timeout counts as unreachable.
 2. Request: the SHA-256 hash of the downstream key, never the plaintext, plus the model id of the incoming inference request so per-model quota dimensions enforce synchronously.
 3. Response: user id, key id, enabled flag, and the quota verdict `allow` or `deny` with the exhausted dimension and reset date.
-4. The account service computes the verdict from virtual quota (`../console/02-quota.md`) against recorded month usage; in-flight consumption is invisible to it, so concurrent and in-flight usage may cross a limit slightly; this structural lag is accepted for v1 (operator decision).
-5. When the account service is unreachable or validation fails, the proxy rejects the request `503` with envelope type `AccountServiceUnreachableError` — validation fails closed.
+4. The console service computes the verdict from virtual quota (`../console/02-quota.md`) against recorded month usage; in-flight consumption is invisible to it, so concurrent and in-flight usage may cross a limit slightly. This structural lag is accepted for v1 (operator decision).
+5. When the console service is unreachable or validation fails, the proxy rejects the request `503` with envelope type `ConsoleServiceUnreachableError` — validation fails closed.
 6. Verdict-to-response mapping: `deny` for exhausted quota rejects `429` `QuotaExceededError` naming the dimension and reset date; unknown, revoked, or disabled keys reject `401` per `01-downstream-api.md`.
-6. `TBD: replicated cache or push sync of principals and quota state` — evaluated when hot-path latency data exists.
+7. `TBD: replicated cache or push sync of principals and quota state` — evaluated when hot-path latency data exists.
 
 ### Usage report
 
@@ -43,58 +43,57 @@ Served by the account service under `/internal/`; never exposed to members or do
 2. Delivery is at-least-once with bounded retry; storage enforces unique record ids, so duplicate delivery is an idempotent success no-op. An already-stored id conflicts and stores nothing, making dedupe survive restarts and concurrent deliveries. Durable storage covers all history; bounded in-memory retention can lose dedupe for evicted ids (`TBD: bounded dedupe horizon`). A failed append stores nothing, so retries are never swallowed. Retry exhaustion drops the report; this accepted crash-window loss of rule 4 must be logged.
 3. Reports carry the full usage record schema of `04-metering.md`; the record id is generated by the proxy at request start and is unique across restarts (uuid-class randomness), so dedupe survives proxy restarts.
 4. Reports queued in proxy memory are lost on crash; this window is accepted in v1. `TBD: durable spool or batching`.
-5. Ordering is not guaranteed; the account service treats record timestamps as authoritative, not arrival order.
+5. Ordering is not guaranteed; the console service treats record timestamps as authoritative, not arrival order.
 
 ### Pool sync
 
 ```mermaid
 sequenceDiagram
     participant P as Proxy
-    participant A as Account service
+    participant W as Console service
     loop fixed interval
-        P->>A: POST /internal/pool/sync (runtime status + meters)
-        A-->>P: authoritative key set (material, enablement)
+        P->>W: POST /proxy/pool/sync (runtime status + meters)
+        W-->>P: authoritative key set (material, enablement)
         Note over P: reconcile: add, remove, enable, disable
     end
 ```
 
 0. Before the first successful sync the runtime pool is empty and inference rejects `503`; this is consistent with validation failing closed.
-1. The proxy polls at a fixed interval — 10 seconds by default, configurable per deployment; pool changes made through the console or admin API propagate within one interval. `TBD: push-channel alternative`. A failed sync round leaves the last-known pool in place; inference continues because validate is the fail-closed gate.
+1. The proxy polls at a fixed interval — 10 seconds by default, configurable per deployment; pool changes made through the console `/admin/pool` page propagate within one interval. `TBD: push-channel alternative`. A failed sync round leaves the last-known pool in place; inference continues because validate is the fail-closed gate.
 2. Upstream: the proxy reports per-key runtime state — cooldown, sticky session counts, last error class, and meter snapshots it observes. An `invalid_credential` failure report must carry the unix-seconds instant at which the proxy observed that failure.
-3. Downstream: the account service returns the full authoritative key set, including key material and operator enablement; the proxy reconciles its runtime pool to match. A sticky mapping whose key is removed fails over on the next request exactly as if the key had reported an upstream failure.
-4. Key material crosses this channel; it requires TLS or loopback and follows the redaction rules of `03-accounts.md`.
+3. Downstream: the console service returns the full authoritative key set, including key material, operator enablement, and per-key `free_models_enabled` (additive optional field, defaulting to `true`); the proxy reconciles its runtime pool to match. A sticky mapping whose key is removed fails over on the next request exactly as if the key had reported an upstream failure.
+4. Key material crosses this channel; it requires TLS or loopback and follows the redaction rules of `03-accounts.md`. The console UI never renders key material; only the masked form appears.
 5. Disable-cause ownership is explicit:
-   - operator disable: account-service authoritative; sync applies it.
-   - invalid-credential disable: latched — the proxy reports it with its observation instant, the account service records it as disabled with cause `invalid_credential`, and sync never resurrects the key by itself. The cause persists in storage across restarts; the account service latches a report only when the failure observation instant is later than the key's last enablement instant, preventing a stale report generated before an admin re-enable from latching the key again. While storage says enabled and the latch is still tracked, the sync response carries per-key `clear_invalid_credential`; the account service repeats that signal until the proxy's report no longer carries the stale invalid-credential failure. The proxy then clears only its local invalid-credential disable reason. Operator-manual disable state is unaffected.
-   - cooldown: purely proxy runtime state; the account service never overrides it and restarts clear it per `02-key-pool.md`.
-6. The proxy polls upstream `/v1/usage` per key itself for quota awareness; meter snapshots ride the sync report so the account service can render them. The console never holds key material and never polls upstream. Meter polling starts only after the first successful pool-sync round, because key material is unknown before it.
+   - operator disable: console-service authoritative; sync applies it.
+   - invalid-credential disable: latched — the proxy reports it with its observation instant, the console service records it as disabled with cause `invalid_credential`, and sync never resurrects the key by itself. The cause persists in storage across restarts; the console service latches a report only when the failure observation instant is later than the key's last enablement instant, preventing a stale report generated before an operator re-enable from latching the key again. While storage says enabled and the latch is still tracked, the sync response carries per-key `clear_invalid_credential`; the console service repeats that signal until the proxy's report no longer carries the stale invalid-credential failure. The proxy then clears only its local invalid-credential disable reason. Operator-manual disable state is unaffected.
+   - cooldown: purely proxy runtime state; the console service never overrides it and restarts clear it per `02-key-pool.md`.
+6. The proxy polls upstream `/v1/usage` per key itself for quota awareness; meter snapshots ride the sync report so the console service can render them. The pool page uses the account core's last-known pool runtime registry populated from sync; it never holds key material and never polls upstream. Meter polling starts only after the first successful pool-sync round, because key material is unknown before it.
 7. Cross-service unix timestamps assume clock synchronization tight enough for the re-enable/failure ordering a deployment relies on. They order recovery across services; they are not a general distributed consensus mechanism.
 
-## Member and machine admin APIs
+## Console UI and provisioning
 
-1. The console is server-rendered; it needs no public API of its own and there is no separate member API. Console data flows go through internal service endpoints `/internal/console/` scoped by use case, authenticated with the service credential plus the verified member identity in a trusted-header form. v1 mechanism: the static bearer service token plus the `x-ocp-member` header over loopback or TLS; the member role is always resolved from the stored member record, never from the header, so a forged header cannot escalate privileges.
-2. The machine admin API surface is `05-admin-api.md`, unchanged in shape and unchanged in auth: machine keys only, for automation. Console admin screens do not use it; they use the internal console endpoints with role checks on the verified identity.
-3. Internal console endpoints are an internal contract, not a public API: they may change shape whenever the console and account service deploy together.
-4. First-sign-in provisioning crosses `POST /internal/console/provision`: the console forwards the verified identity profile (subject, email, display name) of the member it authenticated plus the verified Clerk organization-role claim when present. Trust basis: the organization role is not client input — it is copied only from a signature-verified session JWT by the console, and the console/account pair is already trusted with the service credential. The account service resolves roles server-side from its own configured bootstrap admin emails plus that verified organization-role claim; a resolved role never arrives as a client-chosen local role. Provisioning refreshes the stored role whenever those verified inputs resolve differently, so role changes apply without restart. Other stored member profile fields and enablement are not mutated by provisioning.
-5. The account service holds no identity-provider directory and no upstream provider client: profile data arrives with the provision call, and pool meter rendering derives from last-known sync state. The thin console first sends claim-derived profile data; when the member already exists the account service returns before any provider directory lookup is needed. A verified email claim is sufficient for provisioning, with the email as display-name fallback when the token template carries no name. Only when claims are insufficient for a new member does the console fetch the Clerk backend profile and retry. Endpoints whose assembly needs a live provider read are deferred until that state is renderable.
-6. Console admin mutations cross `/internal/console/admin/` endpoints under the same trust model: member private-policy replace and admin token revocation, team create/add-member/remove-member, and the key-pool view plus add/enable/disable actions. The key-pool view answers last-known sync state (`last_known` in the response): runtime state and meters are the proxy's latest report, and pool mutations persist to storage and apply to the proxy's runtime pool within one sync interval — the console page discloses that lag to the operator.
+1. The console service serves server-rendered htmx routes for member and admin pages, including `/admin/*`; handlers call account core use cases in process. There is no JSON REST admin API, no `/internal/console/*`, no `x-ocp-member` trusted header, and no console service token.
+2. The console verifies Clerk JWTs (or dev auth) and lazily provisions or refreshes the member in process from verified claims plus bootstrap admin emails. The effective role always resolves from the stored member record after provisioning, never from a claim or header; disabled members are rejected and `/admin/*` is guarded by the stored role. See `../console/01-identity.md`.
+3. Admin operations all happen through role-guarded htmx routes under `/admin/*`; no machine admin credential or REST admin surface exists.
+4. Pool mutations persist immediately to storage and propagate to the proxy within one sync interval; the page discloses that lag and reads the account core's last-known pool runtime registry (`../console/06-key-pool.md`).
 
 ## Versioning
 
-1. The `/internal/` contract evolves additively in v1: new optional fields may appear, existing fields never change meaning. The proxy and account service tolerate unknown fields.
-2. Deploy order for contract changes: account service first, then proxy. `TBD: formal versioning when a breaking change is unavoidable`.
+1. The `/proxy/` contract evolves additively in v1: new optional fields may appear, existing fields never change meaning. The proxy and console service tolerate unknown fields.
+2. Deploy order for contract changes: console service first, then proxy. `TBD: formal versioning when a breaking change is unavoidable`.
 
 ## Inter-service authentication
 
-1. Every inter-service call carries a static bearer service token from static config, one per service pair, at least 32 characters, compared in constant time. The proxy-facing endpoints (`/internal/auth/`, `/internal/usage/`, `/internal/pool/`) and the console-facing endpoints (`/internal/console/`) are distinct pairs and use distinct tokens in production: `OCP_SERVICE_TOKEN_PROXY` and `OCP_SERVICE_TOKEN_CONSOLE`. The legacy single `OCP_SERVICE_TOKEN` is accepted as a backward-compatible fallback for local development only; it must not be used as the production deployment shape.
-2. Service tokens never appear in logs, error bodies, or metrics labels.
-3. Inter-service traffic requires TLS or loopback; plaintext over a network is a config error. `TBD: mTLS`.
+1. Every `/proxy/` call carries the static bearer proxy service token from `OCP_SERVICE_TOKEN_PROXY`, at least 32 characters, compared in constant time. It is the only required service secret and the only service pair; no legacy fallback exists.
+2. The proxy targets the console service base URL from `OCP_CONSOLE_SERVICE_URL`, optional with default `http://127.0.0.1:8081`; `/proxy/*` is appended.
+3. Service tokens never appear in logs, error bodies, or metrics labels.
+4. Inter-service traffic requires HTTPS or loopback HTTP; plaintext over a network is a config error. `TBD: mTLS`.
 
 ## Boot key seeding
 
-1. `OCP_UPSTREAM_KEYS` optionally seeds enabled keys under reserved positional ids `boot-key-1..N` at account-service boot.
+1. `OCP_UPSTREAM_KEYS` optionally seeds enabled keys under reserved positional ids `boot-key-1..N` at console-service boot.
 2. Re-seeding an existing reserved id refreshes secret material while preserving stored enablement, last-enablement instant, and disable cause.
-3. Removing an entry never deletes or disables its stored key; operators disable keys through the admin or console API.
+3. Removing an entry never deletes or disables its stored key; operators disable keys through the console `/admin/pool` page.
 4. Boot validates the whole plan before writing: duplicate configured secrets and secrets already stored under another id fail seeding closed with zero mutation.
 5. Valid plans apply as one atomic batch; reordering entries fails closed without mutation because key material is unique.
 
@@ -103,4 +102,3 @@ sequenceDiagram
 - TBD: cache or replication of auth/quota state into the proxy to remove the synchronous hot-path hop.
 - TBD: durable usage report spool to close the crash window.
 - TBD: push channel for pool sync instead of polling.
-- TBD: does the account service need its own spec folder once its API surfaces stabilize?

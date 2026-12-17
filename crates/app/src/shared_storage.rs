@@ -125,6 +125,10 @@ impl QuotaStore for SharedStorage {
         self.inner.list_teams().await
     }
 
+    async fn delete_team(&self, id: &TeamId) -> Result<(), StorageError> {
+        self.inner.delete_team(id).await
+    }
+
     async fn upsert_membership(&self, membership: &TeamMembership) -> Result<(), StorageError> {
         self.inner.upsert_membership(membership).await
     }
@@ -169,6 +173,16 @@ impl KeyPoolStore for SharedStorage {
     ) -> Result<(), StorageError> {
         self.inner
             .set_upstream_key_enabled(id, enabled, now_unix)
+            .await
+    }
+
+    async fn set_upstream_key_free_models_enabled(
+        &self,
+        id: &KeyId,
+        enabled: bool,
+    ) -> Result<(), StorageError> {
+        self.inner
+            .set_upstream_key_free_models_enabled(id, enabled)
             .await
     }
 

@@ -157,3 +157,24 @@ async fn oversized_usage_body_is_rejected() {
         "case=oversized_usage"
     );
 }
+
+#[tokio::test]
+async fn free_models_extracts_zero_cost_models_from_catalog() {
+    let fixture = r#"{"data":[{"id":"free-model","cost":{"text":{"input":{"price":0},"output":{"price":0}}}},{"id":"paid-model","cost":{"text":{"input":{"price":1.0},"output":{"price":2.0}}}}]}"#;
+    let server = MockServer::spawn(vec![mock::simple_response(
+        200,
+        "application/json",
+        fixture,
+    )])
+    .await;
+    let client = client_for(&server);
+    let free = client
+        .free_models(&credential())
+        .await
+        .expect("free_models ok");
+    assert_eq!(
+        free,
+        std::collections::HashSet::from(["free-model".to_string()]),
+        "case=free_models_endpoint"
+    );
+}

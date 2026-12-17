@@ -15,8 +15,39 @@ use ocp_storage_contract::{AccountStore, QuotaStore, UsageStore};
 use tower::ServiceExt;
 
 use crate::testsupport::{
-    NOW, VerdictKind, authed, authed_post, body_string, get, harness, harness_with_storage,
+    NOW, VerdictKind, authed, authed_post, body_string, get, harness, harness_dev,
+    harness_with_storage,
 };
+
+fn htmx_post(path: &str, form: &str) -> Request<axum::body::Body> {
+    Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("cookie", "__session=fake-test-token")
+        .header("hx-request", "true")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(axum::body::Body::from(form.to_owned()))
+        .expect("request")
+}
+
+fn htmx_get(path: &str) -> Request<axum::body::Body> {
+    Request::builder()
+        .uri(path)
+        .header("cookie", "__session=fake-test-token")
+        .header("hx-request", "true")
+        .body(axum::body::Body::empty())
+        .expect("request")
+}
+
+fn htmx_delete(path: &str) -> Request<axum::body::Body> {
+    Request::builder()
+        .method("DELETE")
+        .uri(path)
+        .header("cookie", "__session=fake-test-token")
+        .header("hx-request", "true")
+        .body(axum::body::Body::empty())
+        .expect("request")
+}
 
 #[tokio::test]
 async fn dashboard_renders_shell_structure_for_member() {
@@ -25,17 +56,24 @@ async fn dashboard_renders_shell_structure_for_member() {
     assert_eq!(response.status(), StatusCode::OK, "case=renders");
     let body = body_string(response).await;
     let cases = [
-        ("app-shell", "shell layout"),
-        ("class=\"sidebar\"", "sidebar present"),
-        ("wordmark", "wordmark"),
-        ("nav-item active", "active nav item"),
-        ("kpi-row", "kpi row"),
-        ("stat-card", "stat cards"),
+        ("fe-app", "shell layout"),
+        ("class=\"fe-nav\"", "sidebar present"),
+        ("fe-nav__brand", "wordmark"),
+        (
+            "fe-nav__item\" href=\"/\" aria-current=\"page\"",
+            "active nav item",
+        ),
+        ("fe-stats", "kpi row"),
+        ("fe-stat", "stat cards"),
         ("blocked", "zero-source blocked state"),
         ("no quota sources", "teaching cause per spec"),
-        ("chart-wrap", "chart panel"),
+        (
+            "No quota sources — requests reject until an admin assigns your quota.",
+            "zero-source banner names missing sources",
+        ),
+        ("fe-panel", "chart panel"),
         ("<svg viewBox=\"0 0 1160 180\"", "server-rendered svg chart"),
-        ("data-table", "recent requests table"),
+        ("fe-table", "recent requests table"),
         ("htmx.org", "htmx from cdn"),
         ("Manage tokens →", "tokens link action"),
     ];
@@ -46,8 +84,43 @@ async fn dashboard_renders_shell_structure_for_member() {
         !body.contains("admin/usage"),
         "case=no admin nav for member"
     );
-    assert!(body.contains("empty-state"), "case=empty state present");
+    assert!(
+        !body.contains("Quota exhausted"),
+        "case=zero-source banner never claims month exhaustion"
+    );
+    assert!(body.contains("fe-empty"), "case=empty state present");
     assert!(body.contains("No requests yet"), "case=teaching text");
+}
+
+#[tokio::test]
+async fn dashboard_quota_banner_reports_exhaustion_at_finite_limit() {
+    let (router, storage) = harness_with_storage(VerdictKind::Member);
+    storage
+        .set_private_policy(
+            &UserId::new("user-1"),
+            Some(QuotaPolicy::from_dimensions(
+                [(Dimension::TokensTotal, QuotaBound::Finite(100))].into(),
+            )),
+        )
+        .await
+        .expect("private policy");
+    storage
+        .append_usage(usage_record("req-exhausted", "user-1", "kimi-k3"))
+        .await
+        .expect("usage record");
+    let response = router.oneshot(authed("/")).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK, "case=dashboard renders");
+    let body = body_string(response).await;
+    assert!(
+        body.contains(
+            "Quota exhausted — requests reject until the month resets. Ask an admin to raise your allocation."
+        ),
+        "case=exhausted banner remains for finite-limit exhaustion"
+    );
+    assert!(
+        !body.contains("No quota sources"),
+        "case=exhausted banner does not claim missing sources"
+    );
 }
 
 #[tokio::test]
@@ -65,7 +138,7 @@ async fn tokens_page_lists_store_data() {
         ("shown once", "reveal warning"),
         ("ocp_", "plaintext in reveal"),
         ("data-copy", "copy action"),
-        ("modal-warning", "warning style"),
+        ("fe-alert fe-alert--warn", "warning style"),
     ];
     for (needle, case) in reveal_cases {
         assert!(reveal.contains(needle), "case={case}");
@@ -74,10 +147,10 @@ async fn tokens_page_lists_store_data() {
     let response = router.oneshot(authed("/tokens")).await.expect("response");
     let body = body_string(response).await;
     let cases = [
-        ("<h1>Tokens</h1>", "title"),
+        ("<h1 class=\"fe-pagehead__title\">Tokens</h1>", "title"),
         ("laptop", "token name row"),
         ("ocp_…", "masked prefix"),
-        ("pill pill-ok", "active pill"),
+        ("fe-badge fe-badge--ok", "active pill"),
         ("hx-delete=\"/tokens/", "revoke action"),
         ("<th>Prefix</th>", "prefix column"),
     ];
@@ -120,8 +193,8 @@ async fn token_revocation_roundtrip() {
     assert_eq!(response.status(), StatusCode::OK, "case=revoke succeeds");
     let list = router.oneshot(authed("/tokens")).await.expect("response");
     let body = body_string(list).await;
-    assert!(body.contains("pill pill-dim"), "case=revoked pill");
-    assert!(body.contains("dimmed"), "case=dimmed row");
+    assert!(body.contains("fe-badge"), "case=revoked pill");
+    assert!(body.contains("fe-muted"), "case=dimmed row");
 }
 
 #[tokio::test]
@@ -130,11 +203,11 @@ async fn requests_page_renders_rows_and_histogram() {
     let response = router.oneshot(authed("/requests")).await.expect("response");
     let body = body_string(response).await;
     let cases = [
-        ("<h1>Requests</h1>", "title"),
-        ("filter-bar", "filter bar"),
-        ("select-filter", "filters"),
+        ("<h1 class=\"fe-pagehead__title\">Requests</h1>", "title"),
+        ("fe-filterbar", "filter bar"),
+        ("fe-select", "filters"),
         ("Loaded requests per minute", "honest histogram label"),
-        ("data-table", "table"),
+        ("fe-table", "table"),
         ("filters persist in URL", "url persistence note"),
     ];
     for (needle, case) in cases {
@@ -152,9 +225,12 @@ async fn admin_usage_renders_fleet_structure() {
         .expect("response");
     let body = body_string(response).await;
     let cases = [
-        ("<h1>Fleet usage</h1>", "fleet title"),
-        ("kpi-row", "kpi row"),
-        ("rank-grid", "rankings"),
+        (
+            "<h1 class=\"fe-pagehead__title\">Fleet usage</h1>",
+            "fleet title",
+        ),
+        ("fe-stats", "kpi row"),
+        ("fe-grid fe-grid--2", "rankings"),
         ("Top members", "member ranking"),
         ("By model", "model ranking"),
     ];
@@ -166,7 +242,10 @@ async fn admin_usage_renders_fleet_structure() {
         .await
         .expect("response");
     let body = body_string(teams).await;
-    assert!(body.contains("<h1>Teams</h1>"), "case=teams title");
+    assert!(
+        body.contains("<h1 class=\"fe-pagehead__title\">Teams</h1>"),
+        "case=teams title"
+    );
     assert!(body.contains("Create team"), "case=create action");
     assert!(
         body.contains("nothing is shared"),
@@ -183,7 +262,7 @@ async fn admin_member_detail_renders_quota_editor() {
         .expect("response");
     let body = body_string(response).await;
     let cases = [
-        ("back-link", "back link"),
+        ("fe-pagehead__crumb", "back link"),
         ("Quota sources", "sources panel"),
         ("Edit private policy", "policy editor"),
         ("Effective limit = private + face value", "composition note"),
@@ -295,7 +374,7 @@ async fn admin_token_revocation_roundtrip() {
     let response = router.clone().oneshot(revoke).await.expect("response");
     assert_eq!(response.status(), StatusCode::OK, "case=revoke renders");
     let body = body_string(response).await;
-    assert!(body.contains("pill pill-dim"), "case=revoked pill shown");
+    assert!(body.contains("fe-badge"), "case=revoked pill shown");
 }
 
 #[tokio::test]
@@ -433,7 +512,7 @@ async fn request_drawer_escapes_model_and_strips_hydration_markers() {
     assert_eq!(response.status(), StatusCode::OK, "case=drawer status");
     let body = body_string(response).await;
     assert_no_hydration_artifacts(&body, "/requests/req-drawer-1");
-    assert!(body.contains("detail-drawer"), "case=drawer markup: {body}");
+    assert!(body.contains("fe-drawer"), "case=drawer markup: {body}");
     assert!(body.contains("Request detail"), "case=drawer title");
     assert!(
         !body.contains("<script>alert(1)</script>"),
@@ -558,7 +637,7 @@ async fn admin_quota_edit_renders_bare_main_fragment() {
     assert_no_hydration_artifacts(&body, "quota action");
     assert!(body.contains("2M"), "case=quota edit updated: {body}");
     assert!(
-        body.contains("<main class=\"content\">"),
+        body.contains("<main class=\"fe-main\">"),
         "case=bare main fragment: {body}"
     );
 }
@@ -587,7 +666,7 @@ async fn admin_token_revoke_renders_escaped_fragment() {
         .expect("request");
     let body = action_body(&router, revoke).await;
     assert_no_hydration_artifacts(&body, "revoke action");
-    assert!(body.contains("pill pill-dim"), "case=revoked pill");
+    assert!(body.contains("fe-badge"), "case=revoked pill");
     assert!(
         body.contains("&lt;script&gt;alert(3)&lt;/script&gt;"),
         "case=token name escaped: {body}"
@@ -709,4 +788,678 @@ async fn token_creation_modal_uses_valueless_close_marker() {
         "case=no marker value: {body}"
     );
     assert!(body.contains(" open>"), "case=bare open attr: {body}");
+}
+
+#[tokio::test]
+async fn htmx_main_navigation_swaps_outer_main_and_team_create_uses_redirect() {
+    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let response = router
+        .clone()
+        .oneshot(htmx_get("/admin/teams"))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK, "case=htmx page ok");
+    assert_eq!(
+        response
+            .headers()
+            .get("hx-reswap")
+            .and_then(|value| value.to_str().ok()),
+        Some("outerHTML"),
+        "case=main fragment swaps outerHTML"
+    );
+    let body = body_string(response).await;
+    assert!(
+        body.starts_with(r#"<main class="fe-main">"#),
+        "case=bare main fragment: {body}"
+    );
+    assert!(!body.contains("<!doctype"), "case=no shell in fragment");
+
+    let created = router
+        .clone()
+        .oneshot(htmx_post(
+            "/admin/teams",
+            "name=design&cost_total_dollars=50&tokens_total=12000000",
+        ))
+        .await
+        .expect("create");
+    assert_eq!(created.status(), StatusCode::OK, "case=htmx create ok");
+    assert_eq!(
+        created
+            .headers()
+            .get("hx-redirect")
+            .and_then(|value| value.to_str().ok()),
+        Some("/admin/teams"),
+        "case=htmx create performs full navigation"
+    );
+
+    let teams = storage.list_teams().await.expect("teams");
+    assert_eq!(teams.len(), 1, "case=team persisted");
+    assert_eq!(teams[0].name(), "design", "case=name stored");
+    assert_eq!(
+        teams[0].policy().get(&Dimension::CostTotal),
+        Some(QuotaBound::Finite(50_000_000)),
+        "case=cost cap stored in micro-USD"
+    );
+    assert_eq!(
+        teams[0].policy().get(&Dimension::TokensTotal),
+        Some(QuotaBound::Finite(12_000_000)),
+        "case=token cap stored"
+    );
+
+    let list = router
+        .clone()
+        .oneshot(htmx_get("/admin/teams"))
+        .await
+        .expect("list");
+    let list = body_string(list).await;
+    assert!(list.contains("design"), "case=team row present: {list}");
+    assert!(
+        list.contains("total 12M · cost $50"),
+        "case=allocation uses dollar and token units: {list}"
+    );
+}
+
+#[tokio::test]
+async fn team_create_errors_stay_inline_for_htmx_and_preserve_entered_values() {
+    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let invalid = router
+        .clone()
+        .oneshot(htmx_post(
+            "/admin/teams",
+            "name=eng&cost_total_dollars=abc&tokens_total=1200",
+        ))
+        .await
+        .expect("invalid");
+    assert_eq!(
+        invalid.status(),
+        StatusCode::OK,
+        "case=htmx error swaps visible inline fragment"
+    );
+    let body = body_string(invalid).await;
+    assert!(
+        body.contains(r#"role="alert""#),
+        "case=inline alert: {body}"
+    );
+    assert!(
+        body.contains("Cost cap must be a dollar amount"),
+        "case=message shown: {body}"
+    );
+    assert!(
+        body.contains(r#"value="eng""#) && body.contains(r#"value="abc""#),
+        "case=entered values preserved: {body}"
+    );
+    assert!(storage.list_teams().await.expect("teams").is_empty());
+
+    let direct = router
+        .clone()
+        .oneshot(authed_post(
+            "/admin/teams",
+            "name=eng&cost_total_dollars=-5&tokens_total=",
+        ))
+        .await
+        .expect("direct");
+    assert_eq!(
+        direct.status(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "case=plain form failure status"
+    );
+    let body = body_string(direct).await;
+    assert!(
+        body.contains("fe-auth") && body.contains("Team not created"),
+        "case=styled standalone error document: {body}"
+    );
+
+    let created = router
+        .clone()
+        .oneshot(htmx_post("/admin/teams", "name=eng"))
+        .await
+        .expect("create");
+    assert_eq!(created.status(), StatusCode::OK, "case=create");
+    let duplicate = router
+        .clone()
+        .oneshot(htmx_post("/admin/teams", "name=eng"))
+        .await
+        .expect("duplicate");
+    assert_eq!(duplicate.status(), StatusCode::OK, "case=duplicate inline");
+    let body = body_string(duplicate).await;
+    assert!(
+        body.contains("A team with this name already exists"),
+        "case=conflict explained inline: {body}"
+    );
+}
+
+#[tokio::test]
+async fn team_detail_edits_policy_renames_uses_member_picker_and_deletes() {
+    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let policy = QuotaPolicy::from_dimensions(BTreeMap::from([
+        (Dimension::CostTotal, QuotaBound::Finite(50_000_000)),
+        (Dimension::TokensTotal, QuotaBound::Finite(1_000_000)),
+    ]));
+    let team =
+        Team::new(TeamId::new("team-1"), "engineering".to_owned(), policy, NOW).expect("team");
+    storage.upsert_team(&team).await.expect("seed team");
+    seed_member(&storage, "user-1", "Alice", "alice@example.com").await;
+    seed_member(&storage, "user-2", "Bob", "bob@example.com").await;
+    let membership = TeamMembership::new(TeamId::new("team-1"), UserId::new("user-1"), NOW);
+    storage
+        .upsert_membership(&membership)
+        .await
+        .expect("membership");
+
+    let response = router
+        .clone()
+        .oneshot(authed("/admin/teams/team-1"))
+        .await
+        .expect("detail");
+    assert_eq!(response.status(), StatusCode::OK, "case=detail ok");
+    let body = body_string(response).await;
+    for (needle, case) in [
+        (r#"id="team-edit-name""#, "editable team name"),
+        (r#"value="engineering""#, "name prefilled"),
+        (r#"id="team-edit-cost""#, "cost field"),
+        (r#"value="50""#, "cost prefilled in dollars"),
+        (r#"id="team-edit-tokens""#, "token field"),
+        (r#"value="1000000""#, "token cap prefilled"),
+        (
+            r##"hx-target="#team-members-panel""##,
+            "member removal refreshes panel",
+        ),
+        (r#"name="user_id""#, "member picker posts user id"),
+        ("Bob — bob@example.com", "candidate shown by name and email"),
+        (r#"value="user-2""#, "candidate value is user id"),
+    ] {
+        assert!(body.contains(needle), "case={case}: {body}");
+    }
+    assert!(
+        !body.contains(r#"<option value="user-1""#),
+        "case=current member excluded from picker: {body}"
+    );
+
+    let invalid = router
+        .clone()
+        .oneshot(htmx_post(
+            "/admin/teams/team-1",
+            "name=platform&cost_total_dollars=x&tokens_total=2000000",
+        ))
+        .await
+        .expect("invalid update");
+    assert_eq!(invalid.status(), StatusCode::OK, "case=inline error ok");
+    assert_eq!(
+        invalid
+            .headers()
+            .get("hx-reswap")
+            .and_then(|value| value.to_str().ok()),
+        Some("outerHTML"),
+        "case=detail main swapped"
+    );
+    let body = body_string(invalid).await;
+    assert!(
+        body.contains("Cost cap must be a dollar amount"),
+        "case=error surfaced: {body}"
+    );
+    assert!(
+        body.contains(r#"value="platform""#)
+            && body.contains(r#"value="x""#)
+            && body.contains(r#"value="2000000""#),
+        "case=submitted edit values preserved: {body}"
+    );
+    let unchanged = storage
+        .find_team(&TeamId::new("team-1"))
+        .await
+        .expect("find")
+        .expect("team");
+    assert_eq!(unchanged.name(), "engineering", "case=invalid not saved");
+
+    let saved = router
+        .clone()
+        .oneshot(htmx_post(
+            "/admin/teams/team-1",
+            "name=platform&cost_total_dollars=75&tokens_total=",
+        ))
+        .await
+        .expect("save");
+    assert_eq!(saved.status(), StatusCode::OK, "case=save ok");
+    let body = body_string(saved).await;
+    assert!(body.contains("Team quota saved."), "case=notice: {body}");
+    assert!(body.contains("platform"), "case=new name: {body}");
+    assert!(body.contains(r#"value="75""#), "case=new cost: {body}");
+    let updated = storage
+        .find_team(&TeamId::new("team-1"))
+        .await
+        .expect("find")
+        .expect("team");
+    assert_eq!(updated.name(), "platform", "case=renamed");
+    assert_eq!(
+        updated.policy().get(&Dimension::CostTotal),
+        Some(QuotaBound::Finite(75_000_000)),
+        "case=cost updated"
+    );
+    assert_eq!(
+        updated.policy().get(&Dimension::TokensTotal),
+        None,
+        "case=blank token removed"
+    );
+
+    let blank_add = router
+        .clone()
+        .oneshot(htmx_post("/admin/teams/team-1/members", "user_id="))
+        .await
+        .expect("blank add");
+    assert_eq!(blank_add.status(), StatusCode::OK, "case=blank inline");
+    assert!(
+        body_string(blank_add)
+            .await
+            .contains("Choose a member from the roster"),
+        "case=blank member validation"
+    );
+
+    let unknown_add = router
+        .clone()
+        .oneshot(htmx_post("/admin/teams/team-1/members", "user_id=ghost"))
+        .await
+        .expect("unknown add");
+    assert_eq!(unknown_add.status(), StatusCode::OK, "case=unknown inline");
+    assert!(
+        body_string(unknown_add)
+            .await
+            .contains("not in the roster yet"),
+        "case=unknown member validation"
+    );
+
+    let added = router
+        .clone()
+        .oneshot(htmx_post("/admin/teams/team-1/members", "user_id=user-2"))
+        .await
+        .expect("add");
+    assert_eq!(added.status(), StatusCode::OK, "case=add ok");
+    assert_eq!(
+        added
+            .headers()
+            .get("hx-redirect")
+            .and_then(|value| value.to_str().ok()),
+        Some("/admin/teams/team-1"),
+        "case=add refreshes detail page"
+    );
+
+    let removed = router
+        .clone()
+        .oneshot(htmx_delete("/admin/teams/team-1/members/user-2"))
+        .await
+        .expect("remove");
+    assert_eq!(removed.status(), StatusCode::OK, "case=remove ok");
+    let body = body_string(removed).await;
+    assert!(
+        body.contains(r#"id="team-members-panel""#) && body.contains("Alice"),
+        "case=refreshed panel keeps remaining member: {body}"
+    );
+    assert!(
+        !body.contains("Bob"),
+        "case=removed member gone from panel: {body}"
+    );
+
+    let removed_last = router
+        .clone()
+        .oneshot(htmx_delete("/admin/teams/team-1/members/user-1"))
+        .await
+        .expect("remove last");
+    let body = body_string(removed_last).await;
+    assert!(
+        body.contains("No members yet — add a member from the roster below."),
+        "case=empty state appears after last removal: {body}"
+    );
+
+    let deleted = router
+        .clone()
+        .oneshot(htmx_post("/admin/teams/team-1/delete", ""))
+        .await
+        .expect("delete");
+    assert_eq!(deleted.status(), StatusCode::OK, "case=delete ok");
+    assert_eq!(
+        deleted
+            .headers()
+            .get("hx-redirect")
+            .and_then(|value| value.to_str().ok()),
+        Some("/admin/teams"),
+        "case=delete redirects to teams"
+    );
+    assert!(
+        storage
+            .find_team(&TeamId::new("team-1"))
+            .await
+            .expect("find")
+            .is_none(),
+        "case=team removed"
+    );
+}
+
+#[tokio::test]
+async fn member_quota_editor_prefills_cost_and_keeps_inline_errors_and_history() {
+    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let user = UserId::new("user-1");
+    storage
+        .set_private_policy(
+            &user,
+            Some(QuotaPolicy::from_dimensions(BTreeMap::from([
+                (Dimension::CostTotal, QuotaBound::Finite(50_000_000)),
+                (Dimension::TokensTotal, QuotaBound::Finite(2_000_000)),
+            ]))),
+        )
+        .await
+        .expect("seed policy");
+    storage
+        .append_usage(usage_record("r1", "user-1", "kimi-k3"))
+        .await
+        .expect("seed usage");
+
+    let page = router
+        .clone()
+        .oneshot(authed("/admin/members/user-1"))
+        .await
+        .expect("detail");
+    let body = body_string(page).await;
+    for (needle, case) in [
+        (r#"id="cost-total""#, "cost field"),
+        (r#"value="50""#, "cost prefilled"),
+        (r#"id="tokens-total""#, "token field"),
+        (r#"value="2000000""#, "token prefilled"),
+        ("$50", "cost cap summary in dollars"),
+        ("kimi-k3", "request history shown"),
+    ] {
+        assert!(body.contains(needle), "case={case}: {body}");
+    }
+
+    let invalid = router
+        .clone()
+        .oneshot(htmx_post(
+            "/admin/members/user-1/quota",
+            "cost_total_dollars=abc&tokens_total=2000000",
+        ))
+        .await
+        .expect("invalid");
+    assert_eq!(invalid.status(), StatusCode::OK, "case=inline error ok");
+    assert_eq!(
+        invalid
+            .headers()
+            .get("hx-reswap")
+            .and_then(|value| value.to_str().ok()),
+        Some("outerHTML"),
+        "case=detail main swapped"
+    );
+    let body = body_string(invalid).await;
+    assert!(
+        body.contains("Cost cap must be a dollar amount") && body.contains(r#"value="abc""#),
+        "case=error and entry preserved: {body}"
+    );
+    assert!(
+        body.contains("kimi-k3"),
+        "case=request history survives rejected edit: {body}"
+    );
+
+    let direct = router
+        .clone()
+        .oneshot(authed_post(
+            "/admin/members/user-1/quota",
+            "cost_total_dollars=abc",
+        ))
+        .await
+        .expect("direct invalid");
+    assert_eq!(
+        direct.status(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "case=plain form status"
+    );
+    let body = body_string(direct).await;
+    assert!(
+        body.contains("fe-auth") && body.contains("Quota not saved"),
+        "case=styled standalone error: {body}"
+    );
+
+    let saved = router
+        .clone()
+        .oneshot(htmx_post(
+            "/admin/members/user-1/quota",
+            "cost_total_dollars=75&tokens_total=",
+        ))
+        .await
+        .expect("save");
+    assert_eq!(saved.status(), StatusCode::OK, "case=save ok");
+    let body = body_string(saved).await;
+    assert!(
+        body.contains("Private quota saved."),
+        "case=success notice: {body}"
+    );
+    assert!(body.contains("$75"), "case=updated cost shown: {body}");
+    assert!(
+        body.contains("kimi-k3"),
+        "case=request history survives saved edit: {body}"
+    );
+    let stored = storage
+        .private_policy(&user)
+        .await
+        .expect("read")
+        .expect("policy");
+    assert_eq!(
+        stored.get(&Dimension::CostTotal),
+        Some(QuotaBound::Finite(75_000_000)),
+        "case=cost saved"
+    );
+    assert_eq!(
+        stored.get(&Dimension::TokensTotal),
+        None,
+        "case=blank token dimension removed"
+    );
+}
+
+#[tokio::test]
+async fn token_creation_htmx_refreshes_table_and_revoke_swaps_row() {
+    let router = harness(VerdictKind::Member);
+    let created = router
+        .clone()
+        .oneshot(htmx_post("/tokens", "name=laptop"))
+        .await
+        .expect("create");
+    assert_eq!(created.status(), StatusCode::OK, "case=create ok");
+    let body = body_string(created).await;
+    assert!(
+        body.contains("Token created") && body.contains("ocpkey_"),
+        "case=one-time reveal shown: {body}"
+    );
+    assert!(
+        body.contains(r#"hx-swap-oob="outerHTML""#) && body.contains("laptop"),
+        "case=token table refreshed out of band: {body}"
+    );
+
+    let duplicate = router
+        .clone()
+        .oneshot(htmx_post("/tokens", "name=laptop"))
+        .await
+        .expect("duplicate");
+    assert_eq!(
+        duplicate.status(),
+        StatusCode::OK,
+        "case=duplicate error swaps inline"
+    );
+    let body = body_string(duplicate).await;
+    assert!(
+        body.contains(r#"role="alert""#)
+            && body.contains("already used")
+            && body.contains(r#"value="laptop""#),
+        "case=inline error and name preserved: {body}"
+    );
+
+    let direct = router
+        .clone()
+        .oneshot(authed_post("/tokens", "name="))
+        .await
+        .expect("direct invalid");
+    assert_eq!(
+        direct.status(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "case=plain form failure"
+    );
+    let body = body_string(direct).await;
+    assert!(
+        body.contains("fe-auth") && body.contains("Token not created"),
+        "case=styled error document: {body}"
+    );
+
+    let page = router
+        .clone()
+        .oneshot(authed("/tokens"))
+        .await
+        .expect("page");
+    let body = body_string(page).await;
+    let marker = r#"hx-delete="/tokens/"#;
+    let start = body.find(marker).expect("revoke action") + marker.len();
+    let end = body[start..].find('"').expect("id end") + start;
+    let token_id = body[start..end].to_owned();
+    let revoked = router
+        .clone()
+        .oneshot(htmx_delete(&format!("/tokens/{token_id}")))
+        .await
+        .expect("revoke");
+    assert_eq!(revoked.status(), StatusCode::OK, "case=revoke ok");
+    let body = body_string(revoked).await;
+    assert!(
+        body.starts_with(r#"<tr class="fe-muted">"#) && body.contains("revoked"),
+        "case=updated row swapped into table: {body}"
+    );
+    assert!(
+        !body.contains(marker),
+        "case=revoked row no longer offers revoke: {body}"
+    );
+}
+
+#[tokio::test]
+async fn requests_filters_keep_canonical_url_clear_action_and_empty_copy() {
+    let router = harness(VerdictKind::Member);
+    let unfiltered = router
+        .clone()
+        .oneshot(authed("/requests"))
+        .await
+        .expect("unfiltered");
+    let body = body_string(unfiltered).await;
+    assert!(
+        body.contains("No requests yet — requests appear after your agent calls the proxy."),
+        "case=unfiltered teaching copy: {body}"
+    );
+    assert!(
+        !body.contains("Clear filters"),
+        "case=no clear action when unfiltered"
+    );
+    assert!(
+        body.contains(r#"id="request-drawer""#),
+        "case=drawer container exists: {body}"
+    );
+
+    let filtered = router
+        .clone()
+        .oneshot(authed("/requests?status=200"))
+        .await
+        .expect("filtered");
+    let body = body_string(filtered).await;
+    assert!(
+        body.contains("No requests match these filters."),
+        "case=filtered empty copy: {body}"
+    );
+    assert!(
+        body.contains("Clear filters") && body.contains(r#"href="/requests""#),
+        "case=clear filters link: {body}"
+    );
+    assert!(
+        body.contains(r#"class="fe-label-text""#),
+        "case=visible filter labels: {body}"
+    );
+
+    let htmx = router
+        .clone()
+        .oneshot(htmx_get("/requests?status=200&model=&token=&from=&to="))
+        .await
+        .expect("htmx filtered");
+    assert_eq!(htmx.status(), StatusCode::OK, "case=htmx ok");
+    assert_eq!(
+        htmx.headers()
+            .get("hx-push-url")
+            .and_then(|value| value.to_str().ok()),
+        Some("/requests?status=200"),
+        "case=canonical URL omits empty params"
+    );
+    assert_eq!(
+        htmx.headers()
+            .get("hx-reswap")
+            .and_then(|value| value.to_str().ok()),
+        Some("outerHTML"),
+        "case=main outer swap"
+    );
+}
+
+#[tokio::test]
+async fn shell_sign_out_is_post_form_and_dev_sign_in_links_to_console() {
+    let router = harness(VerdictKind::Member);
+    let response = router.oneshot(authed("/")).await.expect("page");
+    let body = body_string(response).await;
+    assert!(
+        body.contains(r#"action="/logout""#) && body.contains(r#"method="post""#),
+        "case=sign out is a real form post: {body}"
+    );
+    assert!(
+        body.contains("fe-btn fe-btn--ghost fe-btn--sm") && body.contains("Sign out"),
+        "case=sign out button present: {body}"
+    );
+    assert!(
+        !body.contains(r#"hx-post="/logout""#),
+        "case=sign out does not use htmx swapping"
+    );
+
+    let dev = harness_dev(VerdictKind::Member)
+        .oneshot(get("/sign-in"))
+        .await
+        .expect("sign in dev");
+    assert_eq!(dev.status(), StatusCode::OK, "case=dev sign-in ok");
+    let body = body_string(dev).await;
+    assert!(
+        body.contains("Dev auth is enabled")
+            && body.contains(r#"href="/""#)
+            && body.contains("Open console"),
+        "case=dev splash points back to console: {body}"
+    );
+    assert!(
+        body.contains("/static/components.css"),
+        "case=dev splash uses console stylesheet: {body}"
+    );
+
+    let clerk = harness(VerdictKind::Member)
+        .oneshot(get("/sign-in"))
+        .await
+        .expect("sign in clerk");
+    let body = body_string(clerk).await;
+    assert!(
+        body.contains("Sign in with your organization account"),
+        "case=normal splash copy: {body}"
+    );
+}
+
+#[tokio::test]
+async fn responsive_and_focus_styles_are_served_and_gate_modals_are_promoted() {
+    let router = harness(VerdictKind::Admin);
+    let css = router
+        .oneshot(get("/static/components.css"))
+        .await
+        .expect("css");
+    assert_eq!(css.status(), StatusCode::OK, "case=css served");
+    let css = body_string(css).await;
+    assert!(
+        css.contains("@media (max-width") && css.contains(":focus-visible"),
+        "case=responsive layout and focus styles shipped"
+    );
+
+    let page = harness(VerdictKind::Admin)
+        .oneshot(authed("/admin/teams"))
+        .await
+        .expect("page");
+    let body = body_string(page).await;
+    assert!(
+        body.contains("showModal()") && body.contains("htmx:afterSwap"),
+        "case=modal promotion script ships in shell: {body}"
+    );
 }

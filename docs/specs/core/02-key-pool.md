@@ -24,7 +24,7 @@ stateDiagram-v2
 | Disabled | no | operator-controlled |
 
 1. Cooldown duration: 300 seconds after `429`; 60 seconds after `5xx` or network error. `TBD: tune with production data`
-2. Failure state is runtime-only; a restart clears cooldowns. Operator enablement and key metadata are persisted by the account service and reach the proxy through pool sync (`06-account-service.md`): on boot the runtime pool seeds from the first successful sync, and stored-disabled keys seed disabled.
+2. Failure state is runtime-only; a restart clears cooldowns. Operator enablement and key metadata are persisted by the console service and reach the proxy through pool sync (`06-account-service.md`): on boot the runtime pool seeds from the first successful sync, and stored-disabled keys seed disabled.
 
 ## Selection for a new session
 
@@ -63,9 +63,10 @@ sequenceDiagram
 
 ## Quota awareness
 
-1. The proxy records `usage.opencode.allowance` and polls upstream `/v1/usage` per key itself — it owns all upstream interaction. Snapshots also ride pool sync reports (`06-account-service.md`) so the account service can render them.
-2. Round-robin skips keys whose monthly or rolling meter reports `rate-limited`.
+1. The proxy records `usage.opencode.allowance` and polls upstream `/v1/usage` per key itself — it owns all upstream interaction. Snapshots also ride pool sync reports (`06-account-service.md`) so the console service can render them.
+2. Round-robin skips keys whose monthly or rolling meter reports `rate-limited`, except for free models.
 3. Meter data older than 600 seconds is stale and ignored. Failed polls never clear meters already in the pool; staleness is their only expiry. `TBD: poll interval per key`
+4. Alongside meter polling, the proxy refreshes the free-model set from upstream `GET /v1/models` (keeping the last known set on poll failure). Each key carries an operator-controlled `free_models_enabled` flag (default `true`): when disabled, the key receives no free-model traffic; when enabled, free-model selection prefers non-rate-limited `Active` keys first and falls back to `Active` keys whose meters report `rate-limited` (still excluding `Disabled` and `Cooldown` keys).
 
 ## Invariants
 
@@ -73,7 +74,7 @@ sequenceDiagram
 |---|---|
 | One session id maps to at most one key at a time | stickiness unit test |
 | A request never streams bytes from two keys | failover integration test |
-| Disabled keys receive no traffic | admin API test |
+| Disabled keys receive no traffic | console key-pool test |
 
 ## Open questions
 

@@ -13,7 +13,7 @@ use ocp_kernel_metering::{
 };
 use ocp_kernel_quota::{Dimension, QuotaBound, QuotaPolicy};
 use ocp_pipeline_core::{ProtocolFamily, UsageObservation};
-use ocp_storage_contract::{AccountStore, UsageStore};
+use ocp_storage_contract::{AccountStore, QuotaStore, UsageStore};
 use ocp_storage_inmem::InMemoryStorage;
 use ocp_upstream_contract::{
     ModelCatalog, UpstreamClient, UpstreamCredential, UpstreamError, UpstreamExchange,
@@ -284,7 +284,7 @@ async fn admin_teams_list_and_detail_use_real_roster() {
             NOW * 1_000 - 60_000,
             200,
             100,
-            0,
+            125,
         ))
         .await
         .expect("append");
@@ -296,6 +296,10 @@ async fn admin_teams_list_and_detail_use_real_roster() {
     assert_eq!(rows[0].name, "eng", "case=team name");
     assert_eq!(rows[0].member_count, 1, "case=member count");
     assert_eq!(rows[0].month_burn_tokens, 300, "case=burn informational");
+    assert_eq!(
+        rows[0].month_burn_cost_micro_usd, 125,
+        "case=cost burn micro-USD"
+    );
 
     let detail = service
         .admin_team_detail(&admin_identity(), &team_id)
@@ -308,6 +312,10 @@ async fn admin_teams_list_and_detail_use_real_roster() {
         "case=name resolved"
     );
     assert_eq!(detail.members[0].month_tokens, 300, "case=member tokens");
+    assert_eq!(
+        detail.members[0].month_cost_micro_usd, 125,
+        "case=member cost micro-USD"
+    );
     let missing = service
         .admin_team_detail(&admin_identity(), &ocp_kernel_accounts::TeamId::new("nope"))
         .await
@@ -337,4 +345,221 @@ async fn quota_sources_label_teams_by_real_name() {
         .expect("compose");
     assert_eq!(sources.len(), 1, "case=one source");
     assert_eq!(sources[0].0, "engineering", "case=real team name label");
+}
+
+#[tokio::test]
+async fn team_update_and_delete_lifecycle_preserves_id_and_cascades_memberships() {
+    let service = harness();
+    provision(service.storage(), "user-1").await;
+    let team_id = service
+        .create_team(
+            &admin_identity(),
+            "engineering".to_owned(),
+            policy(&[
+                (Dimension::CostTotal, finite(50_000_000)),
+                (Dimension::TokensTotal, finite(2_000_000)),
+            ]),
+        )
+        .await
+        .expect("team");
+    service
+        .add_team_member(&admin_identity(), &team_id, &UserId::new("user-1"))
+        .await
+        .expect("add");
+
+    let updated_policy = policy(&[(Dimension::CostTotal, finite(75_000_000))]);
+    service
+        .update_team(
+            &admin_identity(),
+            &team_id,
+            "platform".to_owned(),
+            updated_policy,
+        )
+        .await
+        .expect("update");
+    let detail = service
+        .admin_team_detail(&admin_identity(), &team_id)
+        .await
+        .expect("detail")
+        .expect("team exists");
+    assert_eq!(detail.name, "platform", "case=name updated");
+    assert_eq!(
+        detail.policy.get(&Dimension::CostTotal),
+        Some(QuotaBound::Finite(75_000_000)),
+        "case=cost policy updated"
+    );
+    assert_eq!(
+        detail.policy.get(&Dimension::TokensTotal),
+        None,
+        "case=omitted token dimension removed"
+    );
+
+    let other = service
+        .create_team(&admin_identity(), "other".to_owned(), policy(&[]))
+        .await
+        .expect("second team");
+    let conflict = service
+        .update_team(&admin_identity(), &team_id, "other".to_owned(), policy(&[]))
+        .await;
+    assert!(
+        matches!(conflict, Err(ConsoleError::Conflict)),
+        "case=duplicate rename conflicts"
+    );
+    let member_delete = service.delete_team(&member_identity(), &other).await;
+    assert!(
+        matches!(member_delete, Err(ConsoleError::Forbidden)),
+        "case=non-admin cannot delete"
+    );
+    service
+        .delete_team(&admin_identity(), &other)
+        .await
+        .expect("delete second team");
+
+    service
+        .delete_team(&admin_identity(), &team_id)
+        .await
+        .expect("delete team");
+    assert!(
+        service
+            .storage()
+            .find_team(&team_id)
+            .await
+            .expect("find")
+            .is_none(),
+        "case=team removed"
+    );
+    assert!(
+        service
+            .storage()
+            .memberships_for_team(&team_id)
+            .await
+            .expect("memberships")
+            .is_empty(),
+        "case=memberships cascaded"
+    );
+    let missing = service.delete_team(&admin_identity(), &team_id).await;
+    assert!(
+        matches!(missing, Err(ConsoleError::NotFound)),
+        "case=deleting missing team reports not found"
+    );
+}
+
+#[tokio::test]
+async fn team_detail_candidates_are_active_non_members_sorted_by_display_name() {
+    let service = harness();
+    let seed = |user: &str, name: &str, email: &str, enabled: bool| {
+        Member::new(
+            UserId::new(user),
+            format!("sub-{user}"),
+            email.to_owned(),
+            name.to_owned(),
+            Role::Member,
+            enabled,
+            None,
+        )
+        .expect("valid member")
+    };
+    for member in [
+        seed("user-a", "Zoe", "zoe@example.com", true),
+        seed("user-b", "alice", "alice@example.com", true),
+        seed("user-c", "Disabled", "disabled@example.com", false),
+    ] {
+        service
+            .storage()
+            .upsert_member(&member)
+            .await
+            .expect("seed member");
+    }
+    let team_id = service
+        .create_team(&admin_identity(), "eng".to_owned(), policy(&[]))
+        .await
+        .expect("team");
+    service
+        .add_team_member(&admin_identity(), &team_id, &UserId::new("user-a"))
+        .await
+        .expect("add existing");
+    let detail = service
+        .admin_team_detail(&admin_identity(), &team_id)
+        .await
+        .expect("detail")
+        .expect("team");
+    let candidates: Vec<(&str, &str)> = detail
+        .available_members
+        .iter()
+        .map(|row| (row.user_id.as_str(), row.display_name.as_str()))
+        .collect();
+    assert_eq!(
+        candidates,
+        vec![("user-b", "alice")],
+        "case=current and disabled members excluded; active non-member listed by display name"
+    );
+    assert_eq!(
+        detail.available_members[0].email, "alice@example.com",
+        "case=candidate email carried for disambiguation"
+    );
+}
+
+#[tokio::test]
+async fn fleet_identity_and_cost_progress_use_roster_and_cost_primary() {
+    let service = harness();
+    provision(service.storage(), "user-1").await;
+    service
+        .set_private_policy(
+            &admin_identity(),
+            &UserId::new("user-1"),
+            Some(policy(&[(Dimension::CostTotal, finite(1_000_000))])),
+        )
+        .await
+        .expect("set policy");
+    service
+        .storage()
+        .append_usage(usage_record(
+            "f1",
+            "user-1",
+            "k1",
+            "kimi-k3",
+            NOW * 1_000 - 60_000,
+            100,
+            50,
+            500_000,
+        ))
+        .await
+        .expect("append");
+
+    let fleet = service
+        .admin_fleet(&admin_identity(), crate::Period::Hours24)
+        .await
+        .expect("fleet");
+    assert_eq!(fleet.members.len(), 1, "case=fleet row");
+    assert_eq!(
+        fleet.members[0].display_name, "user-1",
+        "case=fleet display name from roster"
+    );
+    assert_eq!(
+        fleet.members[0].email, "user-1@example.com",
+        "case=fleet email from roster"
+    );
+
+    let detail = service
+        .admin_member(&admin_identity(), &UserId::new("user-1"))
+        .await
+        .expect("detail");
+    assert_eq!(
+        detail.cost.limit,
+        Some(1_000_000),
+        "case=cost limit surfaced"
+    );
+    assert_eq!(detail.cost.used, 500_000, "case=cost used surfaced");
+    assert_eq!(detail.cost.percent, 50, "case=cost progress percent");
+
+    let rows = service
+        .admin_members_list(&admin_identity())
+        .await
+        .expect("members");
+    assert_eq!(
+        rows[0].cost_progress.limit,
+        Some(1_000_000),
+        "case=list cost progress matches detail"
+    );
+    assert_eq!(rows[0].cost_progress.percent, 50, "case=list cost percent");
 }

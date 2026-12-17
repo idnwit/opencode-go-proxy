@@ -1,6 +1,6 @@
-//! Wire types for `POST /internal/usage/report`: the proxy submits exactly
+//! Wire types for `POST /proxy/usage/report`: the proxy submits exactly
 //! one append-only usage record per inference request at stream end; the
-//! account service deduplicates by record id. The record mirrors the kernel
+//! console service deduplicates by record id. The record mirrors the kernel
 //! usage record schema of `docs/specs/core/04-metering.md` in wire form.
 
 use serde::{Deserialize, Serialize};
@@ -233,7 +233,7 @@ impl UsageRecordWire {
     }
 }
 
-/// Request of `POST /internal/usage/report`: exactly one usage record.
+/// Request of `POST /proxy/usage/report`: exactly one usage record.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct UsageReportRequest {
     record: UsageRecordWire,
@@ -256,7 +256,7 @@ impl UsageReportRequest {
     }
 }
 
-/// Response of `POST /internal/usage/report`.
+/// Response of `POST /proxy/usage/report`.
 ///
 /// Empty in v1: delivery is at-least-once and the proxy stops retrying on any
 /// success response, whether the record was new or a duplicate. The empty

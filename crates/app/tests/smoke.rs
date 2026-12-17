@@ -1,17 +1,16 @@
 //! Full-composition smoke test over loopback HTTP.
 //!
 //! Deep inference, console, and admin behavior is covered downstream; this
-//! test proves only that the composition root wires every boundary together.
+//! test proves only that the composition root wires every boundary together
+//! and keeps the three surfaces distinct.
 
 use axum::Router;
 use axum::routing::{get, post};
 use ocp_app::{
-    AppConfig, ENV_ADMIN_KEYS, ENV_BOOTSTRAP_ADMIN_EMAILS, ENV_CLERK_BACKEND_API,
-    ENV_CLERK_FRONTEND_API, ENV_CLERK_SECRET_KEY, ENV_CLERK_SIGN_IN_URL, ENV_CONSOLE_BIND,
-    ENV_EDGE_BIND, ENV_PUBLIC_BASE_URL, ENV_UPSTREAM_BASE_URL, ENV_UPSTREAM_KEYS, build,
+    AppConfig, ENV_BOOTSTRAP_ADMIN_EMAILS, ENV_CLERK_BACKEND_API, ENV_CLERK_FRONTEND_API,
+    ENV_CLERK_SECRET_KEY, ENV_CLERK_SIGN_IN_URL, ENV_CONSOLE_BIND, ENV_EDGE_BIND,
+    ENV_PUBLIC_BASE_URL, ENV_UPSTREAM_BASE_URL, ENV_UPSTREAM_KEYS, build,
 };
-
-const ADMIN_KEY: &str = "admin-static-secret";
 
 async fn jwks() -> impl axum::response::IntoResponse {
     (
@@ -45,7 +44,6 @@ fn config_pairs(fake_base: &str) -> Vec<(String, String)> {
         (ENV_PUBLIC_BASE_URL, "http://127.0.0.1:8081"),
         (ENV_UPSTREAM_BASE_URL, fake_base),
         (ENV_UPSTREAM_KEYS, "oc_sk_testABC123456789"),
-        (ENV_ADMIN_KEYS, ADMIN_KEY),
         (ENV_CLERK_FRONTEND_API, fake_base),
         (ENV_CLERK_BACKEND_API, fake_base),
         (ENV_CLERK_SECRET_KEY, "sk_test_secret"),
@@ -73,7 +71,10 @@ async fn full_app_enforces_boundary_authentication() {
     let services = build(&config).await.expect("composition builds");
     let edge_url = spawn_server(services.edge().router()).await;
     let console_url = spawn_server(services.console_router()).await;
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("client");
 
     let inference = client
         .post(format!("{edge_url}/openai/v1/chat/completions"))
@@ -98,64 +99,29 @@ async fn full_app_enforces_boundary_authentication() {
         "case=clerk sign-in link"
     );
 
-    for (authorization, want, case) in [
-        (None, 401, "admin missing bearer"),
-        (Some("wrong"), 401, "admin wrong bearer"),
-        (Some(ADMIN_KEY), 200, "admin configured bearer"),
-    ] {
-        let request = client.get(format!("{edge_url}/admin/pool"));
-        let request = match authorization {
-            Some(key) => request.header("authorization", format!("Bearer {key}")),
-            None => request,
-        };
-        let response = request.send().await.expect("admin response");
-        assert_eq!(response.status(), want, "case={case}");
-    }
-
-    // The bearer scheme is case-insensitive per RFC 9110.
-    for (scheme, case) in [
-        ("bearer", "lowercase scheme"),
-        ("BEARER", "uppercase scheme"),
-    ] {
-        let response = client
-            .get(format!("{edge_url}/admin/pool"))
-            .header("authorization", format!("{scheme} {ADMIN_KEY}"))
-            .send()
-            .await
-            .expect("admin response");
-        assert_eq!(response.status(), 200, "case={case}");
-    }
-
-    let pool: serde_json::Value = client
-        .get(format!("{edge_url}/admin/pool"))
-        .header("authorization", format!("Bearer {ADMIN_KEY}"))
+    // Console pages require a verified session: no cookie redirects.
+    let admin_page = client
+        .get(format!("{console_url}/admin/pool"))
         .send()
         .await
-        .expect("admin pool response")
-        .json()
-        .await
-        .expect("admin pool json");
-    assert_eq!(pool["keys"][0]["id"], "boot-key-1", "case=pool key id");
-    assert_eq!(pool["keys"][0]["state"], "active", "case=pool key state");
-
-    let disable = client
-        .post(format!("{edge_url}/admin/pool/keys/boot-key-1/disable"))
-        .header("authorization", format!("Bearer {ADMIN_KEY}"))
-        .send()
-        .await
-        .expect("disable response");
-    assert_eq!(disable.status(), 200, "case=disable upstream key");
-    let pool: serde_json::Value = client
-        .get(format!("{edge_url}/admin/pool"))
-        .header("authorization", format!("Bearer {ADMIN_KEY}"))
-        .send()
-        .await
-        .expect("admin pool response")
-        .json()
-        .await
-        .expect("admin pool json");
+        .expect("admin page response");
     assert_eq!(
-        pool["keys"][0]["state"], "disabled",
-        "case=runtime enablement propagates"
+        admin_page.status(),
+        303,
+        "case=console admin page requires session"
     );
+
+    // Edge serves inference routes only; admin and proxy API are absent.
+    let edge_admin = client
+        .get(format!("{edge_url}/admin/pool"))
+        .send()
+        .await
+        .expect("edge admin response");
+    assert_eq!(edge_admin.status(), 404, "case=edge has no admin route");
+    let edge_proxy = client
+        .post(format!("{edge_url}/proxy/auth/validate"))
+        .send()
+        .await
+        .expect("edge proxy response");
+    assert_eq!(edge_proxy.status(), 404, "case=edge has no proxy api");
 }

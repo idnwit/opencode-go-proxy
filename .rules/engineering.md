@@ -11,7 +11,7 @@
 ## Rust
 
 - Edition 2024. `cargo fmt` and `cargo clippy --workspace --all-targets --all-features -- -D warnings` must pass.
-- Use plain `cargo` in CI. Locally, `cargo gc` may be used if installed to prune build artifacts.
+- Use plain `cargo` in CI. Locally, always use `cargo gc` (https://github.com/leostera/cargo-gc) for `run`, `test`, and `build` commands.
 - Lints live in `Cargo.toml` or workspace lints once the workspace exists. Never weaken them to pass.
 
 ### Files and modules

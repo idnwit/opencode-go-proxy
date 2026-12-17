@@ -97,6 +97,9 @@ impl QuotaStore for StubStore {
     async fn list_teams(&self) -> Result<Vec<Team>, StorageError> {
         Ok(vec![])
     }
+    async fn delete_team(&self, _id: &TeamId) -> Result<(), StorageError> {
+        Ok(())
+    }
     async fn upsert_membership(&self, _membership: &TeamMembership) -> Result<(), StorageError> {
         Ok(())
     }
@@ -138,6 +141,13 @@ impl KeyPoolStore for StubStore {
     ) -> Result<(), StorageError> {
         Ok(())
     }
+    async fn set_upstream_key_free_models_enabled(
+        &self,
+        _id: &KeyId,
+        _enabled: bool,
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
     async fn latch_invalid_credential(
         &self,
         _id: &KeyId,
@@ -159,4 +169,5 @@ impl KeyPoolStore for StubStore {
 - invalid-credential latches are conditional and atomic: stale observations no-op, manual disables stay manual, and missing keys return not found.
 - batch upstream-key upserts validate uniqueness against original state and apply atomically; conflicts mutate nothing.
 - team-name uniqueness is enforced atomically by upserts in every adapter; collisions conflict without mutation.
+- team deletion removes the team and its memberships atomically, returns not found for unknown ids, and leaves other teams’ memberships untouched.
 - usage dedupe enforces unique ids; bounded in-memory retention can lose dedupe for evicted ids (`TBD: bounded dedupe horizon`).

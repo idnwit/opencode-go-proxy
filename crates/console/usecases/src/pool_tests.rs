@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use ocp_kernel_accounts::{Role, UserId};
 use ocp_kernel_keypool::{
-    DisableReason, KeyId, KeyLifecycle, KeyPoolError, KeyStatus, MeterStatus, UnixSeconds,
-    UpstreamMeters,
+    DisableReason, KeyId, KeyLifecycle, KeyPoolError, KeyStatus, MeterSnapshot, MeterStatus,
+    UnixSeconds, UpstreamMeters,
 };
 use ocp_storage_contract::{KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
 use ocp_storage_inmem::InMemoryStorage;
@@ -84,6 +84,8 @@ struct FakePool {
     statuses: Vec<KeyStatus>,
     added: Arc<Mutex<Vec<KeyId>>>,
     enabled: Arc<Mutex<Vec<(KeyId, bool)>>>,
+    free_models: Arc<Mutex<Vec<(KeyId, bool)>>>,
+    last_known: bool,
 }
 
 type AddedSpy = Arc<Mutex<Vec<KeyId>>>;
@@ -93,15 +95,23 @@ impl FakePool {
     fn new(statuses: Vec<KeyStatus>) -> (Self, AddedSpy, EnabledSpy) {
         let added = Arc::new(Mutex::new(Vec::new()));
         let enabled = Arc::new(Mutex::new(Vec::new()));
+        let free_models = Arc::new(Mutex::new(Vec::new()));
         (
             Self {
                 statuses,
                 added: Arc::clone(&added),
                 enabled: Arc::clone(&enabled),
+                free_models,
+                last_known: false,
             },
             added,
             enabled,
         )
+    }
+
+    fn with_last_known(mut self) -> Self {
+        self.last_known = true;
+        self
     }
 }
 
@@ -116,11 +126,21 @@ impl PoolRuntime for FakePool {
             .push((key.clone(), enabled));
         Ok(())
     }
+    fn set_free_models_enabled(&self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError> {
+        self.free_models
+            .lock()
+            .expect("spy lock")
+            .push((key.clone(), enabled));
+        Ok(())
+    }
     fn add_key(&self, key: &KeyId) -> Result<(), KeyPoolError> {
         self.added.lock().expect("spy lock").push(key.clone());
         Ok(())
     }
     fn update_meters(&self, _key: &KeyId, _meters: UpstreamMeters) {}
+    fn last_known(&self) -> bool {
+        self.last_known
+    }
 }
 
 pub(crate) fn admin() -> ConsoleIdentity {
@@ -242,6 +262,60 @@ async fn failed_meter_poll_degrades_to_absent_meters() {
     assert!(row.weekly.is_none(), "case=weekly absent not zero");
     assert!(row.monthly.is_none(), "case=monthly absent not zero");
     assert!(!row.rate_limited_skip, "case=no skip without meters");
+}
+
+#[tokio::test]
+async fn stale_meter_snapshots_age_out_of_pool_rendering() {
+    for (last_known, mode) in [(false, "live"), (true, "last-known")] {
+        for (observed_at, fresh, case) in [
+            (NOW, true, "fresh at now"),
+            (NOW - 600, false, "stale at 600s boundary"),
+        ] {
+            let storage = InMemoryStorage::new();
+            seed_key(&storage, "k1", KEY_A).await;
+            // A failing upstream leaves the status-carried snapshots untouched.
+            let (upstream, _calls) = SpyUpstream::metered(true);
+            let meters = UpstreamMeters::new(
+                Some(MeterSnapshot::new(
+                    MeterStatus::Ok,
+                    32,
+                    NOW + 7_200,
+                    observed_at,
+                )),
+                None,
+                Some(MeterSnapshot::new(
+                    MeterStatus::RateLimited,
+                    100,
+                    NOW + 12 * 86_400,
+                    observed_at,
+                )),
+            );
+            let runtime_status = KeyStatus::new(KeyId::new("k1"), KeyLifecycle::Active, 2, meters);
+            let (pool, _, _) = FakePool::new(vec![runtime_status]);
+            let pool = if last_known {
+                pool.with_last_known()
+            } else {
+                pool
+            };
+            let usecases = harness(storage, upstream, Box::new(pool));
+            let view = usecases.admin_pool(&admin()).await.expect("pool view");
+            assert_eq!(view.last_known, last_known, "case={mode} {case}");
+            let row = &view.rows[0];
+            if fresh {
+                assert!(row.rolling.is_some(), "rolling visible: {mode} {case}");
+                assert_eq!(
+                    row.monthly.as_ref().map(|m| m.status()),
+                    Some(MeterStatus::RateLimited),
+                    "monthly visible: {mode} {case}"
+                );
+                assert!(row.rate_limited_skip, "skip pill visible: {mode} {case}");
+            } else {
+                assert!(row.rolling.is_none(), "rolling aged out: {mode} {case}");
+                assert!(row.monthly.is_none(), "monthly aged out: {mode} {case}");
+                assert!(!row.rate_limited_skip, "skip pill cleared: {mode} {case}");
+            }
+        }
+    }
 }
 
 #[tokio::test]
@@ -392,6 +466,39 @@ async fn set_pool_key_enabled_persists_then_propagates() {
 }
 
 #[tokio::test]
+async fn set_pool_key_free_models_enabled_persists_then_propagates() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "k1", KEY_A).await;
+    let (upstream, _) = SpyUpstream::metered(false);
+    let (pool, _, _) = FakePool::new(vec![]);
+    let free_models = Arc::clone(&pool.free_models);
+    let usecases = harness(storage, upstream, Box::new(pool));
+
+    usecases
+        .set_pool_key_free_models_enabled(&admin(), &KeyId::new("k1"), false)
+        .await
+        .expect("disable free models");
+    let keys = usecases.storage().list_upstream_keys().await.expect("list");
+    assert!(
+        !keys[0].free_models_enabled(),
+        "case=persisted free_models disabled"
+    );
+    assert_eq!(
+        free_models.lock().expect("spy").as_slice(),
+        &[(KeyId::new("k1"), false)],
+        "case=runtime propagation"
+    );
+
+    let missing = usecases
+        .set_pool_key_free_models_enabled(&admin(), &KeyId::new("nope"), true)
+        .await;
+    assert!(
+        matches!(missing, Err(crate::ConsoleError::NotFound)),
+        "case=unknown key 404s"
+    );
+}
+
+#[tokio::test]
 async fn pool_operations_require_admin() {
     let storage = InMemoryStorage::new();
     let (upstream, _) = SpyUpstream::metered(false);
@@ -420,5 +527,14 @@ async fn pool_operations_require_admin() {
             Err(crate::ConsoleError::Forbidden)
         ),
         "case=enablement forbidden"
+    );
+    assert!(
+        matches!(
+            usecases
+                .set_pool_key_free_models_enabled(&member(), &KeyId::new("k1"), false)
+                .await,
+            Err(crate::ConsoleError::Forbidden)
+        ),
+        "case=free-models toggle forbidden"
     );
 }

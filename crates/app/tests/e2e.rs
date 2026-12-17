@@ -10,7 +10,7 @@ mod e2e {
 }
 
 use e2e::fake::{Behavior, COST_MICRO_USD, INPUT_TOKENS, OUTPUT_TOKENS};
-use e2e::harness::{ADMIN_KEY, DEV_EMAIL, Rig, eventually};
+use e2e::harness::{DEV_EMAIL, Rig, eventually};
 
 const VALID_KEY: &str = "oc_sk_validkey00000001";
 const RATELIMIT_KEY: &str = "oc_sk_ratelimited000001";
@@ -39,18 +39,17 @@ async fn anthropic_stream(client: &reqwest::Client, edge: &str, token: &str) -> 
         .expect("inference response")
 }
 
-/// Reads the admin usage rows grouped by model.
-async fn usage_rows(client: &reqwest::Client, edge: &str) -> Vec<serde_json::Value> {
-    let body: serde_json::Value = client
-        .get(format!("{edge}/admin/usage?group=model"))
-        .header("authorization", format!("Bearer {ADMIN_KEY}"))
-        .send()
+/// Reads usage aggregates grouped by model from the composition storage.
+async fn usage_rows(
+    storage: &ocp_app::ProductionStorage,
+) -> Vec<ocp_storage_contract::UsageAggregate> {
+    use ocp_storage_contract::{UsageGroup, UsageQuery, UsageStore};
+    let query =
+        UsageQuery::new(None, 0, i64::MAX as u64, UsageGroup::Model).expect("valid usage query");
+    storage
+        .query_usage(&query)
         .await
-        .expect("admin usage response")
-        .json()
-        .await
-        .expect("admin usage json");
-    body["rows"].as_array().cloned().unwrap_or_default()
+        .expect("usage query succeeds")
 }
 
 #[tokio::test]
@@ -131,26 +130,22 @@ async fn proxy_flow_roundtrip_streams_and_meters() {
 
     // Metering: the usage record lands with request model, tokens, and the
     // normalized opencode cost extension.
-    let edge = rig.edge.clone();
-    let client2 = client.clone();
+    let storage = rig.storage().clone();
     let settled = eventually(|| {
-        let edge = edge.clone();
-        let client = client2.clone();
+        let storage = storage.clone();
         async move {
-            let rows = usage_rows(&client, &edge).await;
-            rows.iter().any(|row| {
-                row["input_tokens"].as_u64() == Some(INPUT_TOKENS)
-                    && row["output_tokens"].as_u64() == Some(OUTPUT_TOKENS)
-                    && row["cost"].as_u64() == Some(COST_MICRO_USD)
+            usage_rows(&storage).await.iter().any(|row| {
+                row.input_tokens() == INPUT_TOKENS
+                    && row.output_tokens() == OUTPUT_TOKENS
+                    && row.cost_micro_usd() == COST_MICRO_USD
             })
         }
     })
     .await;
     assert!(settled, "case=usage record with model tokens cost");
-    let rows = usage_rows(&client, &rig.edge).await;
+    let rows = usage_rows(rig.storage()).await;
     assert!(
-        rows.iter()
-            .any(|row| row["group"].as_str() == Some("muse-large")),
+        rows.iter().any(|row| row.group() == "muse-large"),
         "case=row grouped by request model"
     );
 }
@@ -191,18 +186,16 @@ async fn quota_enforcement_rejects_with_dimension_naming_envelope() {
     let first = anthropic_stream(&client, &rig.edge, &token).await;
     assert_eq!(first.status(), 200, "case=first request allowed");
     let _ = first.text().await;
-    let edge = rig.edge.clone();
-    let client2 = client.clone();
+    let storage = rig.storage().clone();
     let settled = eventually(|| {
-        let edge = edge.clone();
-        let client = client2.clone();
-        async move { !usage_rows(&client, &edge).await.is_empty() }
+        let storage = storage.clone();
+        async move { !usage_rows(&storage).await.is_empty() }
     })
     .await;
     assert!(settled, "case=usage settled before tightening quota");
 
     // The 17 recorded tokens now exceed a 1-token budget.
-    rig.set_quota(&client, r#"{"tokens.total": 1}"#).await;
+    rig.set_quota(&client, 1).await;
     let rejected = anthropic_stream(&client, &rig.edge, &token).await;
     assert_eq!(rejected.status(), 429, "case=quota exceeded rejects");
     let body: serde_json::Value = rejected.json().await.expect("error envelope");
@@ -301,16 +294,14 @@ async fn chat_completions_stream_injects_usage_and_meters_cost() {
         "case=include_usage injected upstream"
     );
 
-    let edge = rig.edge.clone();
-    let client2 = client.clone();
+    let storage = rig.storage().clone();
     let settled = eventually(|| {
-        let edge = edge.clone();
-        let client = client2.clone();
+        let storage = storage.clone();
         async move {
-            usage_rows(&client, &edge)
+            usage_rows(&storage)
                 .await
                 .iter()
-                .any(|row| row["cost"].as_u64() == Some(COST_MICRO_USD))
+                .any(|row| row.cost_micro_usd() == COST_MICRO_USD)
         }
     })
     .await;
@@ -391,34 +382,25 @@ async fn admin_views_reflect_seeded_pool_and_traffic() {
     assert_eq!(response.status(), 200, "case=traffic generated");
     let _ = response.text().await;
 
-    let pool: serde_json::Value = client
-        .get(format!("{}/admin/pool", rig.edge))
-        .header("authorization", format!("Bearer {ADMIN_KEY}"))
+    let pool_page = client
+        .get(format!("{}/admin/pool", rig.console))
         .send()
         .await
-        .expect("pool response")
-        .json()
-        .await
-        .expect("pool json");
-    let keys = pool["keys"].as_array().expect("keys array");
-    assert_eq!(keys.len(), 2, "case=both seeded keys visible");
-    let ids: Vec<_> = keys.iter().filter_map(|k| k["id"].as_str()).collect();
-    assert!(ids.contains(&"boot-key-1"), "case=first boot key");
-    assert!(ids.contains(&"boot-key-2"), "case=second boot key");
-    assert!(
-        keys.iter().all(|k| k["state"].as_str() == Some("active")),
-        "case=keys active"
-    );
+        .expect("pool page response");
+    assert_eq!(pool_page.status(), 200, "case=pool page renders");
+    let body = pool_page.text().await.expect("pool page body");
+    assert!(body.contains("oc_sk_vali…0001"), "case=first boot key");
+    assert!(body.contains("oc_sk_vali…0002"), "case=second boot key");
+    assert!(body.contains("active"), "case=keys active");
 
-    let edge = rig.edge.clone();
-    let client2 = client.clone();
+    let storage = rig.storage().clone();
     let settled = eventually(|| {
-        let edge = edge.clone();
-        let client = client2.clone();
+        let storage = storage.clone();
         async move {
-            let rows = usage_rows(&client, &edge).await;
-            rows.iter()
-                .map(|row| row["requests"].as_u64().unwrap_or(0))
+            usage_rows(&storage)
+                .await
+                .iter()
+                .map(ocp_storage_contract::UsageAggregate::requests)
                 .sum::<u64>()
                 == 1
         }
@@ -429,18 +411,13 @@ async fn admin_views_reflect_seeded_pool_and_traffic() {
 
 #[tokio::test]
 async fn console_pool_flow_adds_masks_and_disables_keys() {
-    let rig = Rig::boot(&[VALID_KEY], vec![]).await;
+    let new_key = "oc_sk_e2ekey000000000001";
+    let rig = Rig::boot(&[VALID_KEY], vec![(new_key.to_owned(), Behavior::Valid)]).await;
     let client = client();
-    // Provision the dev member so console routes resolve the admin identity.
-    let page = client
-        .get(format!("{}/", rig.console))
-        .send()
-        .await
-        .expect("dashboard response");
-    assert_eq!(page.status(), 200, "case=dashboard provisions dev member");
+    // Provision the dev member and a downstream token for runtime-pool proof.
+    let token = rig.provision_inference(&client).await;
 
     // Add a key through the console mutation.
-    let new_key = "oc_sk_e2ekey000000000001";
     let added = client
         .post(format!("{}/admin/pool/keys", rig.console))
         .form(&[("key", new_key)])
@@ -460,32 +437,49 @@ async fn console_pool_flow_adds_masks_and_disables_keys() {
     assert!(body.contains("oc_sk_e2ek…0001"), "case=masked form renders");
     assert!(!body.contains(new_key), "case=key material never rendered");
 
-    // The runtime pool knows the new key: it appears in the machine admin
-    // pool status alongside the boot key.
-    let pool: serde_json::Value = client
-        .get(format!("{}/admin/pool", rig.edge))
-        .header("authorization", format!("Bearer {ADMIN_KEY}"))
-        .send()
+    // Storage carries the boot key plus the added key.
+    use ocp_storage_contract::KeyPoolStore;
+    let keys = rig
+        .storage()
+        .list_upstream_keys()
         .await
-        .expect("pool response")
-        .json()
-        .await
-        .expect("pool json");
-    let keys = pool["keys"].as_array().expect("keys array");
+        .expect("stored keys");
     assert_eq!(keys.len(), 2, "case=boot key plus added key");
     let added_key = keys
         .iter()
-        .find(|k| k["id"].as_str() != Some("boot-key-1"))
+        .find(|key| key.id().as_str() != "boot-key-1")
         .expect("added key present");
-    assert_eq!(
-        added_key["state"].as_str(),
-        Some("active"),
-        "case=added key enters pool active"
-    );
-    let added_id = added_key["id"].as_str().expect("id").to_owned();
+    assert!(added_key.enabled(), "case=added key enters pool active");
+    let added_id = added_key.id().as_str().to_owned();
 
-    // Disable it through the console; the runtime pool reflects the change
-    // without a restart.
+    // Independent runtime oracle: disable the boot key through the console,
+    // then a real inference request must reach upstream with the added key.
+    let disabled_boot = client
+        .post(format!(
+            "{}/admin/pool/keys/boot-key-1/disable",
+            rig.console
+        ))
+        .send()
+        .await
+        .expect("boot key disable response");
+    assert_eq!(
+        disabled_boot.status(),
+        200,
+        "case=boot key disable accepted"
+    );
+    let served = anthropic_stream(&client, &rig.edge, &token).await;
+    assert_eq!(served.status(), 200, "case=runtime pool selects added key");
+    let expected_auth = format!("Bearer {new_key}");
+    assert!(
+        rig.fake.captures().iter().any(|capture| capture
+            .authorization
+            .as_deref()
+            .is_some_and(|value| value == expected_auth)),
+        "case=added key material used by runtime pool"
+    );
+
+    // Disable the added key too: storage and the live runtime pool both see
+    // the mutation, so the next request exhausts the pool.
     let disabled = client
         .post(format!(
             "{}/admin/pool/keys/{added_id}/disable",
@@ -495,25 +489,26 @@ async fn console_pool_flow_adds_masks_and_disables_keys() {
         .await
         .expect("disable response");
     assert_eq!(disabled.status(), 200, "case=console disable accepted");
-
-    let pool: serde_json::Value = client
-        .get(format!("{}/admin/pool", rig.edge))
-        .header("authorization", format!("Bearer {ADMIN_KEY}"))
-        .send()
-        .await
-        .expect("pool response")
-        .json()
-        .await
-        .expect("pool json");
-    let key = pool["keys"]
-        .as_array()
-        .expect("keys array")
-        .iter()
-        .find(|k| k["id"].as_str() == Some(added_id.as_str()))
-        .expect("key still listed");
+    let exhausted = anthropic_stream(&client, &rig.edge, &token).await;
     assert_eq!(
-        key["state"].as_str(),
-        Some("disabled"),
-        "case=inspector reflects disable"
+        exhausted.status(),
+        503,
+        "case=disabled added key removed from runtime pool"
     );
+    let body = exhausted.text().await.expect("error body");
+    assert!(
+        body.contains("PoolExhaustedError"),
+        "case=pool exhausted envelope got={body}"
+    );
+
+    let keys = rig
+        .storage()
+        .list_upstream_keys()
+        .await
+        .expect("stored keys");
+    let key = keys
+        .iter()
+        .find(|key| key.id().as_str() == added_id.as_str())
+        .expect("key still listed");
+    assert!(!key.enabled(), "case=storage reflects disable");
 }

@@ -1,14 +1,13 @@
-//! Config validation tables and secret-redaction proof.
+//! Single-process app config validation tables and secret-redaction proof.
 
 use ocp_app::{
-    AppConfig, ConsoleAuth, ENV_ADMIN_KEYS, ENV_BOOTSTRAP_ADMIN_EMAILS, ENV_CLERK_BACKEND_API,
+    AppConfig, ConsoleAuth, ENV_BOOTSTRAP_ADMIN_EMAILS, ENV_CLERK_BACKEND_API,
     ENV_CLERK_FRONTEND_API, ENV_CLERK_SECRET_KEY, ENV_CLERK_SIGN_IN_URL, ENV_CONSOLE_BIND,
     ENV_DEV_AUTH_EMAIL, ENV_EDGE_BIND, ENV_INJECT_INCLUDE_USAGE, ENV_PUBLIC_BASE_URL,
     ENV_UPSTREAM_BASE_URL, ENV_UPSTREAM_KEYS,
 };
 
 const UPSTREAM_KEY: &str = "oc_sk_testABC123456789";
-const ADMIN_KEY: &str = "admin-static-secret";
 const CLERK_SECRET: &str = "sk_test_secret";
 
 fn valid_pairs() -> Vec<(String, String)> {
@@ -18,7 +17,6 @@ fn valid_pairs() -> Vec<(String, String)> {
         (ENV_PUBLIC_BASE_URL, "http://127.0.0.1:18081"),
         (ENV_UPSTREAM_BASE_URL, "http://127.0.0.1:19000"),
         (ENV_UPSTREAM_KEYS, UPSTREAM_KEY),
-        (ENV_ADMIN_KEYS, ADMIN_KEY),
         (ENV_CLERK_FRONTEND_API, "http://127.0.0.1:19001"),
         (ENV_CLERK_BACKEND_API, "http://127.0.0.1:19001"),
         (ENV_CLERK_SECRET_KEY, CLERK_SECRET),
@@ -61,7 +59,7 @@ fn valid_config_loads() {
 
 #[test]
 fn invalid_config_table_fails_closed() {
-    let cases: [(&str, &str, Option<&str>, &str); 13] = [
+    let cases: [(&str, &str, Option<&str>, &str); 11] = [
         (
             "missing upstream keys",
             ENV_UPSTREAM_KEYS,
@@ -73,18 +71,6 @@ fn invalid_config_table_fails_closed() {
             ENV_UPSTREAM_KEYS,
             Some("not-an-upstream-key"),
             "malformed upstream key",
-        ),
-        (
-            "missing admin keys",
-            ENV_ADMIN_KEYS,
-            None,
-            "missing admin keys",
-        ),
-        (
-            "short admin key",
-            ENV_ADMIN_KEYS,
-            Some("short"),
-            "admin key too short",
         ),
         (
             "insecure nonloopback public url",
@@ -165,7 +151,7 @@ fn clerk_sign_in_url_accepts_redirect_query() {
 }
 
 #[test]
-fn upstream_key_shape_matches_admin_boundary() {
+fn upstream_key_shape_matches_boundary() {
     let cases = [
         ("oc_sk_abcdefghijklmnop", true),
         ("oc_sk_abcd1234-EFGH_ijkl", true),
@@ -191,7 +177,6 @@ fn comma_lists_reject_empty_entries() {
     assert_eq!(error.detail(), "missing upstream keys");
 }
 
-/// Dev-mode pairs: drops every Clerk variable, keeps bootstrap admins.
 fn dev_pairs() -> Vec<(String, String)> {
     let mut pairs = valid_pairs();
     for key in [
@@ -224,9 +209,22 @@ fn dev_auth_only_config_loads() {
 }
 
 #[test]
+fn dev_auth_bootstrap_admin_defaults_to_dev_email() {
+    let mut pairs = dev_pairs();
+    remove(&mut pairs, ENV_BOOTSTRAP_ADMIN_EMAILS);
+    let config = parse(&pairs).expect("dev config without bootstrap admins");
+    match config.auth() {
+        ConsoleAuth::Dev(dev) => assert_eq!(
+            dev.bootstrap_admin_emails(),
+            &["dev@example.com".to_owned()],
+            "case=dev email is bootstrap admin"
+        ),
+        ConsoleAuth::Clerk(_) => panic!("case=dev mode"),
+    }
+}
+
+#[test]
 fn dev_auth_with_any_clerk_config_fails_closed() {
-    // `docs/specs/console/01-identity.md` dev-mode rule 3: combining dev auth
-    // with real Clerk config is a config error.
     for (key, case) in [
         (ENV_CLERK_FRONTEND_API, "frontend api"),
         (ENV_CLERK_BACKEND_API, "backend api"),
@@ -247,7 +245,6 @@ fn dev_auth_with_any_clerk_config_fails_closed() {
             "case={case}"
         );
     }
-    // The full Clerk set is equally invalid.
     let mut pairs = valid_pairs();
     pairs.push((ENV_DEV_AUTH_EMAIL.to_owned(), "dev@example.com".to_owned()));
     let error = parse(&pairs).expect_err("dev+full clerk must fail");
@@ -298,155 +295,9 @@ fn secrets_are_redacted_in_debug() {
     let rendered = format!("{config:?}");
     for (secret, case) in [
         (UPSTREAM_KEY, "upstream key"),
-        (ADMIN_KEY, "admin key"),
         (CLERK_SECRET, "clerk secret"),
     ] {
         assert!(!rendered.contains(secret), "case={case}");
     }
     assert!(rendered.contains("<redacted>"), "case=redaction marker");
-}
-
-// ---- Remote-mode (three-service) configuration ----
-
-fn remote_pairs() -> Vec<(String, String)> {
-    let mut pairs = valid_pairs();
-    pairs.push((
-        "OCP_ACCOUNT_SERVICE_URL".to_owned(),
-        "http://127.0.0.1:8082".to_owned(),
-    ));
-    pairs.push((
-        "OCP_SERVICE_TOKEN".to_owned(),
-        "0123456789abcdef0123456789abcdef".to_owned(),
-    ));
-    pairs
-}
-
-#[test]
-fn remote_mode_loads_when_both_present() {
-    let config = parse(&remote_pairs()).expect("remote config");
-    let account = config.account_service().expect("remote mode selected");
-    assert_eq!(account.url(), "http://127.0.0.1:8082", "case=url");
-    assert_eq!(account.sync_interval_secs(), 10, "case=default-interval");
-}
-
-#[test]
-fn proxy_pair_token_loads_without_legacy_token() {
-    let mut pairs = valid_pairs();
-    pairs.push((
-        "OCP_ACCOUNT_SERVICE_URL".to_owned(),
-        "http://127.0.0.1:8082".to_owned(),
-    ));
-    pairs.push((
-        "OCP_SERVICE_TOKEN_PROXY".to_owned(),
-        "0123456789abcdef0123456789abcdef".to_owned(),
-    ));
-    let config = parse(&pairs).expect("proxy pair token config");
-    assert!(
-        config.account_service().is_some(),
-        "case=pair-token-selects-remote"
-    );
-}
-
-#[test]
-fn in_process_mode_when_both_absent() {
-    let config = parse(&valid_pairs()).expect("in-process config");
-    assert!(config.account_service().is_none(), "case=in-process");
-}
-
-#[test]
-fn url_without_token_is_a_config_error() {
-    let mut pairs = valid_pairs();
-    pairs.push((
-        "OCP_ACCOUNT_SERVICE_URL".to_owned(),
-        "http://127.0.0.1:8082".to_owned(),
-    ));
-    let error = parse(&pairs).expect_err("must reject");
-    assert!(
-        matches!(error, ocp_app::AppError::Config("missing service token")),
-        "case=url-without-token got={error:?}"
-    );
-}
-
-#[test]
-fn token_without_url_is_a_config_error() {
-    let mut pairs = valid_pairs();
-    pairs.push((
-        "OCP_SERVICE_TOKEN".to_owned(),
-        "0123456789abcdef0123456789abcdef".to_owned(),
-    ));
-    let error = parse(&pairs).expect_err("must reject");
-    assert!(
-        matches!(
-            error,
-            ocp_app::AppError::Config("missing account service url")
-        ),
-        "case=token-without-url got={error:?}"
-    );
-}
-
-#[test]
-fn short_service_token_is_a_config_error() {
-    let mut pairs = remote_pairs();
-    replace(&mut pairs, "OCP_SERVICE_TOKEN", "too-short");
-    let error = parse(&pairs).expect_err("must reject");
-    assert!(
-        matches!(error, ocp_app::AppError::Config("service token too short")),
-        "case=short-token got={error:?}"
-    );
-}
-
-#[test]
-fn plaintext_remote_url_over_network_is_a_config_error() {
-    // docs/specs/core/06-account-service.md inter-service rule 3: key
-    // material crosses this channel, so plaintext off-loopback never boots.
-    let mut pairs = remote_pairs();
-    replace(
-        &mut pairs,
-        "OCP_ACCOUNT_SERVICE_URL",
-        "http://10.0.0.5:8082",
-    );
-    let error = parse(&pairs).expect_err("must reject");
-    assert!(
-        matches!(
-            error,
-            ocp_app::AppError::Config("invalid account service url")
-        ),
-        "case=plaintext-network got={error:?}"
-    );
-}
-
-#[test]
-fn remote_mode_does_not_require_upstream_keys() {
-    let mut pairs = remote_pairs();
-    remove(&mut pairs, ENV_UPSTREAM_KEYS);
-    let config = parse(&pairs).expect("remote mode needs no upstream keys");
-    assert!(config.account_service().is_some(), "case=remote");
-}
-
-#[test]
-fn sync_interval_parses_and_validates() {
-    let mut pairs = remote_pairs();
-    pairs.push(("OCP_POOL_SYNC_INTERVAL_SECS".to_owned(), "30".to_owned()));
-    let config = parse(&pairs).expect("valid interval");
-    assert_eq!(
-        config
-            .account_service()
-            .expect("remote")
-            .sync_interval_secs(),
-        30,
-        "case=custom-interval"
-    );
-    let mut bad = remote_pairs();
-    bad.push(("OCP_POOL_SYNC_INTERVAL_SECS".to_owned(), "zero".to_owned()));
-    assert!(parse(&bad).is_err(), "case=bad-interval");
-}
-
-#[test]
-fn debug_redacts_service_token() {
-    let config = parse(&remote_pairs()).expect("remote config");
-    let debug = format!("{config:?}");
-    assert!(
-        !debug.contains("0123456789abcdef"),
-        "case=token-redacted got={debug}"
-    );
 }

@@ -14,6 +14,7 @@ fn key_from_row(row: UpstreamKeyRow) -> Result<StoredUpstreamKey, StorageError> 
         row.enabled,
         row.created_at_unix,
     )
+    .with_free_models_enabled(row.free_models_enabled)
     .with_last_enabled_at_unix(row.last_enabled_at_unix)
     .with_disable_cause(cause))
 }
@@ -58,6 +59,7 @@ async fn write_key(tx: &mut Transaction<'_>, key: &StoredUpstreamKey) -> Result<
             row.update()
                 .secret(secret)
                 .enabled(key.enabled())
+                .free_models_enabled(key.free_models_enabled())
                 .created_at_unix(key.created_at_unix())
                 .last_enabled_at_unix(key.last_enabled_at_unix())
                 .disable_cause(encoded_cause(key.disable_cause()))
@@ -70,6 +72,7 @@ async fn write_key(tx: &mut Transaction<'_>, key: &StoredUpstreamKey) -> Result<
                 .id(key.id().as_str())
                 .secret(secret)
                 .enabled(key.enabled())
+                .free_models_enabled(key.free_models_enabled())
                 .created_at_unix(key.created_at_unix())
                 .last_enabled_at_unix(key.last_enabled_at_unix())
                 .disable_cause(encoded_cause(key.disable_cause()))
@@ -137,6 +140,30 @@ impl KeyPoolStore for SqliteStorage {
             .enabled(enabled)
             .last_enabled_at_unix(last_enabled_at_unix)
             .disable_cause(encoded_cause(cause))
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        tx.commit().await.map_err(map_error)?;
+        Ok(())
+    }
+
+    async fn set_upstream_key_free_models_enabled(
+        &self,
+        id: &KeyId,
+        enabled: bool,
+    ) -> Result<(), StorageError> {
+        let mut db = self.db();
+        let mut tx = db.transaction().await.map_err(map_error)?;
+        let existing = UpstreamKeyRow::filter_by_id(id.as_str())
+            .first()
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        let Some(mut row) = existing else {
+            return Err(StorageError::NotFound);
+        };
+        row.update()
+            .free_models_enabled(enabled)
             .exec(&mut tx)
             .await
             .map_err(map_error)?;

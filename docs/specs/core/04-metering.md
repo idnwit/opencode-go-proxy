@@ -3,7 +3,7 @@
 Status: draft
 Owns: usage extraction, usage record schema, attribution rules
 
-Abstract: Every inference response is metered by parsing token and cost data out of the upstream response or final stream events. The proxy extracts records and submits them to the account service as usage reports (`06-account-service.md`); the account service owns storage and aggregation. Records are attributed to internal users. Prompt and completion content is never stored. Upstream cost fields are trusted as-is; the proxy never computes pricing itself.
+Abstract: Every inference response is metered by parsing token and cost data out of the upstream response or final stream events. The proxy extracts records and submits them to the console service as usage reports (`06-account-service.md`); the console service owns storage and aggregation. Records are attributed to internal users. Prompt and completion content is never stored. Upstream cost fields are trusted as-is; the proxy never computes pricing itself.
 
 ## Extraction points
 
@@ -54,7 +54,7 @@ Abstract: Every inference response is metered by parsing token and cost data out
 ## Aggregation
 
 1. Stats queries group usage records by user, model, protocol, quota scope, and UTC day.
-2. Aggregation happens at query time in the account service over records in its storage port; no pre-computed counters are required.
+2. Aggregation happens at query time in the console service over records in its storage port; no pre-computed counters are required.
 3. Quota enforcement reads the same recorded usage; in-flight and not-yet-reported consumption is invisible to validation, so enforcement lags reality by the report path delay.
 
 ### Amendments after implementation review

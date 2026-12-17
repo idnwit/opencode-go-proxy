@@ -1,34 +1,38 @@
 # ocp-account
 
-The account service library: members, tokens, quotas, teams, usage records,
-and key-pool metadata behind the storage port, per
-`docs/specs/core/06-account-service.md`.
+Account core library for the console service: members, tokens, quotas, teams,
+usage records, key-pool metadata, and the last-known pool runtime registry
+behind the storage port, per `docs/specs/core/06-account-service.md`.
 
-## Surfaces
+## Interface
 
-- `POST /internal/auth/validate` — downstream-key validation plus quota verdict for the proxy hot path.
-- `POST /internal/usage/report` — idempotent usage-record ingestion, deduplicated by record id.
-- `POST /internal/pool/sync` — runtime pool reports in, authoritative key set (with material) out.
-- `/internal/console/` — use-case-scoped JSON endpoints backing the server-rendered console.
-- `/admin/` — the machine admin API of `docs/specs/core/05-admin-api.md`, unchanged in shape and auth.
+| Surface | Purpose |
+|---|---|
+| `proxy_router` | `/proxy/*` axum router guarded by the static proxy service token |
+| `AccountCore` | storage-backed core over one storage port; owns use cases, report dedupe, runtime registry, and clock |
+| `provision_member` / `resolve_member` | in-process lazy member provisioning/refresh and stored-role resolution used by the console UI |
+| `AccountOperations` | static generic port implemented by `AccountCore` for the `/proxy/*` handlers |
+
+`/proxy/*` endpoints:
+
+- `POST /proxy/auth/validate` — downstream-key validation plus quota verdict for the proxy hot path.
+- `POST /proxy/usage/report` — idempotent usage-record ingestion, deduplicated by record id.
+- `POST /proxy/pool/sync` — runtime pool reports in, authoritative key set (with material) out.
 
 ## Boundary rules
 
-- The account service is provider-neutral: no provider adapter is ever wired here.
-- Every `/internal/` route requires the static bearer service token (constant-time comparison, at least 32 characters).
-- Machine admin routes keep static machine keys, never the service token.
+- The account core is provider-neutral: no provider adapter is wired here.
+- Every `/proxy/` route requires the static bearer proxy service token (constant-time comparison, at least 32 characters); only matched `/proxy/` routes are guarded, so removed or unknown paths answer 404.
+- There is no `/internal/*` surface, no console JSON API, and no machine admin API in this crate.
+- Console UI handlers call core use cases in process; there is no trusted member header between UI and core.
 - Key material crosses only the pool-sync response and only over TLS or loopback; it is never logged.
-- Composition exposes a router factory and config; binaries are wired by the composition root in a later wave.
 
 ## Tested behaviors
 
-- Invalid-credential latches recover through the full cycle: runtime failure, admin re-enable, sync clear signal, and restored service.
+- Invalid-credential latches recover through the full cycle: runtime failure, operator re-enable, sync clear signal, and restored service.
 - Pool sync latches only failures newer than stored enablement atomically in storage; repeated stale reports retire the clear signal only after the proxy is clean, and continuing invalid reports never overwrite a manual disable cause.
 - Usage-report dedupe appends each record once, makes duplicates success no-ops across dedupe resets and storage conflicts, and lets a retry through after a failed append.
 - Validation touches `last_used_at_unix` for active tokens and never for revoked tokens.
-- Distinct proxy and console service tokens never cross-authenticate; neither service token authenticates machine admin.
-- Organization-role and bootstrap provisioning resolve admin server-side, case-insensitively for bootstrap email, and refresh stored role changes without restart.
-- Console request history rejects invalid status filters and limits outside `1..=200`; valid bounds pass.
-- Console admin endpoints (policy replace, token revocation, team lifecycle, key pool) resolve the admin role server-side and reject member callers with 403 and unknown members with 401.
-- Malformed wire policies reject the whole mutation closed; duplicate or misshapen upstream keys conflict or fail validation.
-- The console key-pool view renders last-known sync state with reported meters and the `last_known` flag; pool mutations write storage and appear in the next authoritative sync response.
+- `/proxy/` rejects missing or wrong bearer tokens, accepts the bearer scheme case-insensitively, and removed `/internal/*` and `/admin/*` paths return 404.
+- Provisioning resolves the admin role from bootstrap email or verified organization-role input case-insensitively and refreshes stored role changes without restart; disabled members fail stored-role resolution.
+- The runtime registry records proxy sync reports as last-known pool status and renders console pool state without polling upstream.

@@ -1,21 +1,20 @@
 # Edge API
 
-Downstream endpoint, streaming-handler, admin-handler, and error contracts.
+Downstream endpoint, streaming-handler, and error contracts.
 
 ## Quick start
 
-Implement [`InferenceHandler`] or [`AdminHandler`] at a service boundary. The public interface is a typed skeleton in this revision; behavior is intentionally unimplemented.
+Implement [`InferenceHandler`] at a service boundary. The public interface is a typed skeleton in this revision; behavior is intentionally unimplemented on the contract side.
 
 ## Mock implementation
 
-A canned inference handler accepting every request with a fixed empty 200 stream, plus a stub admin handler answering every request with a fixed empty 200 response.
+A canned inference handler accepting every request with a fixed empty 200 stream.
 
 ```rust
 use std::collections::VecDeque;
 
 use ocp_edge_api::{
-    AdminHandler, AdminRequest, AdminResponse, InferenceExchange, InferenceHandler,
-    InferenceRequest, InferenceResponseHead, ProxyError,
+    InferenceExchange, InferenceHandler, InferenceRequest, InferenceResponseHead, ProxyError,
 };
 
 /// An exchange with a fixed head replaying canned downstream chunks in order.
@@ -49,15 +48,6 @@ impl InferenceHandler for AcceptAll {
             head: InferenceResponseHead::new(200, vec![]),
             chunks: VecDeque::new(),
         })
-    }
-}
-
-/// An admin handler answering every request with a fixed empty 200 response.
-pub struct StubAdmin;
-
-impl AdminHandler for StubAdmin {
-    async fn handle(&self, _request: AdminRequest) -> Result<AdminResponse, ProxyError> {
-        Ok(AdminResponse::new(200, vec![], vec![]))
     }
 }
 ```

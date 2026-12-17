@@ -1,18 +1,17 @@
 # ocp-internal-api
 
-Wire types for the internal service API shared by the inference proxy, the account service, and the console.
-
-This crate is the inter-service contract of the three-service split (`docs/specs/core/06-account-service.md`). It carries serde wire types only: no business logic, no I/O, no framework types. Both sides of every endpoint depend on it — the proxy as client, the account service as server, and the console as a client of the internal console endpoints.
+Wire types for the proxy-facing service API under `/proxy/*`, shared by the
+inference proxy and the console service (`docs/specs/core/06-account-service.md`).
+It carries serde wire types and the service-token type only: no business
+logic, no I/O, no framework types.
 
 ## Interface
 
 | Endpoint | Request | Response |
 |---|---|---|
-| `POST /internal/auth/validate` | [`ValidateRequest`] | [`ValidateResponse`] |
-| `POST /internal/usage/report` | [`UsageReportRequest`] | [`UsageReportResponse`] |
-| `POST /internal/pool/sync` | [`PoolSyncRequest`] | [`PoolSyncResponse`] |
-
-Console-internal `/internal/console/` wire JSON is handled privately between `crates/account` and `crates/internal-client`; its types do not cross this crate's interface.
+| `POST /proxy/auth/validate` | [`ValidateRequest`] | [`ValidateResponse`] |
+| `POST /proxy/usage/report` | [`UsageReportRequest`] | [`UsageReportResponse`] |
+| `POST /proxy/pool/sync` | [`PoolSyncRequest`] | [`PoolSyncResponse`] |
 
 ## Usage
 
@@ -39,7 +38,7 @@ assert_eq!(response, round_trip);
 - Wire shape mirrors the kernel domain types (`UsageRecord`, `KeyStatus`, quota verdicts) but does not reuse them: kernel types stay free of serde concerns, and the wire evolves additively on its own. Consumers map between wire and domain types; that anti-corruption mapping is deliberate, not duplication.
 - The contract evolves additively in v1: new optional fields may appear, existing fields never change meaning, and every type tolerates unknown fields (serde default).
 - Invariant types have private fields and validated constructors: [`KeyHash`] validates its SHA-256 hex shape, [`MeterSnapshotWire`] validates `percent <= 100`.
-- [`KeyMaterial`] is a secret type: it redacts `Debug` and never implements `Display`. Key material crosses this channel only over TLS or loopback per the spec.
+- [`KeyMaterial`] is a secret type: it redacts `Debug` and never implements `Display`. Service tokens are validated to at least 32 characters, redact `Debug`, and compare in constant time. Key material and tokens cross only over TLS or loopback per the spec.
 
 ## Errors
 

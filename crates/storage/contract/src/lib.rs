@@ -248,6 +248,11 @@ pub trait QuotaStore {
     ) -> impl Future<Output = Result<Option<Team>, StorageError>> + Send;
     /// Lists all teams in deterministic id order.
     fn list_teams(&self) -> impl Future<Output = Result<Vec<Team>, StorageError>> + Send;
+    /// Deletes one team and cascades every membership in it.
+    ///
+    /// Deleting an absent team returns [`StorageError::NotFound`]. The team
+    /// row and its memberships are removed atomically.
+    fn delete_team(&self, id: &TeamId) -> impl Future<Output = Result<(), StorageError>> + Send;
     /// Creates or replaces bare team membership.
     fn upsert_membership(
         &self,

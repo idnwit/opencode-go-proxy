@@ -16,7 +16,7 @@ independent = true
 name = "edge"
 tags = ["feature"]
 path = "crates/edge"
-desc = "Accepts downstream inference and admin requests and forwards them upstream"
+desc = "Accepts downstream inference requests and forwards them upstream"
 
 [[brick]]
 name = "storage"
@@ -34,7 +34,7 @@ desc = "Reaches opencode-go while hiding provider transport and credentials"
 name = "console"
 tags = ["feature"]
 path = "crates/console"
-desc = "Serves member and admin quota, token, team, and usage pages"
+desc = "Serves member and admin htmx pages, including admin mutations and the key pool"
 
 [[brick]]
 name = "app"
@@ -46,7 +46,13 @@ desc = "Chooses adapters, wires capabilities, and exposes the runnable applicati
 name = "proxy"
 members = ["path:bins/proxy/"]
 tags = ["bin"]
-desc = "Boots the proxy process and delegates to the application library"
+desc = "Boots the inference proxy process and delegates to the application library"
+
+[[brick]]
+name = "console-bin"
+members = ["path:bins/console/"]
+tags = ["bin"]
+desc = "Boots the console service process and delegates to the application library"
 
 [[rule]]
 from = "tag:feature"
@@ -82,7 +88,7 @@ reason = "A binary only boots the application library"
 from = "edge"
 to = "storage/contract"
 kinds = ["uses"]
-reason = "Forwarding and admin authenticate accounts and read or append usage through the storage port"
+reason = "Forwarding authenticates accounts and reads or appends usage through the storage port"
 
 [[link]]
 from = "edge"
@@ -112,19 +118,13 @@ reason = "Metering consumes usage observations produced by egress transforms"
 from = "app"
 to = "edge/http"
 kinds = ["uses"]
-reason = "The composition root serves the inference and admin HTTP edge"
+reason = "The composition root serves the inference HTTP edge"
 
 [[link]]
 from = "app"
 to = "edge/forward"
 kinds = ["uses"]
 reason = "The composition root constructs the inference forwarding service"
-
-[[link]]
-from = "app"
-to = "edge/admin"
-kinds = ["uses"]
-reason = "The composition root constructs the machine admin service"
 
 [[link]]
 from = "app"
@@ -148,7 +148,7 @@ reason = "The single-process dev/test composition keeps the in-memory storage ad
 from = "app"
 to = "storage/sqlite"
 kinds = ["uses"]
-reason = "The account-service binary selects the durable SQLite storage adapter"
+reason = "The console-service binary selects the durable SQLite storage adapter"
 
 [[link]]
 from = "app"
@@ -173,6 +173,12 @@ from = "proxy"
 to = "app"
 kinds = ["uses"]
 reason = "The proxy binary boots the application library"
+
+[[link]]
+from = "console-bin"
+to = "app"
+kinds = ["uses"]
+reason = "The console binary boots the application library"
 
 [[complexity]]
 bricks = "tag:kit"

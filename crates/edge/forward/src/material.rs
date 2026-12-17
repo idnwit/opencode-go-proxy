@@ -1,8 +1,8 @@
 //! The upstream key-material port: how the forwarder reads the secret each
 //! pool key authenticates with.
 //!
-//! In-process composition reads secrets from storage; the three-service
-//! composition receives key material through `POST /internal/pool/sync`
+//! In-process composition reads secrets from storage; the two-service
+//! proxy receives key material through `POST /proxy/pool/sync`
 //! (`docs/specs/core/06-account-service.md` pool-sync rule 3) and holds it in
 //! memory. The forwarder consumes the port and never knows which mode serves
 //! it. Key material is a secret: it never enters logs or error messages.

@@ -2,8 +2,8 @@
 //!
 //! Each operation is a `+ Send` RPITIT method: generic transport code can
 //! require `Send` without type-erasing the service into boxed closures.
-//! [`crate::ConsoleWeb`] implements this port in-process; the split console
-//! binary implements it over the account service internal client.
+//! [`crate::ConsoleWeb`] implements this port in-process, and the console
+//! binary's local adapter implements it over the account core.
 
 use std::future::Future;
 
@@ -24,11 +24,12 @@ pub trait ConsoleOperations: Send + Sync + 'static {
         token: SessionToken,
     ) -> impl Future<Output = Result<SessionVerdict, ConsoleError>> + Send;
 
-    /// Provisions the local member for one verified identity.
+    /// Provisions or refreshes the local member for one verified identity and
+    /// returns the effective identity with the role resolved from storage.
     fn provision(
         &self,
         identity: ConsoleIdentity,
-    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+    ) -> impl Future<Output = Result<ConsoleIdentity, ConsoleError>> + Send;
 
     /// Revokes one Clerk session during sign-out.
     fn revoke_session(
@@ -110,6 +111,22 @@ pub trait ConsoleOperations: Send + Sync + 'static {
         policy: QuotaPolicy,
     ) -> impl Future<Output = Result<TeamId, ConsoleError>> + Send;
 
+    /// Updates a team's name and uniform per-member policy.
+    fn update_team(
+        &self,
+        identity: ConsoleIdentity,
+        team: TeamId,
+        name: String,
+        policy: QuotaPolicy,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+
+    /// Deletes one team and cascades memberships.
+    fn delete_team(
+        &self,
+        identity: ConsoleIdentity,
+        team: TeamId,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+
     /// Adds one team membership.
     fn add_member(
         &self,
@@ -160,6 +177,14 @@ pub trait ConsoleOperations: Send + Sync + 'static {
 
     /// Enables or disables one upstream key; admin only.
     fn set_pool_key_enabled(
+        &self,
+        identity: ConsoleIdentity,
+        key: KeyId,
+        enabled: bool,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+
+    /// Enables or disables free-model routing for one upstream key; admin only.
+    fn set_pool_key_free_models_enabled(
         &self,
         identity: ConsoleIdentity,
         key: KeyId,

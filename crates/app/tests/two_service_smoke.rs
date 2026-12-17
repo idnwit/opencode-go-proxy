@@ -1,23 +1,20 @@
-//! Three-process smoke test: the real split compositions of all three
-//! binaries booted as separate loopback services in one test process.
+//! Two-service smoke test: the real console-service and proxy compositions
+//! booted as separate loopback services in one test process.
 //!
-//! Proves the full loop of `docs/architecture/04-three-service.md`:
-//! console session flow provisions the member through the wire, token
-//! creation crosses `/internal/console/`, inference through the proxy
-//! validates remotely against the account service, reaches the fake upstream
-//! with sync-delivered key material, the usage report lands in the account
-//! service, and the console — reading thinly through the wire again — shows
-//! the usage. No composition touches another's storage: the only shared
-//! truth is the wire.
+//! Proves the full loop of `docs/architecture/03-two-binary.md`: console
+//! session flow provisions the member in process, token creation and admin
+//! actions use the htmx routes, inference through the proxy validates against
+//! `/proxy/auth/validate` and receives sync-delivered key material, usage
+//! reports land in the console service, and the console shows usage and the
+//! last-known sync pool state. The two processes share no storage; the only
+//! shared truth is the wire.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Router;
-use ocp_app::{
-    AccountBinConfig, ConsoleBinConfig, ProxyBinConfig, build_account, build_console, build_proxy,
-};
+use ocp_app::{ConsoleBinConfig, ProxyBinConfig, build_console, build_proxy};
 
 mod e2e {
     // This binary exercises a slice of the shared rig helpers; the rest
@@ -31,11 +28,9 @@ mod e2e {
 use e2e::fake::{Behavior, FakeUpstream};
 use e2e::harness::{create_token, eventually};
 
-const SERVICE_TOKEN_PROXY: &str = "split-smoke-proxy-token-32chars-min!";
-const SERVICE_TOKEN_CONSOLE: &str = "split-smoke-console-token-32chars-min!";
-const ADMIN_KEY: &str = "split-smoke-machine-admin-key";
+const SERVICE_TOKEN_PROXY: &str = "two-service-proxy-token-32chars-min!";
 const DEV_EMAIL: &str = "dev@example.com";
-const UPSTREAM_SECRET: &str = "oc_sk_splitsmokekey00001";
+const UPSTREAM_SECRET: &str = "oc_sk_twoservicekey00001";
 const CONSOLE_ADDED_SECRET: &str = "oc_sk_consoleaddedkey0002";
 
 static TEMP_DB_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -93,29 +88,28 @@ fn pairs(entries: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Boots the account-service composition exactly as `opencode-go-account`
+/// Boots the combined console composition exactly as `opencode-go-console`
 /// does, serving on an ephemeral loopback port.
-async fn boot_account(db_path: &str) -> String {
-    let config = AccountBinConfig::from_pairs(pairs(&[
-        ("OCP_ACCOUNT_BIND", "127.0.0.1:0"),
+async fn boot_console(db_path: &str) -> String {
+    let config = ConsoleBinConfig::from_pairs(pairs(&[
+        ("OCP_CONSOLE_BIND", "127.0.0.1:0"),
+        ("OCP_PUBLIC_BASE_URL", "http://127.0.0.1:8081"),
         ("OCP_ACCOUNT_DB_PATH", db_path),
         ("OCP_SERVICE_TOKEN_PROXY", SERVICE_TOKEN_PROXY),
-        ("OCP_SERVICE_TOKEN_CONSOLE", SERVICE_TOKEN_CONSOLE),
-        ("OCP_ADMIN_KEYS", ADMIN_KEY),
         ("OCP_UPSTREAM_KEYS", UPSTREAM_SECRET),
-        ("OCP_BOOTSTRAP_ADMIN_EMAILS", DEV_EMAIL),
+        ("OCP_DEV_AUTH_EMAIL", DEV_EMAIL),
     ]))
-    .expect("valid account config");
-    let services = build_account(&config).await.expect("account builds");
+    .expect("valid console config");
+    let services = build_console(&config).await.expect("console builds");
     spawn(services.router()).await
 }
 
 /// Boots the proxy composition exactly as `opencode-go-proxy` does.
-async fn boot_proxy(account_url: &str, upstream_url: &str) -> String {
+async fn boot_proxy(console_url: &str, upstream_url: &str) -> String {
     let config = ProxyBinConfig::from_pairs(pairs(&[
         ("OCP_EDGE_BIND", "127.0.0.1:0"),
         ("OCP_UPSTREAM_BASE_URL", upstream_url),
-        ("OCP_ACCOUNT_SERVICE_URL", account_url),
+        ("OCP_CONSOLE_SERVICE_URL", console_url),
         ("OCP_SERVICE_TOKEN_PROXY", SERVICE_TOKEN_PROXY),
         ("OCP_POOL_SYNC_INTERVAL_SECS", "1"),
         ("OCP_METER_POLL_INTERVAL_SECS", "1"),
@@ -125,72 +119,53 @@ async fn boot_proxy(account_url: &str, upstream_url: &str) -> String {
     spawn(services.edge().router()).await
 }
 
-/// Boots the thin console composition exactly as `opencode-go-console` does.
-async fn boot_console(account_url: &str) -> String {
-    let config = ConsoleBinConfig::from_pairs(pairs(&[
-        ("OCP_CONSOLE_BIND", "127.0.0.1:0"),
-        ("OCP_PUBLIC_BASE_URL", "http://127.0.0.1:8081"),
-        ("OCP_ACCOUNT_SERVICE_URL", account_url),
-        ("OCP_SERVICE_TOKEN_CONSOLE", SERVICE_TOKEN_CONSOLE),
-        ("OCP_DEV_AUTH_EMAIL", DEV_EMAIL),
-        ("OCP_BOOTSTRAP_ADMIN_EMAILS", DEV_EMAIL),
-    ]))
-    .expect("valid console config");
-    let services = build_console(&config).await.expect("console builds");
-    spawn(services.router()).await
-}
-
 #[tokio::test]
-async fn three_service_split_proves_the_full_loop() {
+async fn two_service_split_proves_the_full_loop() {
     let fake = FakeUpstream::spawn(vec![
         (UPSTREAM_SECRET.to_owned(), Behavior::Valid),
         (CONSOLE_ADDED_SECRET.to_owned(), Behavior::Valid),
     ])
     .await;
-    let account_db = TempDb::new("split-smoke");
-    let account = boot_account(&account_db.path()).await;
-    let proxy = boot_proxy(&account, fake.url()).await;
-    let console = boot_console(&account).await;
+    let console_db = TempDb::new("two-service");
+    let console = boot_console(&console_db.path()).await;
+    let proxy = boot_proxy(&console, fake.url()).await;
     let client = reqwest::Client::new();
     let dev_user = format!("dev-{DEV_EMAIL}");
 
-    // 1. Console session flow: the first dashboard navigation provisions the
-    // dev member through `POST /internal/console/provision` — the thin
-    // console holds no storage, so a 200 here already proves the wire round.
+    // 1. Console session flow: the first navigation provisions the dev member
+    // in process and resolves the stored bootstrap admin role.
     let page = client
         .get(format!("{console}/"))
         .send()
         .await
         .expect("dashboard response");
-    assert_eq!(page.status(), 200, "case=thin-dashboard-provisions");
+    assert_eq!(page.status(), 200, "case=console-provisions");
 
-    // 2. The member needs quota before inference validates allow; the machine
-    // admin API now lives on the account service, never the proxy edge.
+    // 2. Admin quota edit uses the htmx form on the console; no machine REST
+    // admin API exists.
     let quota = client
-        .put(format!("{account}/admin/users/{dev_user}/quota"))
-        .header("authorization", format!("Bearer {ADMIN_KEY}"))
-        .header("content-type", "application/json")
-        .body(r#"{"policy":{"tokens.total": 1000000000}}"#)
+        .post(format!("{console}/admin/members/{dev_user}/quota"))
+        .form(&[("tokens_total", "1000000000")])
         .send()
         .await
         .expect("quota response");
-    assert_eq!(quota.status(), 200, "case=quota-via-account-admin");
+    assert_eq!(quota.status(), 200, "case=quota-via-htmx");
 
-    // 3. Token creation crosses the thin console mutation path.
+    // 3. Token creation uses the member htmx route.
     let plaintext = create_token(&client, &console).await;
-    assert!(plaintext.starts_with("ocp_"), "case=thin-token-reveal");
+    assert!(plaintext.starts_with("ocp_"), "case=token-reveal");
 
     // 4. Inference through the proxy: validation crosses
-    // `/internal/auth/validate`, the upstream key material arrives through
-    // pool sync — the proxy config never carried it. The pool is empty
-    // until the first sync round, so retry through the boot window.
+    // `/proxy/auth/validate`, key material arrives through pool sync — the
+    // proxy config never carried it. The pool is empty until the first sync
+    // round, so retry through the boot window.
     let mut served = String::new();
     for _ in 0..40 {
         let response = client
             .post(format!("{proxy}/openai/v1/chat/completions"))
             .header("authorization", format!("Bearer {plaintext}"))
             .header("content-type", "application/json")
-            .body(r#"{"model":"gpt-split","stream":true,"messages":[]}"#)
+            .body(r#"{"model":"gpt-two","stream":true,"messages":[]}"#)
             .send()
             .await
             .expect("inference response");
@@ -219,8 +194,8 @@ async fn three_service_split_proves_the_full_loop() {
         "case=upstream-material-from-sync"
     );
 
-    // 6. The usage report landed in the account service and the console —
-    // reading thinly through `/internal/console/requests` — renders it.
+    // 6. Usage report landed in the console service and the request history
+    // renders it.
     assert!(
         eventually(|| async {
             let page = client
@@ -232,16 +207,14 @@ async fn three_service_split_proves_the_full_loop() {
                 && page
                     .text()
                     .await
-                    .map(|body| body.contains("gpt-split"))
+                    .map(|body| body.contains("gpt-two"))
                     .unwrap_or(false)
         })
         .await,
-        "case=usage-visible-in-thin-console"
+        "case=usage-visible-in-console"
     );
 
-    // 7. The dashboard reads the same usage through the wire: the model
-    // breakdown renders the inferred model. Polled because the trailing
-    // window end advances with render time.
+    // 7. Dashboard reads the same in-process usage.
     assert!(
         eventually(|| async {
             let page = client
@@ -253,30 +226,29 @@ async fn three_service_split_proves_the_full_loop() {
                 && page
                     .text()
                     .await
-                    .map(|body| body.contains("gpt-split"))
+                    .map(|body| body.contains("gpt-two"))
                     .unwrap_or(false)
         })
         .await,
         "case=dashboard-shows-usage"
     );
 
-    // 8. An admin quota edit through the thin console UI changes validate
-    // behavior: a 1-token private policy makes inference 429, and restoring
-    // a large policy through the same console POST makes it serve again.
+    // 8. A 1-token private policy makes inference 429; restoring a large
+    // policy through the same console form makes it serve again.
     let denied = client
         .post(format!("{console}/admin/members/{dev_user}/quota"))
         .form(&[("tokens_total", "1")])
         .send()
         .await
         .expect("quota form response");
-    assert_eq!(denied.status(), 200, "case=thin-quota-edit-accepted");
+    assert_eq!(denied.status(), 200, "case=quota-edit-accepted");
     assert!(
         eventually(|| async {
             client
                 .post(format!("{proxy}/openai/v1/chat/completions"))
                 .header("authorization", format!("Bearer {plaintext}"))
                 .header("content-type", "application/json")
-                .body(r#"{"model":"gpt-split","stream":true,"messages":[]}"#)
+                .body(r#"{"model":"gpt-two","stream":true,"messages":[]}"#)
                 .send()
                 .await
                 .map(|response| response.status() == 429)
@@ -291,10 +263,25 @@ async fn three_service_split_proves_the_full_loop() {
         .send()
         .await
         .expect("quota restore response");
-    assert_eq!(restored.status(), 200, "case=thin-quota-restore-accepted");
+    assert_eq!(restored.status(), 200, "case=quota-restore-accepted");
+    assert!(
+        eventually(|| async {
+            client
+                .post(format!("{proxy}/openai/v1/chat/completions"))
+                .header("authorization", format!("Bearer {plaintext}"))
+                .header("content-type", "application/json")
+                .body(r#"{"model":"gpt-two","stream":true,"messages":[]}"#)
+                .send()
+                .await
+                .map(|response| response.status() == 200)
+                .unwrap_or(false)
+        })
+        .await,
+        "case=quota-restore-serves"
+    );
 
-    // 9. The admin pool screen renders thinly from last-known sync state and
-    // honestly discloses the propagation lag.
+    // 9. The admin pool screen renders last-known sync state and honestly
+    // discloses the propagation lag.
     assert!(
         eventually(|| async {
             let page = client
@@ -307,38 +294,37 @@ async fn three_service_split_proves_the_full_loop() {
                     .text()
                     .await
                     .map(|body| {
-                        body.contains("oc_sk_spli…0001") && body.contains("last sync report")
+                        body.contains("oc_sk_twos…0001") && body.contains("last sync report")
                     })
                     .unwrap_or(false)
         })
         .await,
-        "case=pool-screen-thin-last-known"
+        "case=pool-screen-last-known"
     );
 
-    // 10. Pool actions via the thin console persist on the account service
-    // and propagate to the proxy within the sync interval: add one key,
-    // disable the seeded boot key, then inference must reach the upstream
-    // with the console-added material — it is the only enabled key left.
+    // 10. Pool actions via the console persist and propagate to the proxy
+    // within the sync interval: add one key, disable the seeded boot key,
+    // then inference must reach upstream with the added material.
     let added = client
         .post(format!("{console}/admin/pool/keys"))
         .form(&[("key", CONSOLE_ADDED_SECRET)])
         .send()
         .await
         .expect("add key response");
-    assert_eq!(added.status(), 200, "case=thin-pool-add-key");
+    assert_eq!(added.status(), 200, "case=pool-add-key");
     let disabled = client
         .post(format!("{console}/admin/pool/keys/boot-key-1/disable"))
         .send()
         .await
         .expect("disable key response");
-    assert_eq!(disabled.status(), 200, "case=thin-pool-disable-key");
+    assert_eq!(disabled.status(), 200, "case=pool-disable-key");
     assert!(
         eventually(|| async {
             let response = client
                 .post(format!("{proxy}/openai/v1/chat/completions"))
                 .header("authorization", format!("Bearer {plaintext}"))
                 .header("content-type", "application/json")
-                .body(r#"{"model":"gpt-split","stream":true,"messages":[]}"#)
+                .body(r#"{"model":"gpt-two","stream":true,"messages":[]}"#)
                 .send()
                 .await;
             matches!(response, Ok(r) if r.status() == 200)
@@ -353,17 +339,32 @@ async fn three_service_split_proves_the_full_loop() {
         .await,
         "case=console-pool-actions-propagate"
     );
-    if std::env::var("SPLIT_SMOKE_DEBUG").is_ok() {
-        let raw = client
-            .get(format!("{account}/internal/console/dashboard"))
-            .header("authorization", format!("Bearer {SERVICE_TOKEN_CONSOLE}"))
-            .header("x-ocp-member", &dev_user)
-            .send()
-            .await
-            .expect("raw dashboard")
-            .text()
-            .await
-            .expect("raw body");
-        std::fs::write("/tmp/dash.json", &raw).expect("write json");
+
+    // 11. Surface boundaries: the proxy API requires the bearer token, and
+    // removed internal-console and former admin surfaces return 404. The
+    // proxy edge serves inference only.
+    let unauth = client
+        .post(format!("{console}/proxy/auth/validate"))
+        .json(&serde_json::json!({"key_hash": "0".repeat(64), "model": "gpt-two"}))
+        .send()
+        .await
+        .expect("proxy api response");
+    assert_eq!(unauth.status(), 401, "case=proxy-api-requires-token");
+    for (method, url) in [
+        ("GET", format!("{console}/internal/console/dashboard")),
+        ("GET", format!("{console}/admin/users/{dev_user}/quota")),
+        ("GET", format!("{proxy}/admin/pool")),
+        ("POST", format!("{proxy}/proxy/pool/sync")),
+    ] {
+        let request = match method {
+            "POST" => client.post(&url),
+            _ => client.get(&url),
+        };
+        let response = request.send().await.expect("removed surface response");
+        assert_eq!(
+            response.status(),
+            404,
+            "case=removed surface {method} {url}"
+        );
     }
 }

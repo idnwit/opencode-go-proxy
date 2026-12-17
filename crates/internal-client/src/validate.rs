@@ -1,5 +1,5 @@
 //! The remote validation adapter: `ValidatePort` over
-//! `POST /internal/auth/validate`.
+//! `POST /proxy/auth/validate`.
 //!
 //! Implements the fail-closed mapping of
 //! `docs/specs/core/06-account-service.md` auth-validate rules 5-6:
@@ -16,7 +16,7 @@ use sha2::Digest;
 
 use crate::client::InternalClient;
 
-/// Validation adapter calling the account service internal API.
+/// Validation adapter calling the console service `/proxy/` API.
 pub struct RemoteValidate {
     client: InternalClient,
 }
@@ -31,8 +31,8 @@ impl RemoteValidate {
 /// The downstream rejection of any validation failure: fail closed `503`.
 fn unreachable() -> ProxyError {
     ProxyError::new(
-        ErrorCode::AccountServiceUnreachableError,
-        "account service unreachable; validation failed closed",
+        ErrorCode::ConsoleServiceUnreachableError,
+        "console service unreachable; validation failed closed",
     )
 }
 

@@ -13,6 +13,8 @@ lives here.
   `POST /openai/v1/chat/completions`. Any other path is the default `404`,
   which never contacts upstream. The model-catalog endpoint is a contract gap
   (`TBD:` no catalog method exists in the edge-api inference contract).
+- Admin and `/proxy/*` routes are not served here; admin operations are htmx
+  routes on the console service and `/proxy/*` lives with the account core.
 - Bearer extraction and hop-by-hop removal happen at the boundary; everything
   else passes through as contract headers.
 - Responses stream with `Body::from_stream`: every upstream chunk becomes one
@@ -32,17 +34,6 @@ and the response stream unfolds the live exchange directly. Dropping the
 stream (downstream disconnect) drops the exchange and cancels upstream;
 exchange errors surface as one terminal stream error.
 
-### Admin merging
-
-Admin routes are deliberately not wired here. Composition roots merge routers:
-
-```rust,ignore
-let router = inference_router(Arc::new(forwarder))
-    .merge(admin_router(admin_service, &admin_keys));
-let server = HttpServer::new(config, router);
-server.serve().await?;
-```
-
 ## Quick start
 
 ```rust,ignore
@@ -55,6 +46,7 @@ server.serve().await?;
 - unknown or missing bearer token yields `401` with the
   `UnauthenticatedError` envelope shape
 - quota exhaustion yields `429` with the `QuotaExceededError` envelope
+- validation failures fail closed with `503 ConsoleServiceUnreachableError`
 - SSE streaming arrives incrementally before upstream completion, proving no
   full-response buffering
 - downstream client disconnect aborts the upstream exchange through stream drop

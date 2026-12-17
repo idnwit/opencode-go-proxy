@@ -9,7 +9,4 @@ dependencies_update = false
 name = "opencode-go-proxy"
 
 [[package]]
-name = "opencode-go-account"
-
-[[package]]
 name = "opencode-go-console"

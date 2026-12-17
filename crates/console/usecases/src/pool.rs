@@ -9,10 +9,10 @@
 use std::collections::HashMap;
 
 use ocp_kernel_keypool::{
-    DisableReason, KeyId, KeyLifecycle, KeyPoolError, KeyStatus, MeterSnapshot, MeterStatus,
-    UnixSeconds, UpstreamMeters,
+    DisableReason, KeyId, KeyLifecycle, KeyPoolError, KeyStatus, METER_STALENESS_SECS,
+    MeterSnapshot, MeterStatus, UnixSeconds, UpstreamMeters,
 };
-use ocp_storage_contract::KeyPoolStore;
+use ocp_storage_contract::{KeyPoolStore, StoredUpstreamKey};
 use ocp_upstream_contract::UpstreamClient;
 
 use crate::ConsoleError;
@@ -40,6 +40,8 @@ pub trait PoolRuntime: Send + Sync {
     /// Failures propagate: a mutation the live pool rejects must surface to
     /// the operator rather than pretend the invariant holds.
     fn set_enabled(&self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError>;
+    /// Applies the operator `free_models_enabled` toggle to the live pool.
+    fn set_free_models_enabled(&self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError>;
     /// Adds one key to the live pool in the active state.
     fn add_key(&self, key: &KeyId) -> Result<(), KeyPoolError>;
     /// Pushes one polled meter snapshot into the live pool so selection
@@ -49,7 +51,7 @@ pub trait PoolRuntime: Send + Sync {
     /// Whether the statuses are last-known pool-sync reports rather than
     /// the live pool.
     ///
-    /// Split-mode account services answer `true`: mutations persist to
+    /// The combined console service answers `true`: mutations persist to
     /// storage immediately but reach the proxy's runtime pool on the next
     /// sync round, and rendered meters are the proxy's reported snapshots.
     /// The live-pool wiring answers `false` — mutations apply in-process.
@@ -66,6 +68,9 @@ impl PoolRuntime for NullPoolRuntime {
         Vec::new()
     }
     fn set_enabled(&self, _key: &KeyId, _enabled: bool) -> Result<(), KeyPoolError> {
+        Ok(())
+    }
+    fn set_free_models_enabled(&self, _key: &KeyId, _enabled: bool) -> Result<(), KeyPoolError> {
         Ok(())
     }
     fn add_key(&self, _key: &KeyId) -> Result<(), KeyPoolError> {
@@ -98,6 +103,8 @@ pub struct PoolKeyRow {
     pub monthly: Option<MeterSnapshot>,
     /// Whether selection currently skips this key for rate-limited meters.
     pub rate_limited_skip: bool,
+    /// Whether this key accepts free-model traffic.
+    pub free_models_enabled: bool,
 }
 
 /// The assembled `/admin/pool` view.
@@ -143,9 +150,7 @@ pub fn mask_upstream_key(secret: &str) -> String {
 }
 
 /// `oc_sk_` plus an alphanumeric/`-`/`_` body of at least 16 characters —
-/// the same boundary rule as the machine admin API
-/// (`crates/edge/admin/src/generate.rs`); duplicated here because console
-/// use cases must not depend on the edge layer.
+/// the shared upstream-key boundary rule enforced at the storage write.
 pub(crate) fn valid_upstream_key_shape(value: &str) -> bool {
     let Some(body) = value.strip_prefix("oc_sk_") else {
         return false;
@@ -173,74 +178,23 @@ where
         .list_upstream_keys()
         .await
         .map_err(|_| ConsoleError::Backend)?;
-    let statuses = pool.statuses(now);
-
-    // On-load meter refresh: keys that are not disabled and whose cache
-    // entry is absent or older than the TTL. Disabled keys keep whatever
-    // the last successful poll saw — the credential may be invalid, so
-    // polling it again buys nothing.
-    let state_by_id: HashMap<KeyId, KeyStatus> = statuses
-        .iter()
-        .map(|s| (s.key_id().clone(), s.clone()))
+    let runtime_by_id: HashMap<KeyId, KeyStatus> = pool
+        .statuses(now)
+        .into_iter()
+        .map(|status| (status.key_id().clone(), status))
         .collect();
-    let to_fetch: Vec<(KeyId, String)> = records
+    let last_known = pool.last_known();
+    let statuses: Vec<KeyStatus> = records
         .iter()
-        .filter(|record| {
-            let cooling_or_active = state_by_id
-                .get(record.id())
-                .is_some_and(|s| s.lifecycle() != KeyLifecycle::Disabled);
-            cooling_or_active && !cache.fresh(record.id(), now)
-        })
-        .map(|record| (record.id().clone(), record.secret().expose().to_owned()))
+        .map(|record| effective_status(record, runtime_by_id.get(record.id()), now, last_known))
         .collect();
-    for (id, meters) in poll_meters(upstream, &to_fetch, now).await {
-        cache.insert(id.clone(), meters.clone(), now);
-        // Quota awareness (`docs/specs/core/02-key-pool.md` rule 2): the
-        // same successful poll feeds the selecting pool, so a rate-limited
-        // meter skips the key for new sessions within this page load.
-        // Failed polls yield no entry — existing pool meters stay in place
-        // and age out through the 600-second staleness rule.
-        pool.update_meters(&id, meters);
-    }
+    refresh_meters(upstream, &records, &statuses, pool, cache, now, last_known).await;
 
-    let mut rows = Vec::new();
-    for status in &statuses {
-        let Some(record) = records.iter().find(|r| r.id() == status.key_id()) else {
-            continue;
-        };
-        // Meter source precedence: the console's own latest-successful poll
-        // cache first; otherwise the snapshots the status itself carries.
-        // For a live pool those are the same polls pushed back through
-        // `update_meters`; for a last-known registry they are the proxy's
-        // latest sync report (`docs/specs/console/06-key-pool.md` rule 4).
-        let meters = cache
-            .get(status.key_id())
-            .or_else(|| Some(status.meters().clone()))
-            .filter(|m| m.rolling().is_some() || m.weekly().is_some() || m.monthly().is_some());
-        let rolling = meters.as_ref().and_then(|m| m.rolling().cloned());
-        let weekly = meters.as_ref().and_then(|m| m.weekly().cloned());
-        let monthly = meters.as_ref().and_then(|m| m.monthly().cloned());
-        let rate_limited_skip = status.lifecycle() == KeyLifecycle::Active
-            && [rolling.as_ref(), monthly.as_ref()]
-                .into_iter()
-                .flatten()
-                .any(|m| m.status() == MeterStatus::RateLimited);
-        rows.push(PoolKeyRow {
-            key_id: status.key_id().clone(),
-            masked: mask_upstream_key(record.secret().expose()),
-            added_at_unix: record.created_at_unix(),
-            lifecycle: status.lifecycle(),
-            cooldown_remaining_secs: status
-                .cooldown_until_unix()
-                .map(|until| until.saturating_sub(now)),
-            disabled_reason: status.disabled_reason(),
-            sticky_sessions: status.sticky_sessions(),
-            rolling,
-            weekly,
-            monthly,
-            rate_limited_skip,
-        });
-    }
+    let rows: Vec<PoolKeyRow> = statuses
+        .iter()
+        .zip(records.iter())
+        .map(|(status, record)| build_row(status, record, cache, now))
+        .collect();
 
     let count = |lifecycle| rows.iter().filter(|row| row.lifecycle == lifecycle).count();
     let next_cooldown_in_secs = rows
@@ -263,6 +217,148 @@ where
             .filter(|row| row.disabled_reason == Some(DisableReason::Manual))
             .count(),
         rows,
-        last_known: pool.last_known(),
+        last_known,
     })
+}
+
+/// On-load meter refresh: keys that are not disabled and whose cache entry
+/// is absent or older than the TTL. Disabled keys keep whatever the last
+/// successful poll saw — the credential may be invalid, so polling it again
+/// buys nothing. A last-known registry never polls upstream: meters arrive
+/// through the proxy's sync reports.
+async fn refresh_meters<U: UpstreamClient>(
+    upstream: &U,
+    records: &[StoredUpstreamKey],
+    statuses: &[KeyStatus],
+    pool: &dyn PoolRuntime,
+    cache: &MeterCache,
+    now: UnixSeconds,
+    last_known: bool,
+) {
+    let to_fetch: Vec<(KeyId, String)> = if last_known {
+        Vec::new()
+    } else {
+        records
+            .iter()
+            .zip(statuses)
+            .filter(|(record, status)| {
+                status.lifecycle() != KeyLifecycle::Disabled && !cache.fresh(record.id(), now)
+            })
+            .map(|(record, _)| (record.id().clone(), record.secret().expose().to_owned()))
+            .collect()
+    };
+    for (id, meters) in poll_meters(upstream, &to_fetch, now).await {
+        cache.insert(id.clone(), meters.clone(), now);
+        // Quota awareness (`docs/specs/core/02-key-pool.md` rule 2): the
+        // same successful poll feeds the selecting pool, so a rate-limited
+        // meter skips the key for new sessions within this page load.
+        // Failed polls yield no entry — existing pool meters stay in place
+        // and age out through the 600-second staleness rule.
+        pool.update_meters(&id, meters);
+    }
+}
+
+/// Builds one rendered pool row from its joined status and stored metadata.
+fn build_row(
+    status: &KeyStatus,
+    record: &StoredUpstreamKey,
+    cache: &MeterCache,
+    now: UnixSeconds,
+) -> PoolKeyRow {
+    // Meter source precedence: the console's own latest-successful poll cache
+    // first; otherwise the snapshots the status itself carries. For a live
+    // pool those are the same polls pushed back through `update_meters`; for
+    // a last-known registry they are the proxy's latest sync report
+    // (`docs/specs/console/06-key-pool.md` rule 4).
+    let meters = cache
+        .get(status.key_id())
+        .or_else(|| Some(status.meters().clone()))
+        .map(|m| fresh_meters(&m, now))
+        .filter(|m| m.rolling().is_some() || m.weekly().is_some() || m.monthly().is_some());
+    let rolling = meters.as_ref().and_then(|m| m.rolling().cloned());
+    let weekly = meters.as_ref().and_then(|m| m.weekly().cloned());
+    let monthly = meters.as_ref().and_then(|m| m.monthly().cloned());
+    let rate_limited_skip = status.lifecycle() == KeyLifecycle::Active
+        && [rolling.as_ref(), monthly.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|m| m.status() == MeterStatus::RateLimited);
+    PoolKeyRow {
+        key_id: status.key_id().clone(),
+        masked: mask_upstream_key(record.secret().expose()),
+        added_at_unix: record.created_at_unix(),
+        lifecycle: status.lifecycle(),
+        cooldown_remaining_secs: status
+            .cooldown_until_unix()
+            .map(|until| until.saturating_sub(now)),
+        disabled_reason: status.disabled_reason(),
+        sticky_sessions: status.sticky_sessions(),
+        rolling,
+        weekly,
+        monthly,
+        rate_limited_skip,
+        free_models_enabled: record.free_models_enabled(),
+    }
+}
+
+/// Drops snapshots older than the kernel staleness window
+/// (`docs/specs/core/02-key-pool.md` rule 3): rendering uses the same
+/// 600-second cutoff as key selection, so stale meters show as absent rather
+/// than permanent percentages or rate-limited pills.
+fn fresh_meters(meters: &UpstreamMeters, now: UnixSeconds) -> UpstreamMeters {
+    fn keep(snapshot: Option<&MeterSnapshot>, now: UnixSeconds) -> Option<MeterSnapshot> {
+        snapshot
+            .filter(|snap| now.saturating_sub(snap.observed_at_unix()) < METER_STALENESS_SECS)
+            .cloned()
+    }
+    UpstreamMeters::new(
+        keep(meters.rolling(), now),
+        keep(meters.weekly(), now),
+        keep(meters.monthly(), now),
+    )
+}
+
+/// Joins one stored key with its runtime status.
+///
+/// Stored records are authoritative for which keys exist and whether the
+/// operator has them enabled. A live pool supplies the full runtime state;
+/// a last-known registry (the combined console service) supplies only
+/// runtime observations — sticky sessions, cooldown, meters — while stored
+/// enablement and disable causes render immediately after a mutation,
+/// before the next proxy sync round reports back.
+fn effective_status(
+    record: &StoredUpstreamKey,
+    runtime: Option<&KeyStatus>,
+    now: UnixSeconds,
+    last_known: bool,
+) -> KeyStatus {
+    if !last_known && let Some(status) = runtime {
+        return status.clone();
+    }
+    let sticky = runtime.map_or(0, KeyStatus::sticky_sessions);
+    let meters = runtime.map_or_else(
+        || UpstreamMeters::new(None, None, None),
+        |status| status.meters().clone(),
+    );
+    if !record.enabled() {
+        let reason = record
+            .disable_cause()
+            .or_else(|| runtime.and_then(KeyStatus::disabled_reason))
+            .or(Some(DisableReason::Manual));
+        return KeyStatus::new(record.id().clone(), KeyLifecycle::Disabled, sticky, meters)
+            .with_disabled_reason(reason)
+            .with_invalid_credential_observed_at(
+                runtime.and_then(KeyStatus::invalid_credential_observed_at_unix),
+            );
+    }
+    let cooldown_until = runtime
+        .and_then(KeyStatus::cooldown_until_unix)
+        .filter(|until| *until > now);
+    let lifecycle = if cooldown_until.is_some() {
+        KeyLifecycle::Cooldown
+    } else {
+        KeyLifecycle::Active
+    };
+    KeyStatus::new(record.id().clone(), lifecycle, sticky, meters)
+        .with_cooldown_until(cooldown_until)
 }

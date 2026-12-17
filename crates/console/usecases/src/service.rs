@@ -229,6 +229,28 @@ where
         .await
     }
 
+    /// Updates a team name and uniform per-member policy; admin only.
+    pub async fn update_team(
+        &self,
+        identity: &ConsoleIdentity,
+        team: &ocp_kernel_accounts::TeamId,
+        name: String,
+        policy: QuotaPolicy,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        crate::admin_teams::update_team(self.storage(), team, name, policy).await
+    }
+
+    /// Deletes a team and cascades memberships; admin only.
+    pub async fn delete_team(
+        &self,
+        identity: &ConsoleIdentity,
+        team: &ocp_kernel_accounts::TeamId,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        crate::admin_teams::delete_team(self.storage(), team).await
+    }
+
     /// Adds one member to a team; admin only.
     pub async fn add_team_member(
         &self,
@@ -373,6 +395,30 @@ where
         // invariant that a disabled key stops receiving selections.
         self.pool
             .set_enabled(key, enabled)
+            .map_err(|_| ConsoleError::Backend)
+    }
+
+    /// Applies the operator `free_models_enabled` toggle to one upstream key;
+    /// admin only.
+    ///
+    /// Persistence is updated first, then the change propagates to the live
+    /// pool.
+    pub async fn set_pool_key_free_models_enabled(
+        &self,
+        identity: &ConsoleIdentity,
+        key: &ocp_kernel_keypool::KeyId,
+        enabled: bool,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        self.storage()
+            .set_upstream_key_free_models_enabled(key, enabled)
+            .await
+            .map_err(|error| match error {
+                ocp_storage_contract::StorageError::NotFound => ConsoleError::NotFound,
+                _ => ConsoleError::Backend,
+            })?;
+        self.pool
+            .set_free_models_enabled(key, enabled)
             .map_err(|_| ConsoleError::Backend)
     }
 

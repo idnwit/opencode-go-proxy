@@ -1,5 +1,5 @@
 //! Wire-level tests of the remote adapters against an in-process fake
-//! account service: request shapes, fail-closed verdict mapping, usage
+//! console service: request shapes, fail-closed verdict mapping, usage
 //! retry, and pool-sync round trips. No real network beyond loopback.
 
 use std::sync::{Arc, Mutex};
@@ -18,7 +18,7 @@ use ocp_internal_client::{InternalClient, RemoteValidate, remote_usage_sink};
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
-/// Scriptable fake account service.
+/// Scriptable fake console service.
 #[derive(Clone, Default)]
 struct FakeAccount {
     validate_response: Arc<Mutex<Option<ValidateResponse>>>,
@@ -39,9 +39,9 @@ struct Observations {
 
 async fn spawn(service: FakeAccount) -> String {
     let app = Router::new()
-        .route("/internal/auth/validate", post(handle_validate))
-        .route("/internal/usage/report", post(handle_report))
-        .route("/internal/pool/sync", post(handle_sync))
+        .route("/proxy/auth/validate", post(handle_validate))
+        .route("/proxy/usage/report", post(handle_report))
+        .route("/proxy/pool/sync", post(handle_sync))
         .with_state(service);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -239,7 +239,7 @@ async fn unreachable_service_fails_closed_503() {
         .expect("unreachable rejects");
     assert_eq!(
         error.code(),
-        ErrorCode::AccountServiceUnreachableError,
+        ErrorCode::ConsoleServiceUnreachableError,
         "case=fail-closed-503"
     );
 }
@@ -257,7 +257,7 @@ async fn non_success_status_fails_closed_503() {
         .expect("error status rejects");
     assert_eq!(
         error.code(),
-        ErrorCode::AccountServiceUnreachableError,
+        ErrorCode::ConsoleServiceUnreachableError,
         "case=status-fail-closed"
     );
 }

@@ -1,5 +1,6 @@
 //! Cloneable upstream-client handle used only by the composition root.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use ocp_upstream_contract::{
@@ -43,5 +44,12 @@ impl UpstreamClient for SharedUpstream {
 
     async fn usage(&self, credential: &UpstreamCredential) -> Result<UpstreamUsage, UpstreamError> {
         self.inner.usage(credential).await
+    }
+
+    async fn free_models(
+        &self,
+        credential: &UpstreamCredential,
+    ) -> Result<HashSet<String>, UpstreamError> {
+        self.inner.free_models(credential).await
     }
 }

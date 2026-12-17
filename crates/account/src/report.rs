@@ -1,7 +1,7 @@
-//! `POST /internal/usage/report`: idempotent usage-record ingestion.
+//! `POST /proxy/usage/report`: idempotent usage-record ingestion.
 //!
 //! `docs/specs/core/06-account-service.md` usage-report rule 2: delivery is
-//! at-least-once with bounded retry; the account service deduplicates by
+//! at-least-once with bounded retry; the console service deduplicates by
 //! record id, giving effectively-once records.
 //!
 //! Dedupe design: storage enforces record-id uniqueness atomically

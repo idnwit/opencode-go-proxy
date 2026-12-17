@@ -433,3 +433,36 @@ async fn upsert_carries_disable_cause() {
         "case=upsert-cause"
     );
 }
+
+#[tokio::test]
+async fn set_upstream_key_free_models_enabled_toggles_state() {
+    let storage = util::storage().await;
+    storage
+        .upsert_upstream_key(&key("alpha", true))
+        .await
+        .expect("upsert");
+    let keys = storage.list_upstream_keys().await.expect("list");
+    assert!(keys[0].free_models_enabled(), "case=default-true");
+
+    storage
+        .set_upstream_key_free_models_enabled(&KeyId::new("alpha"), false)
+        .await
+        .expect("disable free models");
+    let keys = storage.list_upstream_keys().await.expect("list");
+    assert!(!keys[0].free_models_enabled(), "case=disabled");
+
+    storage
+        .set_upstream_key_free_models_enabled(&KeyId::new("alpha"), true)
+        .await
+        .expect("enable free models");
+    let keys = storage.list_upstream_keys().await.expect("list");
+    assert!(keys[0].free_models_enabled(), "case=re-enabled");
+
+    let missing = storage
+        .set_upstream_key_free_models_enabled(&KeyId::new("ghost"), false)
+        .await;
+    assert!(
+        matches!(missing, Err(StorageError::NotFound)),
+        "case=missing-key"
+    );
+}

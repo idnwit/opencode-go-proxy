@@ -7,7 +7,7 @@ Abstract: Members see their own usage dashboard and request history. Admins see 
 
 ## Member dashboard
 
-1. Quota progress: tokens used against the sum of quota sources for the current month, with reset date; a collapsible breakdown lists each source (private, each team) with its own used/limit.
+1. Quota progress: usage against the sum of quota sources for the current month, with reset date. Cost is the primary dimension when present, with token progress shown alongside; a breakdown lists each source (private, each team) with its formatted allocation dimensions. Zero-source members see a blocked state naming missing quota sources, distinct from an exhausted finite quota.
 2. Headline stats for the selected period: requests, tokens in/out, estimated cost.
 3. Usage over time: requests per day for the selected period, stacked by model.
 4. Breakdown table: per model — requests, tokens in/out, estimated cost.
@@ -28,17 +28,17 @@ Abstract: Members see their own usage dashboard and request history. Admins see 
 | token name | joining downstream key id to its name |
 
 1. Rows are individual usage records, newest first.
-2. Filters: model, status, token, date range; filter state persists in the URL.
-3. Row detail expands in place and shows every field of the usage record except ids of upstream keys.
+2. Filters: model, status, token, date range; filter state persists in the URL. The filter bar labels its date inputs, omits empty parameters from pushed URLs, offers a clear-filters action, and distinguishes "no requests yet" from "no matches for these filters". Filtering does not depend on keyboard-only controls.
+3. Row selection opens the read-only detail drawer and is keyboard accessible (Enter/Space); the drawer is reachable on every page that renders request history and fits narrow viewports.
 4. History contains metadata only; there is no prompt or completion content anywhere in the console.
 5. `TBD: retention window?` — durable SQLite history persists across restarts; no automated eviction exists yet.
 
 ## Admin views
 
-1. Fleet dashboard: same anatomy as the member dashboard, aggregated across all members, plus a per-member ranked table (tokens, est. cost, requests, share of total).
-1. Teams views follow `05-teams.md`: teams list with per-team month burn, team detail with per-member grants and usage bars.
+1. Fleet dashboard: same anatomy as the member dashboard, aggregated across all members, plus a per-member ranked table with member names and emails (falling back to id only when no member record exists) and tokens, est. cost, requests, share of total. Every clickable row link is keyboard accessible.
+1. Teams views follow `05-teams.md`: teams list with per-team month burn in tokens and estimated cost, team detail with per-member grants, usage, and the editable team policy.
 2. Per-member drill-down: private policy, team memberships with each team's pool state, current usage per dimension, and the member's request history — read-only except private policy editing.
-3. Pool status: upstream key states, sticky session counts, upstream quota meters, as in `../core/05-admin-api.md`.
+3. Pool status: upstream key states, sticky session counts, and upstream quota meters from the account core's last-known pool runtime registry (`../core/06-account-service.md`), as in `06-key-pool.md`.
 4. Quota editing happens on the per-member view, with current usage shown next to the input.
 
 ## Data freshness
