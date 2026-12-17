@@ -112,4 +112,13 @@ impl KeyPoolStore for InMemoryStorage {
         state.upstream_keys.insert(id.clone(), updated);
         Ok(())
     }
+
+    async fn delete_upstream_key(&self, id: &KeyId) -> Result<(), StorageError> {
+        let mut state = self.write()?;
+        state
+            .upstream_keys
+            .remove(id)
+            .ok_or(StorageError::NotFound)?;
+        Ok(())
+    }
 }

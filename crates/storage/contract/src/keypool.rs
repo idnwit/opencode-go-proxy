@@ -183,4 +183,11 @@ pub trait KeyPoolStore {
         id: &KeyId,
         observed_at_unix: u64,
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
+    /// Deletes one upstream key record by id.
+    ///
+    /// The absent key fails with [`StorageError::NotFound`].
+    fn delete_upstream_key(
+        &self,
+        id: &KeyId,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
 }

@@ -116,6 +116,23 @@ where
         tokens::revoke(self.storage(), identity.user_id(), token).await
     }
 
+    /// Regenerates one active downstream token owned by the member, returning
+    /// the replacement plaintext once.
+    pub async fn regenerate_token(
+        &self,
+        identity: &ConsoleIdentity,
+        token: &DownstreamKeyId,
+    ) -> Result<TokenCreation, ConsoleError> {
+        tokens::regenerate(
+            self.storage(),
+            identity.user_id(),
+            token,
+            &self.randomness,
+            self.now_unix(),
+        )
+        .await
+    }
+
     /// Revokes one token of any member; admin only.
     ///
     /// `docs/specs/console/03-member-tokens.md` self-service rule 2: admins
@@ -420,6 +437,26 @@ where
         self.pool
             .set_free_models_enabled(key, enabled)
             .map_err(|_| ConsoleError::Backend)
+    }
+
+    /// Deletes one upstream key from storage and the live pool; admin only.
+    pub async fn delete_pool_key(
+        &self,
+        identity: &ConsoleIdentity,
+        key: &ocp_kernel_keypool::KeyId,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        self.storage()
+            .delete_upstream_key(key)
+            .await
+            .map_err(|error| match error {
+                ocp_storage_contract::StorageError::NotFound => ConsoleError::NotFound,
+                _ => ConsoleError::Backend,
+            })?;
+        match self.pool.remove_key(key) {
+            Ok(()) | Err(ocp_kernel_keypool::KeyPoolError::UnknownKey) => Ok(()),
+            Err(_) => Err(ConsoleError::Backend),
+        }
     }
 
     /// Reads the live provider catalog for model choices in policy editors.

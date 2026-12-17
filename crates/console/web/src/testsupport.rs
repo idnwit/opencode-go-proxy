@@ -124,8 +124,11 @@ fn harness_mode_storage(
     dev_auth: bool,
     storage: InMemoryStorage,
 ) -> axum::Router {
-    let randomness: RandomnessSource = Box::new(|| {
-        let mut state = 7u64;
+    let counter = std::sync::Arc::new(StdMutex::new(0u8));
+    let randomness: RandomnessSource = Box::new(move || {
+        let mut guard = counter.lock().expect("test lock");
+        *guard = guard.wrapping_add(1);
+        let mut state = u64::from(*guard) | 1;
         std::array::from_fn(|_| {
             state ^= state << 13;
             state ^= state >> 7;
@@ -264,6 +267,13 @@ impl PoolRuntime for FakePoolRuntime {
             0,
             UpstreamMeters::new(None, None, None),
         ));
+        Ok(())
+    }
+    fn remove_key(&self, key: &KeyId) -> Result<(), KeyPoolError> {
+        self.statuses
+            .lock()
+            .expect("spy lock")
+            .retain(|status| status.key_id() != key);
         Ok(())
     }
     fn update_meters(&self, _key: &KeyId, _meters: UpstreamMeters) {}

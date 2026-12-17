@@ -128,6 +128,40 @@ impl AccountStore for InMemoryStorage {
         Ok(())
     }
 
+    async fn replace_token(
+        &self,
+        old_id: &DownstreamKeyId,
+        new_token: &DownstreamToken,
+    ) -> Result<(), StorageError> {
+        let mut state = self.write()?;
+        let existing = state.tokens.get(old_id).ok_or(StorageError::NotFound)?;
+        if existing.status() != TokenStatus::Active {
+            return Err(StorageError::Conflict);
+        }
+        if state.tokens.contains_key(new_token.id())
+            || state.token_hashes.contains_key(new_token.hash())
+        {
+            return Err(StorageError::Conflict);
+        }
+        let revoked = DownstreamToken::new(
+            existing.id().clone(),
+            existing.owner().clone(),
+            existing.name().clone(),
+            *existing.hash(),
+            TokenStatus::Revoked,
+            existing.created_at_unix(),
+            existing.last_used_at_unix(),
+        );
+        state.tokens.insert(old_id.clone(), revoked);
+        state
+            .token_hashes
+            .insert(*new_token.hash(), new_token.id().clone());
+        state
+            .tokens
+            .insert(new_token.id().clone(), rebuild::token(new_token));
+        Ok(())
+    }
+
     async fn list_tokens(&self, owner: &UserId) -> Result<Vec<DownstreamToken>, StorageError> {
         let state = self.read()?;
         Ok(state

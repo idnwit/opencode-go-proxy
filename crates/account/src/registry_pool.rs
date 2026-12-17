@@ -91,6 +91,10 @@ impl PoolRuntime for RegistryPoolInspector {
         Ok(())
     }
 
+    fn remove_key(&self, _key: &KeyId) -> Result<(), KeyPoolError> {
+        Ok(())
+    }
+
     fn update_meters(&self, _key: &KeyId, _meters: UpstreamMeters) {
         // The console service never polls upstream; meters arrive through
         // sync reports, so polled-meter pushes have no live pool to reach.

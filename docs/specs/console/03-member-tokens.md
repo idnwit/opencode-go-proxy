@@ -25,8 +25,9 @@ stateDiagram-v2
 1. Creation returns the plaintext exactly once in a dedicated reveal view with a copy action and a warning that it cannot be shown again.
 2. The token list shows: name, masked prefix (`ocp_…` plus last 4 characters), creation date, last-used date or `Never`, status.
 3. Revocation is immediate for new requests; in-flight streams finish.
-4. Revoked tokens remain visible in the list for 30 days, then are hidden. `TBD: hide or purge?`
-5. Tokens have no expiry and no scopes in the first milestone: every active token has full inference access for its owner.
+4. Regeneration atomically revokes an active token and mints a replacement with the same name, returning the new plaintext once in the reveal view (self-service only; revoked tokens cannot be regenerated).
+5. Revoked tokens remain visible in the list for 30 days, then are hidden. `TBD: hide or purge?`
+6. Tokens have no expiry and no scopes in the first milestone: every active token has full inference access for its owner.
 
 ## Self-service rules
 

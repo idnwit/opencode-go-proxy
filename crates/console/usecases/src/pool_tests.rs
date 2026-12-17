@@ -83,6 +83,7 @@ impl UpstreamClient for SpyUpstream {
 struct FakePool {
     statuses: Vec<KeyStatus>,
     added: Arc<Mutex<Vec<KeyId>>>,
+    removed: Arc<Mutex<Vec<KeyId>>>,
     enabled: Arc<Mutex<Vec<(KeyId, bool)>>>,
     free_models: Arc<Mutex<Vec<(KeyId, bool)>>>,
     last_known: bool,
@@ -94,12 +95,14 @@ type EnabledSpy = Arc<Mutex<Vec<(KeyId, bool)>>>;
 impl FakePool {
     fn new(statuses: Vec<KeyStatus>) -> (Self, AddedSpy, EnabledSpy) {
         let added = Arc::new(Mutex::new(Vec::new()));
+        let removed = Arc::new(Mutex::new(Vec::new()));
         let enabled = Arc::new(Mutex::new(Vec::new()));
         let free_models = Arc::new(Mutex::new(Vec::new()));
         (
             Self {
                 statuses,
                 added: Arc::clone(&added),
+                removed,
                 enabled: Arc::clone(&enabled),
                 free_models,
                 last_known: false,
@@ -135,6 +138,10 @@ impl PoolRuntime for FakePool {
     }
     fn add_key(&self, key: &KeyId) -> Result<(), KeyPoolError> {
         self.added.lock().expect("spy lock").push(key.clone());
+        Ok(())
+    }
+    fn remove_key(&self, key: &KeyId) -> Result<(), KeyPoolError> {
+        self.removed.lock().expect("spy lock").push(key.clone());
         Ok(())
     }
     fn update_meters(&self, _key: &KeyId, _meters: UpstreamMeters) {}
@@ -536,5 +543,40 @@ async fn pool_operations_require_admin() {
             Err(crate::ConsoleError::Forbidden)
         ),
         "case=free-models toggle forbidden"
+    );
+    assert!(
+        matches!(
+            usecases.delete_pool_key(&member(), &KeyId::new("k1")).await,
+            Err(crate::ConsoleError::Forbidden)
+        ),
+        "case=delete forbidden"
+    );
+}
+
+#[tokio::test]
+async fn delete_pool_key_removes_from_storage_and_runtime() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "k1", KEY_A).await;
+    let (upstream, _) = SpyUpstream::metered(false);
+    let (pool, _, _) = FakePool::new(vec![]);
+    let removed = Arc::clone(&pool.removed);
+    let usecases = harness(storage, upstream, Box::new(pool));
+
+    usecases
+        .delete_pool_key(&admin(), &KeyId::new("k1"))
+        .await
+        .expect("delete key");
+    let keys = usecases.storage().list_upstream_keys().await.expect("list");
+    assert!(keys.is_empty(), "case=removed from storage");
+    assert_eq!(
+        removed.lock().expect("spy").as_slice(),
+        &[KeyId::new("k1")],
+        "case=runtime propagation"
+    );
+
+    let missing = usecases.delete_pool_key(&admin(), &KeyId::new("k1")).await;
+    assert!(
+        matches!(missing, Err(crate::ConsoleError::NotFound)),
+        "case=missing key 404s"
     );
 }

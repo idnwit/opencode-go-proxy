@@ -54,6 +54,9 @@ impl PoolRuntime for KernelPoolRuntime {
     fn add_key(&self, key: &KeyId) -> Result<(), KeyPoolError> {
         self.pool.lock().expect("test lock").add_key(key.clone())
     }
+    fn remove_key(&self, key: &KeyId) -> Result<(), KeyPoolError> {
+        self.pool.lock().expect("test lock").remove_key(key)
+    }
     fn update_meters(&self, key: &KeyId, meters: UpstreamMeters) {
         self.pool
             .lock()
@@ -289,6 +292,9 @@ impl PoolRuntime for DivergedPoolRuntime {
         Err(KeyPoolError::UnknownKey)
     }
     fn add_key(&self, _key: &KeyId) -> Result<(), KeyPoolError> {
+        Err(KeyPoolError::UnknownKey)
+    }
+    fn remove_key(&self, _key: &KeyId) -> Result<(), KeyPoolError> {
         Err(KeyPoolError::UnknownKey)
     }
     fn update_meters(&self, _key: &KeyId, _meters: UpstreamMeters) {}

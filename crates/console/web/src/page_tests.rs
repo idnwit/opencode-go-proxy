@@ -198,6 +198,64 @@ async fn token_revocation_roundtrip() {
 }
 
 #[tokio::test]
+async fn token_regeneration_roundtrip_opens_reveal_modal_and_refreshes_table() {
+    let router = harness(VerdictKind::Member);
+    router
+        .clone()
+        .oneshot(authed_post("/tokens", "name=ci-bot"))
+        .await
+        .expect("response");
+    let list = router
+        .clone()
+        .oneshot(authed("/tokens"))
+        .await
+        .expect("response");
+    let body = body_string(list).await;
+    let id_start = body.find("hx-post=\"/tokens/").expect("regen link") + 17;
+    let id_end = body[id_start..].find("/regenerate\"").expect("id end") + id_start;
+    let id = body[id_start..id_end].to_owned();
+
+    let response = router
+        .clone()
+        .oneshot(htmx_post(&format!("/tokens/{id}/regenerate"), ""))
+        .await
+        .expect("response");
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "case=regenerate succeeds"
+    );
+    let regen_body = body_string(response).await;
+    assert_no_hydration_artifacts(&regen_body, "token regenerate response");
+    assert!(
+        regen_body.contains("token-created-title"),
+        "case=reveal modal returned: {regen_body}"
+    );
+    assert!(
+        regen_body.contains("hx-swap-oob=\"outerHTML\""),
+        "case=oob table refresh returned"
+    );
+    assert!(
+        regen_body.contains("1 active · 2 total"),
+        "case=old token revoked and new token active in refreshed panel: {regen_body}"
+    );
+    assert!(
+        regen_body.contains("revoked"),
+        "case=old token shows revoked"
+    );
+
+    let conflict = router
+        .oneshot(htmx_post(&format!("/tokens/{id}/regenerate"), ""))
+        .await
+        .expect("response");
+    assert_eq!(
+        conflict.status(),
+        StatusCode::CONFLICT,
+        "case=regenerating already-revoked token conflicts"
+    );
+}
+
+#[tokio::test]
 async fn requests_page_renders_rows_and_histogram() {
     let router = harness(VerdictKind::Member);
     let response = router.oneshot(authed("/requests")).await.expect("response");

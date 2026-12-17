@@ -200,6 +200,59 @@ async fn token_lifecycle_create_list_revoke() {
 }
 
 #[tokio::test]
+async fn token_regeneration_replaces_active_and_rejects_revoked_or_foreign() {
+    let service = harness();
+    let identity = member_identity();
+    let created = service
+        .create_token(&identity, TokenName::new("laptop").expect("name"))
+        .await
+        .expect("create");
+    let old_id = created.metadata().id().clone();
+
+    let foreign = ConsoleIdentity::new(UserId::new("user-2"), Role::Member, "s".to_owned());
+    assert!(
+        matches!(
+            service.regenerate_token(&foreign, &old_id).await,
+            Err(ConsoleError::NotFound)
+        ),
+        "case=foreign member cannot regenerate"
+    );
+
+    let regenerated = service
+        .regenerate_token(&identity, &old_id)
+        .await
+        .expect("regenerate");
+    assert_ne!(regenerated.metadata().id(), &old_id, "case=new id");
+    assert_eq!(
+        regenerated.metadata().name().as_str(),
+        "laptop",
+        "case=same name"
+    );
+    assert_ne!(
+        regenerated.plaintext().expose(),
+        created.plaintext().expose(),
+        "case=new plaintext"
+    );
+
+    let rows = service.list_tokens(&identity).await.expect("list");
+    let old_row = rows.iter().find(|r| r.id == old_id).expect("old row");
+    let new_row = rows
+        .iter()
+        .find(|r| r.id == *regenerated.metadata().id())
+        .expect("new row");
+    assert!(!old_row.active, "case=old token revoked");
+    assert!(new_row.active, "case=new token active");
+
+    assert!(
+        matches!(
+            service.regenerate_token(&identity, &old_id).await,
+            Err(ConsoleError::Conflict)
+        ),
+        "case=already revoked conflicts"
+    );
+}
+
+#[tokio::test]
 async fn token_creation_enforces_active_bound() {
     let service = harness();
     let identity = member_identity();

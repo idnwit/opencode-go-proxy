@@ -224,3 +224,68 @@ fn list_members_returns_all_in_deterministic_id_order() {
     let ids: Vec<&str> = members.iter().map(|m| m.id().as_str()).collect();
     assert_eq!(ids, vec!["alice", "bob", "carol"], "sorted by member id");
 }
+
+#[test]
+fn replace_token_atomically_revokes_old_and_inserts_new() {
+    let storage = InMemoryStorage::new();
+    let owner = UserId::new("alice");
+    block_on(storage.upsert_member(&member("alice"))).expect("upsert member");
+
+    let old_tok = token("tok-1", &owner, &secret('a'));
+    let new_tok = token("tok-2", &owner, &secret('b'));
+    block_on(storage.create_token(&old_tok)).expect("seed old");
+
+    block_on(storage.replace_token(old_tok.id(), &new_tok)).expect("replace succeeds");
+
+    let old_found = block_on(storage.find_token(old_tok.hash()))
+        .expect("find old")
+        .expect("old metadata still visible");
+    assert_eq!(old_found.1.status(), TokenStatus::Revoked);
+
+    let new_found = block_on(storage.find_token(new_tok.hash()))
+        .expect("find new")
+        .expect("new token present");
+    assert_eq!(new_found.1.id().as_str(), "tok-2");
+    assert_eq!(new_found.1.status(), TokenStatus::Active);
+}
+
+#[test]
+fn replace_token_rejects_already_revoked_missing_and_colliding_without_mutation() {
+    let storage = InMemoryStorage::new();
+    let owner = UserId::new("alice");
+    block_on(storage.upsert_member(&member("alice"))).expect("upsert member");
+
+    let missing_new = token("tok-new", &owner, &secret('z'));
+    let missing_err = block_on(storage.replace_token(
+        &ocp_kernel_accounts::DownstreamKeyId::new("ghost"),
+        &missing_new,
+    ))
+    .expect_err("missing old token fails");
+    assert_eq!(missing_err, ocp_storage_contract::StorageError::NotFound);
+
+    let active = token("tok-active", &owner, &secret('a'));
+    let other = token("tok-other", &owner, &secret('b'));
+    block_on(storage.create_token(&active)).expect("seed active");
+    block_on(storage.create_token(&other)).expect("seed other");
+
+    let colliding = token("tok-other", &owner, &secret('c'));
+    let collision_err = block_on(storage.replace_token(active.id(), &colliding))
+        .expect_err("colliding new token conflicts");
+    assert_eq!(collision_err, ocp_storage_contract::StorageError::Conflict);
+    let still_active = block_on(storage.find_token(active.hash()))
+        .expect("find active")
+        .expect("active still exists");
+    assert_eq!(still_active.1.status(), TokenStatus::Active);
+
+    block_on(storage.revoke_token(active.id())).expect("revoke active");
+    let fresh = token("tok-fresh", &owner, &secret('d'));
+    let revoked_err = block_on(storage.replace_token(active.id(), &fresh))
+        .expect_err("already revoked conflicts");
+    assert_eq!(revoked_err, ocp_storage_contract::StorageError::Conflict);
+    assert!(
+        block_on(storage.find_token(fresh.hash()))
+            .expect("find fresh")
+            .is_none(),
+        "rejected replacement must not insert new token"
+    );
+}

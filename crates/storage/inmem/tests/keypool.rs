@@ -352,3 +352,24 @@ fn upsert_carries_disable_cause() {
         "case=upsert-cause"
     );
 }
+
+#[test]
+fn delete_upstream_key_removes_existing_and_returns_not_found_when_missing() {
+    use ocp_storage_contract::KeyPoolStore;
+
+    let storage = InMemoryStorage::new();
+    block_on(storage.upsert_upstream_key(&key("alpha", true))).expect("upsert alpha");
+    block_on(storage.upsert_upstream_key(&key("beta", true))).expect("upsert beta");
+
+    block_on(storage.delete_upstream_key(&KeyId::new("alpha"))).expect("delete alpha");
+
+    let keys = block_on(storage.list_upstream_keys()).expect("list");
+    let ids: Vec<&str> = keys.iter().map(|k| k.id().as_str()).collect();
+    assert_eq!(ids, vec!["beta"], "case=deleted-alpha-only");
+
+    let missing = block_on(storage.delete_upstream_key(&KeyId::new("alpha")));
+    assert!(
+        matches!(missing, Err(StorageError::NotFound)),
+        "case=delete-missing"
+    );
+}

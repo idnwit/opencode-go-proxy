@@ -444,3 +444,31 @@ fn oversized_non_streaming_body_still_forwards_byte_identical() {
         "over-cap bodies are not metered but must forward"
     );
 }
+
+#[test]
+fn top_level_usage_cost_is_observed_when_opencode_cost_is_absent() {
+    let body = br#"{"id":"chatcmpl-1","object":"chat.completion","model":"beam-contributor","usage":{"prompt_tokens":51,"completion_tokens":31,"cost":0,"opencode":{"billing_source":"go","list_cost":0.0042,"allowance":0,"tokens":{"input":51,"output":31}}}}"#;
+    let mut metering = EgressMetering::new();
+    let actions = metering.transform(
+        Frame::BodyChunk(BodyChunk::from_bytes(body.to_vec())),
+        &downstream_context(ProtocolFamily::OpenAiChatCompletions),
+    );
+    let (_, emitted) = split_actions(actions);
+    assert_eq!(emitted.len(), 1);
+    let obs = &emitted[0];
+    assert_eq!(obs.cost().map(|c| c.as_decimal_lexeme()), Some("0"));
+}
+
+#[test]
+fn list_cost_is_observed_when_opencode_cost_and_top_level_cost_are_absent() {
+    let body = br#"{"id":"chatcmpl-2","object":"chat.completion","model":"glm-5","usage":{"prompt_tokens":51,"completion_tokens":31,"opencode":{"billing_source":"go","list_cost":0.0042,"allowance":1,"tokens":{"input":51,"output":31}}}}"#;
+    let mut metering = EgressMetering::new();
+    let actions = metering.transform(
+        Frame::BodyChunk(BodyChunk::from_bytes(body.to_vec())),
+        &downstream_context(ProtocolFamily::OpenAiChatCompletions),
+    );
+    let (_, emitted) = split_actions(actions);
+    assert_eq!(emitted.len(), 1);
+    let obs = &emitted[0];
+    assert_eq!(obs.cost().map(|c| c.as_decimal_lexeme()), Some("0.0042"));
+}

@@ -177,6 +177,16 @@ pub trait AccountStore {
         &self,
         id: &DownstreamKeyId,
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
+    /// Atomically revokes `old_id` and stores `new_token`.
+    ///
+    /// Fails with [`StorageError::NotFound`] if `old_id` does not exist, or
+    /// [`StorageError::Conflict`] if `old_id` is already revoked or
+    /// `new_token` collides on id or hash (leaving `old_id` active).
+    fn replace_token(
+        &self,
+        old_id: &DownstreamKeyId,
+        new_token: &DownstreamToken,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
     /// Lists one member's token metadata.
     fn list_tokens(
         &self,

@@ -292,6 +292,10 @@ fn member_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
         )
         .route("/tokens/new", get(handlers::token_form::<B>))
         .route("/tokens/{id}", delete(handlers::revoke_token::<B>))
+        .route(
+            "/tokens/{id}/regenerate",
+            post(handlers::regenerate_token::<B>),
+        )
         .route("/requests", get(handlers::requests_page::<B>))
         .route("/requests/{id}", get(handlers::request_drawer::<B>))
         .route("/admin/usage", get(handlers::admin_usage::<B>))
@@ -345,6 +349,10 @@ fn admin_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
             get(handlers_pool::add_key_form::<B>),
         )
         .route("/admin/pool/keys", post(handlers_pool::add_key::<B>))
+        .route(
+            "/admin/pool/keys/{id}",
+            delete(handlers_pool::delete_key::<B>),
+        )
         .route(
             "/admin/pool/keys/{id}/disable",
             post(handlers_pool::disable_key::<B>),

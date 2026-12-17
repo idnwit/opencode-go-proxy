@@ -205,6 +205,44 @@ impl AccountStore for SqliteStorage {
         Ok(())
     }
 
+    async fn replace_token(
+        &self,
+        old_id: &DownstreamKeyId,
+        new_token: &DownstreamToken,
+    ) -> Result<(), StorageError> {
+        let mut db = self.db();
+        let mut tx = db.transaction().await.map_err(map_error)?;
+        let existing = TokenRow::filter_by_id(old_id.as_str())
+            .first()
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        let Some(mut row) = existing else {
+            return Err(StorageError::NotFound);
+        };
+        if codec::decode_token_status(&row.status)? != TokenStatus::Active {
+            return Err(StorageError::Conflict);
+        }
+        row.update()
+            .status(codec::encode_token_status(TokenStatus::Revoked))
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        TokenRow::create()
+            .id(new_token.id().as_str())
+            .owner_id(new_token.owner().as_str())
+            .name(new_token.name().as_str())
+            .hash(codec::encode_hash(new_token.hash()))
+            .status(codec::encode_token_status(new_token.status()))
+            .created_at_unix(new_token.created_at_unix())
+            .last_used_at_unix(new_token.last_used_at_unix())
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        tx.commit().await.map_err(map_error)?;
+        Ok(())
+    }
+
     async fn list_tokens(&self, owner: &UserId) -> Result<Vec<DownstreamToken>, StorageError> {
         let mut db = self.db();
         let mut rows = TokenRow::filter_by_owner_id(owner.as_str())

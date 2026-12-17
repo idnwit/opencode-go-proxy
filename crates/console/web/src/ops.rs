@@ -64,6 +64,13 @@ pub trait ConsoleOperations: Send + Sync + 'static {
         token: DownstreamKeyId,
     ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
 
+    /// Regenerates one active owned token, returning replacement plaintext once.
+    fn regenerate_token(
+        &self,
+        identity: ConsoleIdentity,
+        token: DownstreamKeyId,
+    ) -> impl Future<Output = Result<TokenCreation, ConsoleError>> + Send;
+
     /// Revokes one token of any member; admin only.
     fn admin_revoke_token(
         &self,
@@ -189,6 +196,13 @@ pub trait ConsoleOperations: Send + Sync + 'static {
         identity: ConsoleIdentity,
         key: KeyId,
         enabled: bool,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+
+    /// Deletes one upstream key from the pool; admin only.
+    fn delete_pool_key(
+        &self,
+        identity: ConsoleIdentity,
+        key: KeyId,
     ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
 
     /// Reads the injected clock in unix seconds.
