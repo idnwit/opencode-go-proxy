@@ -247,6 +247,41 @@ pub(crate) async fn enable_free_models<B: ConsoleOperations>(
     set_free_models_enabled(&state, &headers, &uri, id, true).await
 }
 
+/// Applies request-body tracing enablement and returns the refreshed live fragment.
+async fn set_trace_enabled<B: ConsoleOperations>(
+    state: &Shared<B>,
+    headers: &HeaderMap,
+    uri: &Uri,
+    id: String,
+    enabled: bool,
+) -> Result<Response, Response> {
+    let identity = authenticate(state, headers, uri).await?;
+    require_admin(&identity)?;
+    let result = state
+        .ops
+        .set_pool_key_trace_enabled(identity_clone(&identity), KeyId::new(id), enabled)
+        .await;
+    render_pool_mutation(state, &identity, result).await
+}
+
+pub(crate) async fn disable_trace<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(id): Path<String>,
+) -> Result<Response, Response> {
+    set_trace_enabled(&state, &headers, &uri, id, false).await
+}
+
+pub(crate) async fn enable_trace<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(id): Path<String>,
+) -> Result<Response, Response> {
+    set_trace_enabled(&state, &headers, &uri, id, true).await
+}
+
 pub(crate) async fn delete_key<B: ConsoleOperations>(
     State(state): State<Shared<B>>,
     headers: HeaderMap,

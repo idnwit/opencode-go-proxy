@@ -6,10 +6,12 @@
 
 use std::collections::BTreeMap;
 
-use ocp_kernel_metering::{UsageRecord, UsageStatus};
+use ocp_kernel_metering::UsageStatus;
 use ocp_pipeline_core::ProtocolFamily;
 
-/// One request-history row; every field is record metadata.
+use crate::live_requests::LiveRequest;
+
+/// One request-history row; every field is record metadata (plus optional traced request body).
 #[derive(Clone)]
 pub struct RequestRow {
     /// Usage record id.
@@ -18,6 +20,8 @@ pub struct RequestRow {
     pub timestamp_ms: u64,
     /// Completion state.
     pub status: UsageStatus,
+    /// Upstream provider id.
+    pub provider: String,
     /// Requested model when observed.
     pub model: Option<String>,
     /// Protocol family.
@@ -30,39 +34,58 @@ pub struct RequestRow {
     pub reasoning_tokens: Option<u64>,
     /// Cache-read tokens when observed.
     pub cache_read_tokens: Option<u64>,
+    /// Cache-write tokens when observed.
+    pub cache_write_tokens: Option<u64>,
     /// Cost estimate in micro-USD when reported.
     pub cost_micro_usd: Option<u64>,
+    /// Billing source tag when reported.
+    pub billing_source: Option<String>,
     /// Total latency in ms.
     pub latency_ms: u64,
     /// Time to first byte in ms when observed.
     pub first_byte_ms: Option<u64>,
+    /// Tokens per second during generation when observed.
+    pub tps: Option<f64>,
     /// Downstream key id for token-name joins.
     pub downstream_key_id: String,
     /// Token name joined from the member's token list.
     pub token_name: Option<String>,
     /// Opaque upstream session id (never key material).
     pub session_id: String,
+    /// Captured request body when tracing is enabled.
+    pub request_body: Option<String>,
 }
 
 impl RequestRow {
-    /// Builds a row from one usage record.
-    pub(crate) fn from_record(record: &UsageRecord, token_name: Option<String>) -> Self {
+    /// Builds a row from one live request entry.
+    pub(crate) fn from_live(entry: &LiveRequest, token_name: Option<String>) -> Self {
+        let tps = match (entry.first_byte_ms, entry.output_tokens) {
+            (Some(fb), Some(out)) if entry.total_ms > fb => {
+                Some((out as f64) * 1_000.0 / ((entry.total_ms - fb) as f64))
+            }
+            _ => None,
+        };
         Self {
-            id: record.id().as_str().to_owned(),
-            timestamp_ms: record.timestamp_unix_ms(),
-            status: record.status(),
-            model: record.model().map(str::to_owned),
-            protocol: record.protocol(),
-            input_tokens: record.input_tokens(),
-            output_tokens: record.output_tokens(),
-            reasoning_tokens: record.reasoning_tokens(),
-            cache_read_tokens: record.cache_read_tokens(),
-            cost_micro_usd: record.cost().map(|cost| cost.value()),
-            latency_ms: record.total_ms(),
-            first_byte_ms: record.first_byte_ms(),
-            downstream_key_id: record.attribution().downstream_key_id().as_str().to_owned(),
+            id: entry.id.clone(),
+            timestamp_ms: entry.timestamp_unix_ms,
+            status: entry.status,
+            provider: entry.provider.clone(),
+            model: entry.model.clone(),
+            protocol: entry.protocol,
+            input_tokens: entry.input_tokens,
+            output_tokens: entry.output_tokens,
+            reasoning_tokens: entry.reasoning_tokens,
+            cache_read_tokens: entry.cache_read_tokens,
+            cache_write_tokens: entry.cache_write_tokens,
+            cost_micro_usd: entry.cost_micro_usd,
+            billing_source: entry.billing_source.clone(),
+            latency_ms: entry.total_ms,
+            first_byte_ms: entry.first_byte_ms,
+            tps,
+            downstream_key_id: entry.downstream_key_id.as_str().to_owned(),
             token_name,
-            session_id: record.attribution().session_id().as_str().to_owned(),
+            session_id: entry.session_id.clone(),
+            request_body: entry.request_body.clone(),
         }
     }
 
@@ -191,18 +214,23 @@ mod tests {
             id: id.to_owned(),
             timestamp_ms: ts,
             status: UsageStatus::Completed,
+            provider: "opencode-go".to_owned(),
             model: Some("kimi-k3".to_owned()),
             protocol: ProtocolFamily::AnthropicMessages,
             input_tokens: Some(1),
             output_tokens: Some(1),
             reasoning_tokens: None,
             cache_read_tokens: None,
+            cache_write_tokens: None,
             cost_micro_usd: None,
+            billing_source: None,
             latency_ms: 10,
             first_byte_ms: None,
+            tps: None,
             downstream_key_id: "key1".to_owned(),
             token_name: None,
             session_id: "ses".to_owned(),
+            request_body: None,
         }
     }
 

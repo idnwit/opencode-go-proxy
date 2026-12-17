@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use ocp_console_usecases::{ConsoleError, ConsoleIdentity, ConsoleUseCases};
 use ocp_internal_api::{
-    PoolSyncRequest, PoolSyncResponse, UsageReportRequest, UsageReportResponse, ValidateRequest,
-    ValidateResponse,
+    PoolSyncRequest, PoolSyncResponse, UsageReportRequest, UsageReportResponse, UsageRollupRequest,
+    UsageRollupResponse, ValidateRequest, ValidateResponse,
 };
 use ocp_kernel_accounts::UserId;
 use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
@@ -19,6 +19,7 @@ use crate::null_upstream::NullUpstream;
 use crate::proxy::ClockSource;
 use crate::registry_pool::RegistryPoolInspector;
 use crate::report::ReportDedupe;
+use crate::ring_buffer::RequestRingBuffer;
 use crate::sync::RuntimeRegistry;
 use crate::{report, sync, validate};
 
@@ -42,6 +43,8 @@ where
     pub usecases: Arc<ConsoleUseCases<S, NullUpstream>>,
     /// The bounded usage-report dedupe window.
     pub dedupe: ReportDedupe,
+    /// Bounded in-memory ring buffer for live request observability.
+    pub ring_buffer: Arc<RequestRingBuffer>,
     /// Last-known runtime pool state from sync reports.
     pub registry: RuntimeRegistry,
     /// The injected clock in unix seconds.
@@ -81,10 +84,24 @@ where
             storage,
             usecases,
             dedupe: ReportDedupe::new(),
+            ring_buffer: Arc::new(RequestRingBuffer::new()),
             registry,
             clock,
             bootstrap_admin_emails: Vec::new(),
         }
+    }
+
+    /// Returns the shared live-request ring buffer.
+    pub fn ring_buffer(&self) -> &Arc<RequestRingBuffer> {
+        &self.ring_buffer
+    }
+
+    /// Ingests one pre-aggregated usage rollup batch idempotently.
+    pub async fn rollup(
+        &self,
+        request: UsageRollupRequest,
+    ) -> Result<UsageRollupResponse, AccountError> {
+        report::rollup(&self.storage, &request).await
     }
 
     /// Sets the bootstrap admin emails consulted at member provisioning.
@@ -94,6 +111,17 @@ where
     /// input derives only from configuration and verified session claims.
     pub fn with_bootstrap_admins(mut self, emails: Vec<String>) -> Self {
         self.bootstrap_admin_emails = emails;
+        self
+    }
+
+    /// Attaches a live-request ring buffer log to the console use-case service.
+    pub fn with_live_requests(
+        mut self,
+        log: Arc<dyn ocp_console_usecases::LiveRequestLog>,
+    ) -> Self {
+        if let Some(usecases) = Arc::get_mut(&mut self.usecases) {
+            usecases.set_live_requests(log);
+        }
         self
     }
 }
@@ -117,7 +145,7 @@ pub async fn report_record<S>(
 where
     S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Clone + Send + Sync + 'static,
 {
-    report::report(&core.storage, &core.dedupe, request.record()).await
+    report::report(&core.dedupe, &core.ring_buffer, request.record()).await
 }
 
 /// Shared pool-sync operation helper for [`crate::AccountOperations`] implementations.

@@ -326,3 +326,348 @@ async fn aggregation_sums_saturate_at_u64_max() {
     assert_eq!(row.cost_micro_usd(), u64::MAX, "case=saturating_cost");
     assert_eq!(row.allowance(), u64::MAX, "case=saturating_allowance");
 }
+
+#[tokio::test]
+async fn upsert_usage_rollups_accumulates_idempotently_and_queries_groups() {
+    use ocp_kernel_accounts::{DownstreamKeyId, UserId};
+    use ocp_storage_contract::UsageRollupDelta;
+
+    const DAY_MS: u64 = 86_400_000;
+    let storage = util::storage().await;
+    let d1 = UsageRollupDelta::new(
+        "1970-01-01".to_owned(),
+        UserId::new("alice"),
+        DownstreamKeyId::new("dk-1"),
+        Some("claude-3-5".to_owned()),
+        ProtocolFamily::AnthropicMessages,
+        3,
+        100,
+        50,
+        10,
+        20,
+        5,
+        500,
+        2,
+    );
+    let d2 = UsageRollupDelta::new(
+        "1970-01-01".to_owned(),
+        UserId::new("alice"),
+        DownstreamKeyId::new("dk-1"),
+        Some("claude-3-5".to_owned()),
+        ProtocolFamily::AnthropicMessages,
+        2,
+        40,
+        20,
+        0,
+        5,
+        0,
+        200,
+        1,
+    );
+    let d3 = UsageRollupDelta::new(
+        "1970-01-02".to_owned(),
+        UserId::new("alice"),
+        DownstreamKeyId::new("dk-2"),
+        None,
+        ProtocolFamily::OpenAiResponses,
+        1,
+        10,
+        5,
+        0,
+        0,
+        0,
+        50,
+        0,
+    );
+
+    assert!(
+        storage
+            .upsert_usage_rollups("batch-1", &[d1.clone(), d3])
+            .await
+            .expect("batch-1")
+    );
+    assert!(
+        !storage
+            .upsert_usage_rollups("batch-1", &[d1])
+            .await
+            .expect("batch-1 duplicate"),
+        "duplicate batch_id must return Ok(false)"
+    );
+    assert!(
+        storage
+            .upsert_usage_rollups("batch-2", &[d2])
+            .await
+            .expect("batch-2")
+    );
+
+    let by_key = storage
+        .query_usage(&query(
+            Some("alice"),
+            0,
+            3 * DAY_MS,
+            UsageGroup::DownstreamKey,
+        ))
+        .await
+        .expect("query by key");
+    assert_eq!(by_key.len(), 2);
+    let dk1 = by_key.iter().find(|r| r.group() == "dk-1").unwrap();
+    assert_eq!(dk1.requests(), 5);
+    assert_eq!(dk1.input_tokens(), 140);
+    assert_eq!(dk1.output_tokens(), 70);
+    assert_eq!(dk1.cache_read_tokens(), 25);
+    assert_eq!(dk1.cost_micro_usd(), 700);
+    assert_eq!(dk1.allowance(), 3);
+
+    let by_day_model = storage
+        .query_usage(&query(None, 0, 2 * DAY_MS, UsageGroup::DayModel))
+        .await
+        .expect("query by day-model");
+    assert_eq!(by_day_model.len(), 2);
+    assert!(
+        by_day_model
+            .iter()
+            .any(|r| r.group() == "1970-01-01|claude-3-5")
+    );
+    assert!(by_day_model.iter().any(|r| r.group() == "1970-01-02|"));
+}
+
+#[tokio::test]
+async fn query_usage_groups_by_provider_and_model_provider() {
+    use ocp_kernel_accounts::{DownstreamKeyId, UserId};
+    use ocp_storage_contract::UsageRollupDelta;
+
+    const DAY_MS: u64 = 86_400_000;
+    let storage = util::storage().await;
+    storage
+        .append_usage(record("r1", "alice", 100, "claude-3-5", 10, 20, 100))
+        .await
+        .expect("ok");
+    let no_model = ocp_kernel_metering::UsageRecord::from_parts(
+        ocp_kernel_metering::UsageRecordId::new("r2"),
+        200,
+        ocp_kernel_metering::Attribution::new(
+            UserId::new("alice"),
+            DownstreamKeyId::new("dk-1"),
+            ocp_kernel_keypool::KeyId::new("uk-1"),
+            ocp_kernel_keypool::SessionId::new("s-1"),
+        ),
+        ProtocolFamily::OpenAiResponses,
+        None,
+        Some(5),
+        Some(5),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        UsageStatus::Completed,
+        None,
+        50,
+    );
+    storage.append_usage(no_model).await.expect("ok");
+
+    let d1 = UsageRollupDelta::new(
+        "1970-01-01".to_owned(),
+        UserId::new("alice"),
+        DownstreamKeyId::new("dk-1"),
+        Some("gpt-4o".to_owned()),
+        ProtocolFamily::OpenAiChatCompletions,
+        2,
+        30,
+        40,
+        0,
+        0,
+        0,
+        300,
+        0,
+    )
+    .with_provider("openai");
+    let d2 = UsageRollupDelta::new(
+        "1970-01-01".to_owned(),
+        UserId::new("alice"),
+        DownstreamKeyId::new("dk-1"),
+        None,
+        ProtocolFamily::OpenAiResponses,
+        1,
+        10,
+        10,
+        0,
+        0,
+        0,
+        0,
+        0,
+    )
+    .with_provider("openai");
+    assert!(
+        storage
+            .upsert_usage_rollups("b-prov", &[d1, d2])
+            .await
+            .expect("rollup")
+    );
+
+    let by_provider = storage
+        .query_usage(&query(None, 0, DAY_MS, UsageGroup::Provider))
+        .await
+        .expect("by provider");
+    assert_eq!(by_provider.len(), 2);
+    let og = by_provider
+        .iter()
+        .find(|r| r.group() == "opencode-go")
+        .expect("opencode-go");
+    assert_eq!(og.requests(), 2);
+    assert_eq!(og.provider(), "opencode-go");
+    let oai = by_provider
+        .iter()
+        .find(|r| r.group() == "openai")
+        .expect("openai");
+    assert_eq!(oai.requests(), 3);
+    assert_eq!(oai.provider(), "openai");
+
+    let by_mp = storage
+        .query_usage(&query(None, 0, DAY_MS, UsageGroup::ModelProvider))
+        .await
+        .expect("by model_provider");
+    let groups: Vec<&str> = by_mp.iter().map(|r| r.group()).collect();
+    assert_eq!(
+        groups,
+        vec![
+            "claude-3-5|opencode-go",
+            "gpt-4o|openai",
+            "—|openai",
+            "—|opencode-go",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn query_usage_accumulates_phase2_ttft_tps_error_and_token_metrics() {
+    use ocp_kernel_accounts::{DownstreamKeyId, UserId};
+    use ocp_kernel_keypool::{KeyId, SessionId};
+    use ocp_kernel_metering::{Attribution, MicroUsd, UsageRecord, UsageRecordId};
+    use ocp_storage_contract::UsageRollupDelta;
+
+    const DAY_MS: u64 = 86_400_000;
+    let storage = util::storage().await;
+
+    let r1 = UsageRecord::from_parts(
+        UsageRecordId::new("r1"),
+        100,
+        Attribution::new(
+            UserId::new("alice"),
+            DownstreamKeyId::new("dk-1"),
+            KeyId::new("uk-1"),
+            SessionId::new("s-1"),
+        ),
+        ProtocolFamily::AnthropicMessages,
+        Some("claude".to_owned()),
+        Some(10),
+        Some(40),
+        Some(12),
+        Some(3),
+        Some(7),
+        Some(MicroUsd::new(500)),
+        None,
+        None,
+        UsageStatus::Completed,
+        Some(100),
+        500,
+    );
+    let r2 = UsageRecord::from_parts(
+        UsageRecordId::new("r2"),
+        200,
+        Attribution::new(
+            UserId::new("alice"),
+            DownstreamKeyId::new("dk-1"),
+            KeyId::new("uk-1"),
+            SessionId::new("s-2"),
+        ),
+        ProtocolFamily::AnthropicMessages,
+        Some("claude".to_owned()),
+        Some(5),
+        Some(15),
+        Some(2),
+        None,
+        Some(1),
+        None,
+        None,
+        None,
+        UsageStatus::Incomplete,
+        None,
+        250,
+    );
+    let r3 = UsageRecord::from_parts(
+        UsageRecordId::new("r3"),
+        300,
+        Attribution::new(
+            UserId::new("alice"),
+            DownstreamKeyId::new("dk-1"),
+            KeyId::new("uk-1"),
+            SessionId::new("s-3"),
+        ),
+        ProtocolFamily::AnthropicMessages,
+        Some("claude".to_owned()),
+        Some(2),
+        Some(0),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        UsageStatus::Failed,
+        Some(50),
+        50,
+    );
+    for rec in [r1, r2, r3] {
+        storage.append_usage(rec).await.expect("append");
+    }
+
+    let delta = UsageRollupDelta::new(
+        "1970-01-01".to_owned(),
+        UserId::new("alice"),
+        DownstreamKeyId::new("dk-1"),
+        Some("claude".to_owned()),
+        ProtocolFamily::AnthropicMessages,
+        4,
+        20,
+        80,
+        5,
+        10,
+        3,
+        1000,
+        1,
+    )
+    .with_incomplete_requests(1)
+    .with_failed_requests(2)
+    .with_first_byte_ms_sum(300)
+    .with_first_byte_count(3)
+    .with_total_ms_sum(1200)
+    .with_gen_ms_sum(900)
+    .with_gen_output_tokens(75)
+    .with_cost_known_requests(4);
+    assert!(
+        storage
+            .upsert_usage_rollups("b-p2", &[delta])
+            .await
+            .expect("rollup")
+    );
+
+    let rows = storage
+        .query_usage(&query(None, 0, DAY_MS, UsageGroup::User))
+        .await
+        .expect("query");
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.requests(), 6);
+    assert_eq!(row.incomplete_requests(), 2);
+    assert_eq!(row.failed_requests(), 3);
+    assert_eq!(row.reasoning_tokens(), 19);
+    assert_eq!(row.cache_write_tokens(), 11);
+    assert_eq!(row.first_byte_ms_sum(), 450);
+    assert_eq!(row.first_byte_count(), 5);
+    assert_eq!(row.total_ms_sum(), 2000);
+    assert_eq!(row.gen_ms_sum(), 1300);
+    assert_eq!(row.gen_output_tokens(), 115);
+    assert_eq!(row.cost_known_requests(), 5);
+}

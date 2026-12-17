@@ -86,6 +86,45 @@ fn token_action(view: &AdminMemberView, token: &TokenRow) -> View {
     }
 }
 
+fn token_trace_cell(view: &AdminMemberView, token: &TokenRow) -> View {
+    if !token.active {
+        return view! { span(class="fe-mono fe-muted") { "—" } };
+    }
+    let (action, label, pressed, aria, btn_class) = if token.trace_enabled {
+        (
+            "disable",
+            "on",
+            "true",
+            format!("Disable trace for token {}", token.name),
+            "fe-btn fe-btn--sm",
+        )
+    } else {
+        (
+            "enable",
+            "off",
+            "false",
+            format!("Enable trace for token {}", token.name),
+            "fe-btn fe-btn--ghost fe-btn--sm",
+        )
+    };
+    let url = format!(
+        "/admin/members/{}/tokens/{}/trace/{action}",
+        view.user_id.as_str(),
+        token.id.as_str()
+    );
+    view! {
+        button(
+            class=btn_class,
+            r#type="button",
+            "hx-post"=url,
+            "hx-target"="main",
+            "hx-swap"="outerHTML",
+            "aria-pressed"=pressed,
+            "aria-label"=aria
+        ) { (label) }
+    }
+}
+
 fn token_rows(view: &AdminMemberView) -> View {
     if view.tokens.is_empty() {
         let empty = view! {
@@ -93,7 +132,7 @@ fn token_rows(view: &AdminMemberView) -> View {
         };
         return view! {
             tr {
-                td(class="fe-table__empty", colspan="4") { (empty) }
+                td(class="fe-table__empty", colspan="5") { (empty) }
             }
         };
     }
@@ -107,17 +146,54 @@ fn token_rows(view: &AdminMemberView) -> View {
         } else {
             view! { StatusPill(tone=PillTone::Dim, label="revoked") }
         };
+        let trace = token_trace_cell(view, token);
         let action = token_action(view, token);
         rows.push(view! {
             tr(class=row_class) {
                 td { (name) }
                 td(class="fe-mono") { (masked) }
                 td { (status) }
+                td { (trace) }
                 td(class="fe-table__actions fe-table__actions--visible") { (action) }
             }
         });
     }
     View::from(rows)
+}
+
+fn member_trace_toggle(view: &AdminMemberView) -> View {
+    let (action, label, pressed, aria, btn_class) = if view.trace_enabled {
+        (
+            "disable",
+            "on",
+            "true",
+            format!("Disable trace for member {}", view.user_id.as_str()),
+            "fe-btn fe-btn--sm",
+        )
+    } else {
+        (
+            "enable",
+            "off",
+            "false",
+            format!("Enable trace for member {}", view.user_id.as_str()),
+            "fe-btn fe-btn--ghost fe-btn--sm",
+        )
+    };
+    let url = format!("/admin/members/{}/trace/{action}", view.user_id.as_str());
+    view! {
+        div(class="fe-row") {
+            span(class="fe-label-text") { "Trace" }
+            button(
+                class=btn_class,
+                r#type="button",
+                "hx-post"=url,
+                "hx-target"="main",
+                "hx-swap"="outerHTML",
+                "aria-pressed"=pressed,
+                "aria-label"=aria
+            ) { (label) }
+        }
+    }
 }
 
 fn detail_header(view: &AdminMemberView) -> View {
@@ -129,6 +205,7 @@ fn detail_header(view: &AdminMemberView) -> View {
         view! { div(class="fe-muted") { (email) } }
     };
     let user_id = view.user_id.as_str().to_owned();
+    let trace_toggle = member_trace_toggle(view);
     view! {
         header(class="fe-pagehead") {
             div {
@@ -144,7 +221,10 @@ fn detail_header(view: &AdminMemberView) -> View {
                 h1(class="fe-pagehead__title") { (display) }
                 (email_view)
             }
-            span(class="fe-panel__meta") { (user_id) }
+            div(class="fe-toolbar") {
+                (trace_toggle)
+                span(class="fe-panel__meta") { (user_id) }
+            }
         }
     }
 }
@@ -385,6 +465,7 @@ fn tokens_section(view: &AdminMemberView) -> View {
                                 th { "Name" }
                                 th { "Prefix" }
                                 th { "Status" }
+                                th { "Trace" }
                                 th(class="num") { "Actions" }
                             }
                         }

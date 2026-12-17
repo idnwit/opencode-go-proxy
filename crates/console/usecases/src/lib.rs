@@ -7,6 +7,7 @@ mod admin_tests;
 mod dashboard;
 #[cfg(test)]
 mod flow_tests;
+mod live_requests;
 mod period;
 mod pool;
 mod pool_meters;
@@ -26,9 +27,12 @@ use std::future::Future;
 
 use ocp_kernel_accounts::{DownstreamToken, PlaintextToken, Role, UserId};
 
-pub use admin::{AdminFleetView, AdminMemberRow, AdminMemberView, FleetMemberRow};
+pub use admin::{
+    AdminFleetView, AdminMemberRow, AdminMemberView, FleetMemberRow, ProviderComparisonRow,
+};
 pub use admin_teams::{AdminTeamRow, AdminTeamView, TeamCandidateRow, TeamMemberRow};
 pub use dashboard::{DashboardView, DaySeriesRow, ModelRow, QuotaSourceRow, QuotaSummary, Totals};
+pub use live_requests::{LiveRequest, LiveRequestLog, NullLiveRequestLog};
 pub use period::Period;
 pub use pool::{
     AdminPoolView, MeterCache, NullPoolRuntime, PoolKeyRow, PoolRuntime, mask_upstream_key,

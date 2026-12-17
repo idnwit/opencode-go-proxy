@@ -16,7 +16,7 @@ use tower::ServiceExt;
 
 use crate::testsupport::{
     NOW, VerdictKind, authed, authed_post, body_string, get, harness, harness_dev,
-    harness_with_storage,
+    harness_with_live, harness_with_storage,
 };
 
 fn htmx_post(path: &str, form: &str) -> Request<axum::body::Body> {
@@ -211,8 +211,8 @@ async fn token_regeneration_roundtrip_opens_reveal_modal_and_refreshes_table() {
         .await
         .expect("response");
     let body = body_string(list).await;
-    let id_start = body.find("hx-post=\"/tokens/").expect("regen link") + 17;
-    let id_end = body[id_start..].find("/regenerate\"").expect("id end") + id_start;
+    let id_end = body.find("/regenerate\"").expect("id end");
+    let id_start = body[..id_end].rfind("/tokens/").expect("regen link") + 8;
     let id = body[id_start..id_end].to_owned();
 
     let response = router
@@ -555,14 +555,40 @@ async fn full_document_starts_with_lowercase_doctype() {
     );
 }
 
+fn live_request(id: &str, user: &str, model: &str) -> ocp_console_usecases::LiveRequest {
+    ocp_console_usecases::LiveRequest {
+        id: id.to_owned(),
+        timestamp_unix_ms: NOW * 1_000,
+        user_id: UserId::new(user),
+        downstream_key_id: DownstreamKeyId::new("k-1"),
+        upstream_key_id: KeyId::new("uk-1"),
+        session_id: "sess-1".to_owned(),
+        provider: "opencode-go".to_owned(),
+        protocol: ProtocolFamily::OpenAiResponses,
+        model: Some(model.to_owned()),
+        input_tokens: Some(1_000),
+        output_tokens: Some(250),
+        reasoning_tokens: Some(40),
+        cache_read_tokens: Some(200),
+        cache_write_tokens: Some(50),
+        cost_micro_usd: Some(4_200),
+        billing_source: Some("subscription".to_owned()),
+        allowance: None,
+        status: UsageStatus::Completed,
+        first_byte_ms: Some(120),
+        total_ms: 1_120,
+        request_body: None,
+    }
+}
+
 #[tokio::test]
 async fn request_drawer_escapes_model_and_strips_hydration_markers() {
-    let (router, storage) = harness_with_storage(VerdictKind::Member);
+    let (router, _storage, live) = harness_with_live(VerdictKind::Member);
     let hostile = "</dd><script>alert(1)</script>";
-    storage
-        .append_usage(usage_record("req-drawer-1", "user-1", hostile))
-        .await
-        .expect("usage store");
+    live.0
+        .lock()
+        .expect("live lock")
+        .push(live_request("req-drawer-1", "user-1", hostile));
     let response = router
         .oneshot(authed("/requests/req-drawer-1"))
         .await
@@ -1192,7 +1218,7 @@ async fn team_detail_edits_policy_renames_uses_member_picker_and_deletes() {
 
 #[tokio::test]
 async fn member_quota_editor_prefills_cost_and_keeps_inline_errors_and_history() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage, live) = harness_with_live(VerdictKind::Admin);
     let user = UserId::new("user-1");
     storage
         .set_private_policy(
@@ -1204,10 +1230,10 @@ async fn member_quota_editor_prefills_cost_and_keeps_inline_errors_and_history()
         )
         .await
         .expect("seed policy");
-    storage
-        .append_usage(usage_record("r1", "user-1", "kimi-k3"))
-        .await
-        .expect("seed usage");
+    live.0
+        .lock()
+        .expect("live lock")
+        .push(live_request("r1", "user-1", "kimi-k3"));
 
     let page = router
         .clone()
@@ -1520,4 +1546,200 @@ async fn responsive_and_focus_styles_are_served_and_gate_modals_are_promoted() {
         body.contains("showModal()") && body.contains("htmx:afterSwap"),
         "case=modal promotion script ships in shell: {body}"
     );
+}
+
+#[tokio::test]
+async fn token_trace_toggle_roundtrip() {
+    let router = harness(VerdictKind::Member);
+    router
+        .clone()
+        .oneshot(authed_post("/tokens", "name=trace-tok"))
+        .await
+        .expect("create token");
+    let list = router
+        .clone()
+        .oneshot(authed("/tokens"))
+        .await
+        .expect("list tokens");
+    let list_body = body_string(list).await;
+    let id_end = list_body
+        .find("/trace/enable\"")
+        .expect("trace enable link");
+    let id_start = list_body[..id_end].rfind("/tokens/").expect("token id") + 8;
+    let id = list_body[id_start..id_end].to_owned();
+
+    let enabled = router
+        .clone()
+        .oneshot(htmx_post(&format!("/tokens/{id}/trace/enable"), ""))
+        .await
+        .expect("enable trace");
+    assert_eq!(enabled.status(), StatusCode::OK, "case=enable trace ok");
+    let body = body_string(enabled).await;
+    assert_no_hydration_artifacts(&body, "token trace enable");
+    assert!(
+        body.contains("id=\"tokens-panel\""),
+        "case=returns tokens panel: {body}"
+    );
+    assert!(
+        body.contains(&format!("/tokens/{id}/trace/disable")),
+        "case=flips to disable: {body}"
+    );
+    assert!(
+        body.contains("aria-pressed=\"true\""),
+        "case=pressed true: {body}"
+    );
+
+    let disabled = router
+        .oneshot(htmx_post(&format!("/tokens/{id}/trace/disable"), ""))
+        .await
+        .expect("disable trace");
+    assert_eq!(disabled.status(), StatusCode::OK, "case=disable trace ok");
+    let body = body_string(disabled).await;
+    assert!(
+        body.contains(&format!("/tokens/{id}/trace/enable")),
+        "case=flips to enable: {body}"
+    );
+}
+
+#[tokio::test]
+async fn admin_member_and_token_trace_toggles() {
+    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let user = UserId::new("user-1");
+    seed_member(&storage, "user-1", "An Nguyen", "an@example.com").await;
+    let token = ocp_kernel_accounts::DownstreamToken::new(
+        DownstreamKeyId::new("tok-trace-1"),
+        user,
+        ocp_kernel_accounts::TokenName::new("laptop").expect("name"),
+        ocp_kernel_accounts::TokenHash::from_bytes([0x11; 32]),
+        ocp_kernel_accounts::TokenStatus::Active,
+        NOW,
+        None,
+    );
+    storage.create_token(&token).await.expect("seed token");
+
+    let member_on = router
+        .clone()
+        .oneshot(htmx_post("/admin/members/user-1/trace/enable", ""))
+        .await
+        .expect("enable member trace");
+    assert_eq!(member_on.status(), StatusCode::OK, "case=member trace on");
+    let body = body_string(member_on).await;
+    assert!(
+        body.contains("/admin/members/user-1/trace/disable"),
+        "case=member trace flipped to disable: {body}"
+    );
+
+    let token_on = router
+        .clone()
+        .oneshot(htmx_post(
+            "/admin/members/user-1/tokens/tok-trace-1/trace/enable",
+            "",
+        ))
+        .await
+        .expect("enable token trace");
+    assert_eq!(token_on.status(), StatusCode::OK, "case=token trace on");
+    let body = body_string(token_on).await;
+    assert!(
+        body.contains("/admin/members/user-1/tokens/tok-trace-1/trace/disable"),
+        "case=token trace flipped to disable: {body}"
+    );
+
+    let member_off = router
+        .oneshot(htmx_post("/admin/members/user-1/trace/disable", ""))
+        .await
+        .expect("disable member trace");
+    assert_eq!(member_off.status(), StatusCode::OK, "case=member trace off");
+    let body = body_string(member_off).await;
+    assert!(
+        body.contains("/admin/members/user-1/trace/enable"),
+        "case=member trace flipped to enable: {body}"
+    );
+}
+
+#[tokio::test]
+async fn admin_usage_renders_provider_comparison_panel() {
+    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let observation = UsageObservation::new(
+        ProtocolFamily::OpenAiResponses,
+        Some("kimi-k3".to_owned()),
+        ObservedTokens::new(Some(1_000), Some(250), None, Some(500), None),
+        Some(ObservedCost::from_decimal_lexeme("0.005000".to_owned())),
+        Some("subscription".to_owned()),
+        None,
+    );
+    let record = record_from_observation(
+        UsageRecordId::new("r-comp-1"),
+        &observation,
+        Attribution::new(
+            UserId::new("user-1"),
+            DownstreamKeyId::new("key-1"),
+            KeyId::new("uk-1"),
+            SessionId::new("sess-1"),
+        ),
+        RequestTiming::new(NOW * 1_000 - 1_000, Some(150), 1_150),
+        UsageStatus::Completed,
+    )
+    .expect("valid record");
+    storage.append_usage(record).await.expect("seed usage");
+
+    let response = router
+        .oneshot(authed("/admin/usage"))
+        .await
+        .expect("admin usage");
+    assert_eq!(response.status(), StatusCode::OK, "case=admin usage ok");
+    let body = body_string(response).await;
+    for (needle, case) in [
+        ("Provider &amp; model comparison", "comparison heading"),
+        ("opencode-go", "provider name"),
+        ("kimi-k3", "model name"),
+        ("150ms", "avg ttft"),
+        ("250.0 tok/s", "avg tps"),
+        ("cache hit", "cache hit subline"),
+        ("data may lag up to 60 seconds", "freshness note"),
+    ] {
+        assert!(body.contains(needle), "case={case}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn request_drawer_renders_traced_body_and_phase1_metrics() {
+    let (router, _storage, live) = harness_with_live(VerdictKind::Member);
+    let mut entry = live_request("req-trace-1", "user-1", "kimi-k3");
+    entry.request_body = Some(r#"{"prompt":"hello-trace"}"#.to_owned());
+    live.0.lock().expect("live lock").push(entry);
+
+    let list = router
+        .clone()
+        .oneshot(authed("/requests"))
+        .await
+        .expect("requests page");
+    let list_body = body_string(list).await;
+    assert!(
+        list_body.contains("1,000-entry in-memory buffer"),
+        "case=buffer note: {list_body}"
+    );
+    assert!(
+        list_body.contains("250.0 tok/s"),
+        "case=tps in table: {list_body}"
+    );
+
+    let drawer = router
+        .oneshot(authed("/requests/req-trace-1"))
+        .await
+        .expect("drawer");
+    assert_eq!(drawer.status(), StatusCode::OK, "case=drawer ok");
+    let body = body_string(drawer).await;
+    for (needle, case) in [
+        ("Request body (trace)", "trace heading"),
+        (r#"<pre class="fe-code">"#, "code block"),
+        ("hello-trace", "traced body"),
+        ("opencode-go", "provider"),
+        ("subscription", "billing source"),
+        ("250.0 tok/s", "tps metric"),
+        ("reasoning tokens", "reasoning label"),
+        ("cache read tokens", "cache read label"),
+        ("cache write tokens", "cache write label"),
+    ] {
+        assert!(body.contains(needle), "case={case}: {body}");
+    }
 }

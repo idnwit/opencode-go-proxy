@@ -494,3 +494,34 @@ async fn delete_upstream_key_removes_existing_and_returns_not_found_when_missing
         "case=delete-missing"
     );
 }
+
+#[tokio::test]
+async fn set_upstream_key_trace_enabled_toggles_and_preserves() {
+    let storage = util::storage().await;
+    storage
+        .upsert_upstream_key(&key("alpha", true))
+        .await
+        .expect("upsert");
+    assert!(!storage.list_upstream_keys().await.unwrap()[0].trace_enabled());
+
+    storage
+        .set_upstream_key_trace_enabled(&KeyId::new("alpha"), true)
+        .await
+        .expect("enable trace");
+    assert!(storage.list_upstream_keys().await.unwrap()[0].trace_enabled());
+
+    storage
+        .set_upstream_key_enabled(&KeyId::new("alpha"), false, 2_000)
+        .await
+        .expect("disable");
+    storage
+        .set_upstream_key_free_models_enabled(&KeyId::new("alpha"), false)
+        .await
+        .expect("disable free");
+    assert!(storage.list_upstream_keys().await.unwrap()[0].trace_enabled());
+
+    let err = storage
+        .set_upstream_key_trace_enabled(&KeyId::new("ghost"), true)
+        .await;
+    assert_eq!(err, Err(StorageError::NotFound));
+}

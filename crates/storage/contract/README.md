@@ -19,7 +19,7 @@ use ocp_kernel_metering::UsageRecord;
 use ocp_kernel_quota::QuotaPolicy;
 use ocp_storage_contract::{
     AccountStore, KeyPoolStore, QuotaStore, StorageError, StoredUpstreamKey, UsageAggregate,
-    UsageQuery, UsageStore,
+    UsageQuery, UsageRollupDelta, UsageStore,
 };
 
 /// A fixed-value store: every read is empty, every write is a no-op success.
@@ -60,6 +60,16 @@ impl AccountStore for StubStore {
     async fn touch_token(&self, _id: &DownstreamKeyId, _used_at_unix: u64) -> Result<(), StorageError> {
         Ok(())
     }
+    async fn set_member_trace_enabled(&self, _id: &UserId, _enabled: bool) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn set_token_trace_enabled(
+        &self,
+        _id: &DownstreamKeyId,
+        _enabled: bool,
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
 }
 
 impl UsageStore for StubStore {
@@ -75,6 +85,13 @@ impl UsageStore for StubStore {
         _limit: usize,
     ) -> Result<Vec<UsageRecord>, StorageError> {
         Ok(vec![])
+    }
+    async fn upsert_usage_rollups(
+        &self,
+        _batch_id: &str,
+        _deltas: &[UsageRollupDelta],
+    ) -> Result<bool, StorageError> {
+        Ok(true)
     }
 }
 
@@ -149,6 +166,13 @@ impl KeyPoolStore for StubStore {
         Ok(())
     }
     async fn set_upstream_key_free_models_enabled(
+        &self,
+        _id: &KeyId,
+        _enabled: bool,
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn set_upstream_key_trace_enabled(
         &self,
         _id: &KeyId,
         _enabled: bool,

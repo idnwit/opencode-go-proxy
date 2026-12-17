@@ -1,9 +1,19 @@
+use std::collections::BTreeMap;
+
 use ocp_kernel_accounts::{DownstreamKeyId, UserId};
 use ocp_kernel_keypool::{KeyId, SessionId};
 use ocp_kernel_metering::{Attribution, MicroUsd, UsageRecord, UsageRecordId};
-use ocp_storage_contract::{StorageError, UsageAggregate, UsageQuery, UsageStore};
+use ocp_storage_contract::{
+    StorageError, UsageAggregate, UsageQuery, UsageRollupDelta, UsageStore,
+};
 
-use crate::{SqliteStorage, aggregate::aggregate, codec, error::map_error, models::UsageRow};
+use crate::{
+    SqliteStorage,
+    aggregate::{aggregate, utc_day_key},
+    codec,
+    error::map_error,
+    models::{UsageRollupBatchRow, UsageRollupRow, UsageRow},
+};
 
 fn usage_from_row(row: UsageRow) -> Result<UsageRecord, StorageError> {
     let protocol = codec::decode_protocol(&row.protocol)?;
@@ -84,7 +94,23 @@ impl UsageStore for SqliteStorage {
             .into_iter()
             .map(usage_from_row)
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(aggregate(&records, query.group()))
+        let from_day = utc_day_key(query.from_unix_ms());
+        let to_day = utc_day_key(query.to_unix_ms().saturating_sub(1));
+        let rollup_fields = UsageRollupRow::fields();
+        let rollup_filter = rollup_fields
+            .utc_day()
+            .ge(from_day)
+            .and(rollup_fields.utc_day().le(to_day));
+        let rollup_filter = match query.user_id() {
+            Some(user) => rollup_filter.and(rollup_fields.user_id().eq(user.as_str())),
+            None => rollup_filter,
+        };
+        let rollup_rows = UsageRollupRow::all()
+            .filter(rollup_filter)
+            .exec(&mut db)
+            .await
+            .map_err(map_error)?;
+        Ok(aggregate(&records, &rollup_rows, query.group()))
     }
 
     async fn member_usage(
@@ -107,5 +133,147 @@ impl UsageStore for SqliteStorage {
             .await
             .map_err(map_error)?;
         rows.into_iter().map(usage_from_row).collect()
+    }
+
+    async fn upsert_usage_rollups(
+        &self,
+        batch_id: &str,
+        deltas: &[UsageRollupDelta],
+    ) -> Result<bool, StorageError> {
+        let mut db = self.db();
+        let mut tx = db.transaction().await.map_err(map_error)?;
+        let existing_batch = UsageRollupBatchRow::filter_by_batch_id(batch_id)
+            .first()
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        if existing_batch.is_some() {
+            return Ok(false);
+        }
+        UsageRollupBatchRow::create()
+            .batch_id(batch_id)
+            .delta_count(deltas.len() as u64)
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+
+        type RollupFoldKey<'a> = (&'a str, &'a str, &'a str, &'a str, &'a str, &'a str);
+        let mut folded: BTreeMap<RollupFoldKey<'_>, [u64; 16]> = BTreeMap::new();
+        for delta in deltas {
+            let key = (
+                delta.utc_day(),
+                delta.user_id().as_str(),
+                delta.downstream_key_id().as_str(),
+                delta.provider(),
+                delta.model().unwrap_or_default(),
+                codec::encode_protocol(delta.protocol()),
+            );
+            let acc = folded.entry(key).or_insert([0; 16]);
+            acc[0] = acc[0].saturating_add(delta.requests());
+            acc[1] = acc[1].saturating_add(delta.incomplete_requests());
+            acc[2] = acc[2].saturating_add(delta.failed_requests());
+            acc[3] = acc[3].saturating_add(delta.input_tokens());
+            acc[4] = acc[4].saturating_add(delta.output_tokens());
+            acc[5] = acc[5].saturating_add(delta.reasoning_tokens());
+            acc[6] = acc[6].saturating_add(delta.cache_read_tokens());
+            acc[7] = acc[7].saturating_add(delta.cache_write_tokens());
+            acc[8] = acc[8].saturating_add(delta.cost_micro_usd());
+            acc[9] = acc[9].saturating_add(delta.allowance());
+            acc[10] = acc[10].saturating_add(delta.first_byte_ms_sum());
+            acc[11] = acc[11].saturating_add(delta.first_byte_count());
+            acc[12] = acc[12].saturating_add(delta.total_ms_sum());
+            acc[13] = acc[13].saturating_add(delta.gen_ms_sum());
+            acc[14] = acc[14].saturating_add(delta.gen_output_tokens());
+            acc[15] = acc[15].saturating_add(delta.cost_known_requests());
+        }
+
+        let fields = UsageRollupRow::fields();
+        for ((utc_day, user_id, downstream_key_id, provider, model, protocol), counts) in folded {
+            let filter = fields
+                .utc_day()
+                .eq(utc_day)
+                .and(fields.user_id().eq(user_id))
+                .and(fields.downstream_key_id().eq(downstream_key_id))
+                .and(fields.provider().eq(provider))
+                .and(fields.model().eq(model))
+                .and(fields.protocol().eq(protocol));
+            let existing = UsageRollupRow::all()
+                .filter(filter)
+                .first()
+                .exec(&mut tx)
+                .await
+                .map_err(map_error)?;
+            match existing {
+                Some(mut row) => {
+                    let requests = row.requests.saturating_add(counts[0]);
+                    let incomplete_requests = row.incomplete_requests.saturating_add(counts[1]);
+                    let failed_requests = row.failed_requests.saturating_add(counts[2]);
+                    let input_tokens = row.input_tokens.saturating_add(counts[3]);
+                    let output_tokens = row.output_tokens.saturating_add(counts[4]);
+                    let reasoning_tokens = row.reasoning_tokens.saturating_add(counts[5]);
+                    let cache_read_tokens = row.cache_read_tokens.saturating_add(counts[6]);
+                    let cache_write_tokens = row.cache_write_tokens.saturating_add(counts[7]);
+                    let cost_micro_usd = row.cost_micro_usd.saturating_add(counts[8]);
+                    let allowance = row.allowance.saturating_add(counts[9]);
+                    let first_byte_ms_sum = row.first_byte_ms_sum.saturating_add(counts[10]);
+                    let first_byte_count = row.first_byte_count.saturating_add(counts[11]);
+                    let total_ms_sum = row.total_ms_sum.saturating_add(counts[12]);
+                    let gen_ms_sum = row.gen_ms_sum.saturating_add(counts[13]);
+                    let gen_output_tokens = row.gen_output_tokens.saturating_add(counts[14]);
+                    let cost_known_requests = row.cost_known_requests.saturating_add(counts[15]);
+                    row.update()
+                        .requests(requests)
+                        .incomplete_requests(incomplete_requests)
+                        .failed_requests(failed_requests)
+                        .input_tokens(input_tokens)
+                        .output_tokens(output_tokens)
+                        .reasoning_tokens(reasoning_tokens)
+                        .cache_read_tokens(cache_read_tokens)
+                        .cache_write_tokens(cache_write_tokens)
+                        .cost_micro_usd(cost_micro_usd)
+                        .allowance(allowance)
+                        .first_byte_ms_sum(first_byte_ms_sum)
+                        .first_byte_count(first_byte_count)
+                        .total_ms_sum(total_ms_sum)
+                        .gen_ms_sum(gen_ms_sum)
+                        .gen_output_tokens(gen_output_tokens)
+                        .cost_known_requests(cost_known_requests)
+                        .exec(&mut tx)
+                        .await
+                        .map_err(map_error)?;
+                }
+                None => {
+                    UsageRollupRow::create()
+                        .utc_day(utc_day)
+                        .user_id(user_id)
+                        .downstream_key_id(downstream_key_id)
+                        .provider(provider)
+                        .model(model)
+                        .protocol(protocol)
+                        .requests(counts[0])
+                        .incomplete_requests(counts[1])
+                        .failed_requests(counts[2])
+                        .input_tokens(counts[3])
+                        .output_tokens(counts[4])
+                        .reasoning_tokens(counts[5])
+                        .cache_read_tokens(counts[6])
+                        .cache_write_tokens(counts[7])
+                        .cost_micro_usd(counts[8])
+                        .allowance(counts[9])
+                        .first_byte_ms_sum(counts[10])
+                        .first_byte_count(counts[11])
+                        .total_ms_sum(counts[12])
+                        .gen_ms_sum(counts[13])
+                        .gen_output_tokens(counts[14])
+                        .cost_known_requests(counts[15])
+                        .exec(&mut tx)
+                        .await
+                        .map_err(map_error)?;
+                }
+            }
+        }
+
+        tx.commit().await.map_err(map_error)?;
+        Ok(true)
     }
 }

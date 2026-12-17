@@ -65,6 +65,7 @@ impl ValidatePort for RemoteValidate {
                 downstream_key_id,
                 enabled,
                 quota,
+                trace_enabled,
             } => {
                 if !enabled {
                     return Err(unauthenticated());
@@ -82,7 +83,8 @@ impl ValidatePort for RemoteValidate {
                 Ok(Validated::new(
                     UserId::new(user_id),
                     DownstreamKeyId::new(downstream_key_id),
-                ))
+                )
+                .with_trace_enabled(trace_enabled))
             }
         }
     }

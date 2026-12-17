@@ -127,10 +127,57 @@ async fn validate_unknown_key_roundtrip() {
     assert_eq!(parsed["outcome"], "unknown_key", "case=outcome");
 }
 
-// --- report + validate integration ---
+// --- report + ring buffer ---
 
 #[tokio::test]
-async fn report_then_validate_enforces_month_usage() {
+async fn report_populates_ring_buffer_and_deduplicates() {
+    let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| NOW);
+    let randomness: Arc<dyn Fn() -> [u8; 32] + Send + Sync> = Arc::new(|| [7u8; 32]);
+    let core = Arc::new(AccountCore::new(InMemoryStorage::new(), randomness, clock));
+    let router = proxy_router(ServiceToken::new(TOKEN).unwrap(), Arc::clone(&core));
+
+    let record = json!({
+        "record": {
+            "id": "ur-live-1",
+            "timestamp_unix_ms": NOW * 1_000,
+            "user_id": "user-1",
+            "downstream_key_id": "key-1",
+            "upstream_key_id": "uk-1",
+            "session_id": "sess",
+            "provider": "zen",
+            "protocol": "messages",
+            "status": "completed",
+            "total_ms": 10,
+            "model": "model-a",
+            "input_tokens": 60,
+            "output_tokens": 0,
+            "request_body": "{\"model\":\"model-a\"}",
+        }
+    });
+    let request = authed(post("/proxy/usage/report", record.clone()), TOKEN);
+    let (status, _) = call(&router, request).await;
+    assert_eq!(status, StatusCode::OK, "case=report-ok");
+
+    // Duplicate delivery is a success no-op.
+    let dup_request = authed(post("/proxy/usage/report", record), TOKEN);
+    let (status, _) = call(&router, dup_request).await;
+    assert_eq!(status, StatusCode::OK, "case=duplicate-ok");
+
+    let recent = core.ring_buffer().recent_all();
+    assert_eq!(recent.len(), 1, "case=deduped-in-ring-buffer");
+    assert_eq!(recent[0].id, "ur-live-1", "case=id");
+    assert_eq!(recent[0].provider, "zen", "case=provider");
+    assert_eq!(
+        recent[0].request_body.as_deref(),
+        Some("{\"model\":\"model-a\"}"),
+        "case=request-body"
+    );
+}
+
+// --- rollup + validate integration ---
+
+#[tokio::test]
+async fn rollup_then_validate_enforces_month_usage() {
     let storage = InMemoryStorage::new();
     seed_member(&storage, "user-1", Role::Member).await;
     // Private policy: 100 tokens total.
@@ -165,50 +212,58 @@ async fn report_then_validate_enforces_month_usage() {
     storage.create_token(&token).await.unwrap();
 
     let router = test_router(storage);
-    let month_start_ms = ocp_kernel_quota::QuotaPeriod::containing(NOW).starts_at_unix() * 1_000;
 
-    // Report 60 tokens of usage; then another 60 — the second crosses the limit.
-    for (index, tokens) in [(1u8, 60u64), (2, 60)] {
-        let record = json!({
-            "record": {
-                "id": format!("ur-{index}"),
-                "timestamp_unix_ms": month_start_ms + 60_000,
+    // Rollup 60 tokens of usage; then another 60 — the second crosses the limit.
+    // NOW = 1_700_100_000 -> 2023-11-16 UTC.
+    for index in [1u8, 2] {
+        let rollup_req = json!({
+            "batch_id": format!("batch-{index}"),
+            "entries": [{
+                "utc_day": "2023-11-16",
                 "user_id": "user-1",
                 "downstream_key_id": "key-1",
-                "upstream_key_id": "uk-1",
-                "session_id": "sess",
-                "protocol": "messages",
-                "status": "completed",
-                "total_ms": 10,
                 "model": "model-a",
-                "input_tokens": tokens,
+                "protocol": "messages",
+                "provider": "zen",
+                "requests": 1,
+                "completed_or_incomplete": 1,
+                "input_tokens": 60,
                 "output_tokens": 0,
-            }
+                "reasoning_tokens": 0,
+                "cache_read_tokens": 0,
+                "cache_write_tokens": 0,
+                "cost_micro_usd": 0,
+                "allowance": 0
+            }]
         });
-        let request = authed(post("/proxy/usage/report", record), TOKEN);
+        let request = authed(post("/proxy/usage/rollup", rollup_req), TOKEN);
         let (status, _) = call(&router, request).await;
-        assert_eq!(status, StatusCode::OK, "case=report-{index}");
+        assert_eq!(status, StatusCode::OK, "case=rollup-{index}");
     }
-    // Duplicate delivery of ur-2 is a success no-op.
+    // Duplicate delivery of batch-2 is a success no-op.
     let duplicate = json!({
-        "record": {
-            "id": "ur-2",
-            "timestamp_unix_ms": month_start_ms + 60_000,
+        "batch_id": "batch-2",
+        "entries": [{
+            "utc_day": "2023-11-16",
             "user_id": "user-1",
             "downstream_key_id": "key-1",
-            "upstream_key_id": "uk-1",
-            "session_id": "sess",
-            "protocol": "messages",
-            "status": "completed",
-            "total_ms": 10,
             "model": "model-a",
+            "protocol": "messages",
+            "provider": "zen",
+            "requests": 1,
+            "completed_or_incomplete": 1,
             "input_tokens": 60,
             "output_tokens": 0,
-        }
+            "reasoning_tokens": 0,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "cost_micro_usd": 0,
+            "allowance": 0
+        }]
     });
-    let request = authed(post("/proxy/usage/report", duplicate), TOKEN);
+    let request = authed(post("/proxy/usage/rollup", duplicate), TOKEN);
     let (status, _) = call(&router, request).await;
-    assert_eq!(status, StatusCode::OK, "case=duplicate-accepted");
+    assert_eq!(status, StatusCode::OK, "case=duplicate-rollup-accepted");
 
     // Validate now: usage is 120 (not 180 — the duplicate deduped), limit 100.
     let hash_hex = hex_of(hash.as_bytes());

@@ -148,9 +148,17 @@ where
     /// Key material is the caller's concern: the composition root replaces
     /// the shared material map in the same round.
     pub fn apply_pool_sync(&self, authoritative: &[AuthoritativeKeyWire], now: u64) {
-        let mut pool = self.pool();
-        let ops = reconcile_ops(&pool.statuses(now), authoritative);
-        apply_ops(&mut pool, &ops);
+        {
+            let mut pool = self.pool();
+            let ops = reconcile_ops(&pool.statuses(now), authoritative);
+            apply_ops(&mut pool, &ops);
+        }
+        let traced = authoritative
+            .iter()
+            .filter(|key| key.trace_enabled())
+            .map(|key| KeyId::new(key.key_id()))
+            .collect();
+        self.update_traced_upstream_keys(traced);
     }
 
     /// Polls upstream `/v1/usage` for every pool key and pushes the meter

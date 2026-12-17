@@ -5,8 +5,8 @@
 //! future `Send`.
 
 use ocp_internal_api::{
-    PoolSyncRequest, PoolSyncResponse, UsageReportRequest, UsageReportResponse, ValidateRequest,
-    ValidateResponse,
+    PoolSyncRequest, PoolSyncResponse, UsageReportRequest, UsageReportResponse, UsageRollupRequest,
+    UsageRollupResponse, ValidateRequest, ValidateResponse,
 };
 use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
 
@@ -27,6 +27,13 @@ where
         request: UsageReportRequest,
     ) -> Result<UsageReportResponse, AccountError> {
         report_record(self, &request).await
+    }
+
+    async fn rollup(
+        &self,
+        request: UsageRollupRequest,
+    ) -> Result<UsageRollupResponse, AccountError> {
+        self.rollup(request).await
     }
 
     async fn sync(&self, request: PoolSyncRequest) -> Result<PoolSyncResponse, AccountError> {

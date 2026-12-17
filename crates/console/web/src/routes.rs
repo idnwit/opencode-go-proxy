@@ -296,6 +296,14 @@ fn member_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
             "/tokens/{id}/regenerate",
             post(handlers::regenerate_token::<B>),
         )
+        .route(
+            "/tokens/{id}/trace/enable",
+            post(handlers::enable_token_trace::<B>),
+        )
+        .route(
+            "/tokens/{id}/trace/disable",
+            post(handlers::disable_token_trace::<B>),
+        )
         .route("/requests", get(handlers::requests_page::<B>))
         .route("/requests/{id}", get(handlers::request_drawer::<B>))
         .route("/admin/usage", get(handlers::admin_usage::<B>))
@@ -318,8 +326,24 @@ fn admin_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
             post(handlers_admin::edit_quota::<B>),
         )
         .route(
+            "/admin/members/{id}/trace/enable",
+            post(handlers_admin::enable_member_trace::<B>),
+        )
+        .route(
+            "/admin/members/{id}/trace/disable",
+            post(handlers_admin::disable_member_trace::<B>),
+        )
+        .route(
             "/admin/members/{id}/tokens/{token}",
             delete(handlers_admin::admin_revoke_token::<B>),
+        )
+        .route(
+            "/admin/members/{id}/tokens/{token}/trace/enable",
+            post(handlers_admin::enable_member_token_trace::<B>),
+        )
+        .route(
+            "/admin/members/{id}/tokens/{token}/trace/disable",
+            post(handlers_admin::disable_member_token_trace::<B>),
         )
         .route(
             "/admin/teams",
@@ -368,6 +392,14 @@ fn admin_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
         .route(
             "/admin/pool/keys/{id}/free-models/enable",
             post(handlers_pool::enable_free_models::<B>),
+        )
+        .route(
+            "/admin/pool/keys/{id}/trace/disable",
+            post(handlers_pool::disable_trace::<B>),
+        )
+        .route(
+            "/admin/pool/keys/{id}/trace/enable",
+            post(handlers_pool::enable_trace::<B>),
         )
 }
 

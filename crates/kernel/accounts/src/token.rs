@@ -142,6 +142,7 @@ pub struct DownstreamToken {
     name: TokenName,
     hash: TokenHash,
     status: TokenStatus,
+    trace_enabled: bool,
     created_at_unix: u64,
     last_used_at_unix: Option<u64>,
 }
@@ -163,9 +164,16 @@ impl DownstreamToken {
             name,
             hash,
             status,
+            trace_enabled: false,
             created_at_unix,
             last_used_at_unix,
         }
+    }
+
+    /// Sets whether request tracing is enabled for this token.
+    pub fn with_trace_enabled(mut self, enabled: bool) -> Self {
+        self.trace_enabled = enabled;
+        self
     }
 
     /// Returns the token id.
@@ -187,6 +195,10 @@ impl DownstreamToken {
     /// Returns the lifecycle state.
     pub fn status(&self) -> TokenStatus {
         self.status
+    }
+    /// Returns whether request tracing is enabled for this token.
+    pub fn trace_enabled(&self) -> bool {
+        self.trace_enabled
     }
     /// Returns creation time.
     pub fn created_at_unix(&self) -> u64 {

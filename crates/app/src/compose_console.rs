@@ -11,10 +11,14 @@ use std::fmt;
 use std::sync::Arc;
 
 use axum::Router;
-use ocp_account::{AccountCore, ClockSource, SharedRandomness, proxy_router};
+use ocp_account::{
+    AccountCore, ClockSource, LiveRequestEntry, RequestRingBuffer, SharedRandomness, proxy_router,
+};
 use ocp_console_clerk::{ClerkClient, DevAuth};
+use ocp_console_usecases::{LiveRequest, LiveRequestLog};
 use ocp_console_web::{WebConfig, console_router as build_console_router};
 use ocp_internal_api::ServiceToken;
+use ocp_kernel_accounts::UserId;
 use ocp_storage_sqlite::SqliteStorage;
 
 use crate::AppError;
@@ -138,10 +142,11 @@ pub async fn build_console(config: &ConsoleBinConfig) -> Result<ConsoleServices,
     seed_boot_keys(&config.upstream_keys, &storage).await?;
     let randomness: SharedRandomness = Arc::new(secure_random_bytes);
     let clock: ClockSource = Arc::new(now_unix_seconds);
-    let core = Arc::new(
-        AccountCore::new(storage.clone(), randomness, clock)
-            .with_bootstrap_admins(config.auth.bootstrap_admin_emails().to_vec()),
-    );
+    let mut core = AccountCore::new(storage.clone(), randomness, clock)
+        .with_bootstrap_admins(config.auth.bootstrap_admin_emails().to_vec());
+    let live_requests = Arc::new(AccountRingBufferAdapter(Arc::clone(core.ring_buffer())));
+    core = core.with_live_requests(live_requests);
+    let core = Arc::new(core);
     let web_config = copy_web_config(&config.web)?;
     let console = match &config.auth {
         ConsoleAuth::Clerk(clerk_config) => {
@@ -172,4 +177,53 @@ pub async fn run_console(config: ConsoleBinConfig) -> Result<(), AppError> {
     let services = build_console(&config).await?;
     drop(config);
     crate::serve::serve_single(services.router(), services.bind().to_owned(), "console").await
+}
+
+/// Adapts [`RequestRingBuffer`] to [`LiveRequestLog`] for console use cases.
+pub(crate) struct AccountRingBufferAdapter(pub(crate) Arc<RequestRingBuffer>);
+
+impl AccountRingBufferAdapter {
+    fn map_entry(entry: LiveRequestEntry) -> LiveRequest {
+        LiveRequest {
+            id: entry.id,
+            timestamp_unix_ms: entry.timestamp_unix_ms,
+            user_id: entry.user_id,
+            downstream_key_id: entry.downstream_key_id,
+            upstream_key_id: entry.upstream_key_id,
+            session_id: entry.session_id,
+            provider: entry.provider,
+            protocol: entry.protocol,
+            model: entry.model,
+            input_tokens: entry.input_tokens,
+            output_tokens: entry.output_tokens,
+            reasoning_tokens: entry.reasoning_tokens,
+            cache_read_tokens: entry.cache_read_tokens,
+            cache_write_tokens: entry.cache_write_tokens,
+            cost_micro_usd: entry.cost_micro_usd,
+            billing_source: entry.billing_source,
+            allowance: entry.allowance,
+            status: entry.status,
+            first_byte_ms: entry.first_byte_ms,
+            total_ms: entry.total_ms,
+            request_body: entry.request_body,
+        }
+    }
+}
+
+impl LiveRequestLog for AccountRingBufferAdapter {
+    fn recent_all(&self) -> Vec<LiveRequest> {
+        self.0
+            .recent_all()
+            .into_iter()
+            .map(Self::map_entry)
+            .collect()
+    }
+
+    fn recent_for_user(&self, user: &UserId, limit: usize) -> Vec<LiveRequest> {
+        self.0
+            .recent_for_user(user, limit)
+            .into_iter()
+            .map(Self::map_entry)
+            .collect()
+    }
 }

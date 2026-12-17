@@ -282,3 +282,27 @@ fn token_wire_roundtrip_create_hash_verify() {
     let wrong = PlaintextToken::new("ocp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab").expect("valid shape");
     assert!(!verify_token(&wrong, &stored));
 }
+
+#[test]
+fn trace_enabled_defaults_false_and_updates_via_builder() {
+    let m = member(true);
+    assert!(!m.trace_enabled());
+    let traced_member = m.with_trace_enabled(true);
+    assert!(traced_member.trace_enabled());
+    assert!(!traced_member.with_trace_enabled(false).trace_enabled());
+
+    let hash = hash_token(&plaintext());
+    let token = DownstreamToken::new(
+        DownstreamKeyId::new("key-1"),
+        UserId::new("user-1"),
+        TokenName::new("laptop").expect("valid name"),
+        hash,
+        TokenStatus::Active,
+        1_700_000_000,
+        None,
+    );
+    assert!(!token.trace_enabled());
+    let traced_token = token.with_trace_enabled(true);
+    assert!(traced_token.trace_enabled());
+    assert!(!traced_token.with_trace_enabled(false).trace_enabled());
+}

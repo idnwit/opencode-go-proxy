@@ -9,8 +9,8 @@
 use std::future::Future;
 
 use ocp_internal_api::{
-    PoolSyncRequest, PoolSyncResponse, UsageReportRequest, UsageReportResponse, ValidateRequest,
-    ValidateResponse,
+    PoolSyncRequest, PoolSyncResponse, UsageReportRequest, UsageReportResponse, UsageRollupRequest,
+    UsageRollupResponse, ValidateRequest, ValidateResponse,
 };
 
 use crate::error::AccountError;
@@ -28,6 +28,12 @@ pub trait AccountOperations {
         &self,
         request: UsageReportRequest,
     ) -> impl Future<Output = Result<UsageReportResponse, AccountError>> + Send;
+
+    /// Ingests one pre-aggregated usage rollup batch idempotently.
+    fn rollup(
+        &self,
+        request: UsageRollupRequest,
+    ) -> impl Future<Output = Result<UsageRollupResponse, AccountError>> + Send;
 
     /// Applies one pool-sync round.
     fn sync(

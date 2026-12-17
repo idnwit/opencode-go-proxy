@@ -198,6 +198,30 @@ pub trait ConsoleOperations: Send + Sync + 'static {
         enabled: bool,
     ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
 
+    /// Toggles request-body tracing for one member; admin only.
+    fn set_member_trace_enabled(
+        &self,
+        identity: ConsoleIdentity,
+        user: UserId,
+        enabled: bool,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+
+    /// Toggles request-body tracing for one downstream token; owner or admin.
+    fn set_token_trace_enabled(
+        &self,
+        identity: ConsoleIdentity,
+        token: DownstreamKeyId,
+        enabled: bool,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+
+    /// Toggles request-body tracing for one upstream key; admin only.
+    fn set_pool_key_trace_enabled(
+        &self,
+        identity: ConsoleIdentity,
+        key: KeyId,
+        enabled: bool,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+
     /// Deletes one upstream key from the pool; admin only.
     fn delete_pool_key(
         &self,

@@ -98,10 +98,11 @@ pub struct Attribution {
     downstream_key_id: DownstreamKeyId,
     upstream_key_id: KeyId,
     session_id: SessionId,
+    provider: String,
 }
 
 impl Attribution {
-    /// Creates record attribution.
+    /// Creates record attribution with the default `"opencode-go"` provider.
     pub fn new(
         user_id: UserId,
         downstream_key_id: DownstreamKeyId,
@@ -113,7 +114,14 @@ impl Attribution {
             downstream_key_id,
             upstream_key_id,
             session_id,
+            provider: "opencode-go".to_owned(),
         }
+    }
+
+    /// Sets the upstream provider identifier.
+    pub fn with_provider(mut self, provider: impl Into<String>) -> Self {
+        self.provider = provider.into();
+        self
     }
 
     /// Returns the internal member id.
@@ -131,6 +139,10 @@ impl Attribution {
     /// Returns the upstream session id.
     pub fn session_id(&self) -> &SessionId {
         &self.session_id
+    }
+    /// Returns the upstream provider identifier.
+    pub fn provider(&self) -> &str {
+        &self.provider
     }
 }
 
@@ -202,6 +214,12 @@ impl UsageRecord {
         }
     }
 
+    /// Sets the upstream provider identifier on the record attribution.
+    pub fn with_provider(mut self, provider: impl Into<String>) -> Self {
+        self.attribution = self.attribution.with_provider(provider);
+        self
+    }
+
     /// Returns the record id.
     pub fn id(&self) -> &UsageRecordId {
         &self.id
@@ -213,6 +231,10 @@ impl UsageRecord {
     /// Returns record attribution.
     pub fn attribution(&self) -> &Attribution {
         &self.attribution
+    }
+    /// Returns the upstream provider identifier.
+    pub fn provider(&self) -> &str {
+        self.attribution.provider()
     }
     /// Returns the endpoint protocol family.
     pub fn protocol(&self) -> ProtocolFamily {

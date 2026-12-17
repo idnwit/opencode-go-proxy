@@ -298,6 +298,8 @@ pub struct AuthoritativeKeyWire {
     enabled: bool,
     #[serde(default = "default_true")]
     free_models_enabled: bool,
+    #[serde(default)]
+    trace_enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     disable_cause: Option<DisableCauseWire>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -325,6 +327,7 @@ impl AuthoritativeKeyWire {
             material,
             enabled,
             free_models_enabled: true,
+            trace_enabled: false,
             disable_cause,
             clear_invalid_credential: false,
         }
@@ -333,6 +336,12 @@ impl AuthoritativeKeyWire {
     /// Sets whether the key may be used for free-tier models.
     pub fn with_free_models_enabled(mut self, enabled: bool) -> Self {
         self.free_models_enabled = enabled;
+        self
+    }
+
+    /// Sets whether request tracing is enabled for this upstream key.
+    pub fn with_trace_enabled(mut self, enabled: bool) -> Self {
+        self.trace_enabled = enabled;
         self
     }
 
@@ -357,6 +366,10 @@ impl AuthoritativeKeyWire {
     /// Returns whether the key may be used for free-tier models.
     pub fn free_models_enabled(&self) -> bool {
         self.free_models_enabled
+    }
+    /// Returns whether request tracing is enabled for this upstream key.
+    pub fn trace_enabled(&self) -> bool {
+        self.trace_enabled
     }
     /// Returns why the key is disabled, when it is.
     pub fn disable_cause(&self) -> Option<DisableCauseWire> {
@@ -554,5 +567,28 @@ mod tests {
             let json = serde_json::to_string(&cause).unwrap();
             assert_eq!(json, format!("\"{want}\""), "case={want}");
         }
+    }
+
+    #[test]
+    fn authoritative_key_trace_enabled_defaults_false_and_round_trips() {
+        let key = AuthoritativeKeyWire::new(
+            "uk-1".to_owned(),
+            KeyMaterial::new("secret".to_owned()),
+            true,
+            None,
+        );
+        assert!(!key.trace_enabled());
+
+        let traced = key.with_trace_enabled(true);
+        assert!(traced.trace_enabled());
+        let json = serde_json::to_string(&traced).unwrap();
+        let back: AuthoritativeKeyWire = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, traced);
+        assert!(back.trace_enabled());
+
+        let legacy_raw = r#"{"key_id":"uk-1","material":"secret","enabled":true}"#;
+        let legacy: AuthoritativeKeyWire = serde_json::from_str(legacy_raw).unwrap();
+        assert!(!legacy.trace_enabled());
+        assert!(legacy.free_models_enabled());
     }
 }

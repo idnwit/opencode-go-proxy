@@ -19,6 +19,7 @@ pub struct Member {
     display_name: String,
     role: Role,
     enabled: bool,
+    trace_enabled: bool,
     private_policy: Option<QuotaPolicy>,
 }
 
@@ -52,8 +53,15 @@ impl Member {
             display_name,
             role,
             enabled,
+            trace_enabled: false,
             private_policy,
         })
+    }
+
+    /// Sets whether request tracing is enabled for this member.
+    pub fn with_trace_enabled(mut self, enabled: bool) -> Self {
+        self.trace_enabled = enabled;
+        self
     }
 
     /// Returns the member id.
@@ -79,6 +87,10 @@ impl Member {
     /// Returns whether inference is enabled.
     pub fn enabled(&self) -> bool {
         self.enabled
+    }
+    /// Returns whether request tracing is enabled for this member.
+    pub fn trace_enabled(&self) -> bool {
+        self.trace_enabled
     }
     /// Returns the member's private quota policy.
     pub fn private_policy(&self) -> Option<&QuotaPolicy> {

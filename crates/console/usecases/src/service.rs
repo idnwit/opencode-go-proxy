@@ -3,13 +3,16 @@
 //! Deterministic-core rule (`verification.md`): time and randomness are
 //! injected; nothing here reads a wall clock or a random source directly.
 
+use std::sync::Arc;
+
 use ocp_kernel_accounts::{DownstreamKeyId, Role, TokenName, UserId};
 use ocp_kernel_keypool::UnixSeconds;
 use ocp_kernel_quota::QuotaPolicy;
-use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
+use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, StorageError, UsageStore};
 use ocp_upstream_contract::UpstreamClient;
 
 use crate::dashboard::{DashboardView, SCAN_LIMIT, assemble};
+use crate::live_requests::{LiveRequestLog, NullLiveRequestLog};
 use crate::period::Period;
 use crate::pool::{MeterCache, PoolRuntime};
 use crate::requests::{HistoryPage, RequestFilters, RequestRow, paginate};
@@ -32,6 +35,7 @@ where
     clock: ClockSource,
     pool: Box<dyn PoolRuntime>,
     meters: MeterCache,
+    live_requests: Arc<dyn LiveRequestLog>,
 }
 
 impl<S, U> ConsoleUseCases<S, U>
@@ -58,7 +62,19 @@ where
             clock,
             pool,
             meters: MeterCache::new(),
+            live_requests: Arc::new(NullLiveRequestLog),
         }
+    }
+
+    /// Attaches a live-request ring buffer log to this service.
+    pub fn with_live_requests(mut self, log: Arc<dyn LiveRequestLog>) -> Self {
+        self.live_requests = log;
+        self
+    }
+
+    /// Replaces the live-request log in place.
+    pub fn set_live_requests(&mut self, log: Arc<dyn LiveRequestLog>) {
+        self.live_requests = log;
     }
 
     /// Returns the storage implementation.
@@ -80,7 +96,14 @@ where
         identity: &ConsoleIdentity,
         period: Period,
     ) -> Result<DashboardView, ConsoleError> {
-        assemble(self.storage(), identity.user_id(), period, self.now_unix()).await
+        assemble(
+            self.storage(),
+            &*self.live_requests,
+            identity.user_id(),
+            period,
+            self.now_unix(),
+        )
+        .await
     }
 
     /// Creates one self-service downstream token, returning plaintext once.
@@ -161,15 +184,11 @@ where
         limit: usize,
     ) -> Result<HistoryPage, ConsoleError> {
         let user = identity.user_id();
-        let records = self
-            .storage()
-            .member_usage(user, SCAN_LIMIT)
-            .await
-            .map_err(|_| ConsoleError::Backend)?;
+        let records = self.live_requests.recent_for_user(user, SCAN_LIMIT);
         let names = tokens::token_name_map(self.storage(), user).await?;
         let rows: Vec<RequestRow> = records
             .iter()
-            .map(|record| RequestRow::from_record(record, None).with_token_lookup(&names))
+            .map(|entry| RequestRow::from_live(entry, None).with_token_lookup(&names))
             .collect();
         let mut models: Vec<String> = rows.iter().filter_map(|row| row.model.clone()).collect();
         models.sort();
@@ -430,13 +449,61 @@ where
         self.storage()
             .set_upstream_key_free_models_enabled(key, enabled)
             .await
-            .map_err(|error| match error {
-                ocp_storage_contract::StorageError::NotFound => ConsoleError::NotFound,
-                _ => ConsoleError::Backend,
-            })?;
+            .map_err(map_not_found_or_backend)?;
         self.pool
             .set_free_models_enabled(key, enabled)
             .map_err(|_| ConsoleError::Backend)
+    }
+
+    /// Toggles request-body tracing for one member; admin only.
+    pub async fn set_member_trace_enabled(
+        &self,
+        identity: &ConsoleIdentity,
+        target: &UserId,
+        enabled: bool,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        self.storage()
+            .set_member_trace_enabled(target, enabled)
+            .await
+            .map_err(map_not_found_or_backend)
+    }
+
+    /// Toggles request-body tracing for one downstream token; owner or admin.
+    pub async fn set_token_trace_enabled(
+        &self,
+        identity: &ConsoleIdentity,
+        token: &DownstreamKeyId,
+        enabled: bool,
+    ) -> Result<(), ConsoleError> {
+        if identity.role() != Role::Admin {
+            let owned = self
+                .storage()
+                .list_tokens(identity.user_id())
+                .await
+                .map_err(|_| ConsoleError::Backend)?;
+            if !owned.iter().any(|existing| existing.id() == token) {
+                return Err(ConsoleError::NotFound);
+            }
+        }
+        self.storage()
+            .set_token_trace_enabled(token, enabled)
+            .await
+            .map_err(map_not_found_or_backend)
+    }
+
+    /// Toggles request-body tracing for one upstream pool key; admin only.
+    pub async fn set_pool_key_trace_enabled(
+        &self,
+        identity: &ConsoleIdentity,
+        key: &ocp_kernel_keypool::KeyId,
+        enabled: bool,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        self.storage()
+            .set_upstream_key_trace_enabled(key, enabled)
+            .await
+            .map_err(map_not_found_or_backend)
     }
 
     /// Deletes one upstream key from storage and the live pool; admin only.
@@ -481,5 +548,12 @@ fn require_admin(identity: &ConsoleIdentity) -> Result<(), ConsoleError> {
         Ok(())
     } else {
         Err(ConsoleError::Forbidden)
+    }
+}
+
+fn map_not_found_or_backend(error: StorageError) -> ConsoleError {
+    match error {
+        StorageError::NotFound => ConsoleError::NotFound,
+        _ => ConsoleError::Backend,
     }
 }

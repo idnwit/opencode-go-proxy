@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{Router, post};
-use ocp_internal_api::{PoolSyncRequest, UsageReportRequest, ValidateRequest};
+use ocp_internal_api::{PoolSyncRequest, UsageReportRequest, UsageRollupRequest, ValidateRequest};
 
 use crate::error::AccountError;
 use crate::ops::AccountOperations;
@@ -41,6 +41,7 @@ where
     Router::new()
         .route("/proxy/auth/validate", post(handle_validate::<A>))
         .route("/proxy/usage/report", post(handle_report::<A>))
+        .route("/proxy/usage/rollup", post(handle_rollup::<A>))
         .route("/proxy/pool/sync", post(handle_sync::<A>))
         .with_state(Arc::new(ProxyState { ops }))
         .route_layer(middleware::from_fn_with_state(auth, require_service_token))
@@ -91,6 +92,19 @@ where
     A: AccountOperations + Send + Sync + 'static,
 {
     match state.ops.report(request).await {
+        Ok(response) => Json(response).into_response(),
+        Err(error) => storage_failure(&error),
+    }
+}
+
+async fn handle_rollup<A>(
+    State(state): State<Arc<ProxyState<A>>>,
+    Json(request): Json<UsageRollupRequest>,
+) -> Response
+where
+    A: AccountOperations + Send + Sync + 'static,
+{
+    match state.ops.rollup(request).await {
         Ok(response) => Json(response).into_response(),
         Err(error) => storage_failure(&error),
     }

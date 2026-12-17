@@ -1123,6 +1123,7 @@ dependencies = [
  "ocp-kernel-keypool",
  "ocp-kernel-metering",
  "ocp-kernel-quota",
+ "ocp-pipeline-core",
 ]
 
 [[package]]

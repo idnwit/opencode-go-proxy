@@ -3,8 +3,8 @@
 use axum::body::Body;
 use axum::http::Request;
 use ocp_console_usecases::{
-    ClockSource, ConsoleError, ConsoleIdentity, IdentityDirectory, IdentityProfile, PoolRuntime,
-    RandomnessSource, SessionToken, SessionVerdict, SessionVerifier,
+    ClockSource, ConsoleError, ConsoleIdentity, IdentityDirectory, IdentityProfile, LiveRequest,
+    LiveRequestLog, PoolRuntime, RandomnessSource, SessionToken, SessionVerdict, SessionVerifier,
 };
 use ocp_kernel_accounts::{Role, UserId};
 use ocp_kernel_keypool::{
@@ -111,18 +111,56 @@ pub(crate) fn harness_dev(kind: VerdictKind) -> axum::Router {
 /// Builds the console router and returns it with its backing in-memory storage.
 pub(crate) fn harness_with_storage(kind: VerdictKind) -> (axum::Router, InMemoryStorage) {
     let storage = InMemoryStorage::new();
-    let router = harness_mode_storage(kind, false, storage.clone());
+    let router = harness_mode_storage(kind, false, storage.clone(), None);
     (router, storage)
 }
 
+/// In-memory live request log for web transport tests.
+#[derive(Default)]
+pub(crate) struct FakeLiveLog(pub(crate) StdMutex<Vec<LiveRequest>>);
+
+impl LiveRequestLog for FakeLiveLog {
+    fn recent_all(&self) -> Vec<LiveRequest> {
+        self.0.lock().expect("live log lock").clone()
+    }
+
+    fn recent_for_user(&self, user: &UserId, limit: usize) -> Vec<LiveRequest> {
+        self.0
+            .lock()
+            .expect("live log lock")
+            .iter()
+            .filter(|entry| &entry.user_id == user)
+            .rev()
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+}
+
+/// Builds the console router with both in-memory storage and a live request log.
+pub(crate) fn harness_with_live(
+    kind: VerdictKind,
+) -> (axum::Router, InMemoryStorage, std::sync::Arc<FakeLiveLog>) {
+    let storage = InMemoryStorage::new();
+    let live = std::sync::Arc::new(FakeLiveLog::default());
+    let router = harness_mode_storage(
+        kind,
+        false,
+        storage.clone(),
+        Some(std::sync::Arc::clone(&live) as std::sync::Arc<dyn LiveRequestLog>),
+    );
+    (router, storage, live)
+}
+
 fn harness_mode(kind: VerdictKind, dev_auth: bool) -> axum::Router {
-    harness_mode_storage(kind, dev_auth, InMemoryStorage::new())
+    harness_mode_storage(kind, dev_auth, InMemoryStorage::new(), None)
 }
 
 fn harness_mode_storage(
     kind: VerdictKind,
     dev_auth: bool,
     storage: InMemoryStorage,
+    live_requests: Option<std::sync::Arc<dyn LiveRequestLog>>,
 ) -> axum::Router {
     let counter = std::sync::Arc::new(StdMutex::new(0u8));
     let randomness: RandomnessSource = Box::new(move || {
@@ -146,7 +184,7 @@ fn harness_mode_storage(
             );
         if dev_auth { base.with_dev_auth() } else { base }
     };
-    let web = ConsoleWeb::new(
+    let mut web = ConsoleWeb::new(
         storage,
         NoopUpstream,
         ProgrammableVerifier::new(kind),
@@ -155,6 +193,9 @@ fn harness_mode_storage(
         clock,
         Box::new(ocp_console_usecases::NullPoolRuntime),
     );
+    if let Some(log) = live_requests {
+        web = web.with_live_requests(log);
+    }
     console_router(web, config())
 }
 

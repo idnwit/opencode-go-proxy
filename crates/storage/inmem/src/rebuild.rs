@@ -31,6 +31,7 @@ pub(crate) fn token(source: &DownstreamToken) -> DownstreamToken {
         source.created_at_unix(),
         source.last_used_at_unix(),
     )
+    .with_trace_enabled(source.trace_enabled())
 }
 
 /// Copies a team, including its allocation policy.
@@ -53,6 +54,7 @@ pub(crate) fn upstream_key(source: &StoredUpstreamKey) -> StoredUpstreamKey {
         source.created_at_unix(),
     )
     .with_free_models_enabled(source.free_models_enabled())
+    .with_trace_enabled(source.trace_enabled())
     .with_last_enabled_at_unix(source.last_enabled_at_unix())
     .with_disable_cause(source.disable_cause())
 }

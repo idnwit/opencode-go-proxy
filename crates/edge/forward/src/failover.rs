@@ -69,14 +69,21 @@ where
                     let first_byte_ms = first_chunk
                         .as_ref()
                         .map(|_| (self.clock)().saturating_sub(seed.started_at_unix_ms));
-                    let mut facts = self.finalize_facts(seed, selection.key_id().clone());
+                    let mut facts =
+                        self.finalize_facts(seed, selection.key_id().clone(), request.body());
                     facts.first_byte_ms = first_byte_ms;
                     return Ok(self.establish(head, exchange, first_chunk, facts));
                 }
                 Probe::Retryable(kind) => {
                     tracing::info!(?kind, attempt, "upstream attempt failed before first byte");
                     if final_attempt {
-                        return self.terminal_failure(kind, seed, &selection, upstream_contacted);
+                        return self.terminal_failure(
+                            kind,
+                            seed,
+                            &selection,
+                            upstream_contacted,
+                            request.body(),
+                        );
                     }
                     match self.failover(&seed.session_id, &selection, kind, policy, now_secs) {
                         Some(next) => selection = next,
@@ -88,12 +95,19 @@ where
                                 seed,
                                 &selection,
                                 upstream_contacted,
+                                request.body(),
                             );
                         }
                     }
                 }
                 Probe::FinalFailure(kind) => {
-                    return self.terminal_failure(kind, seed, &selection, upstream_contacted);
+                    return self.terminal_failure(
+                        kind,
+                        seed,
+                        &selection,
+                        upstream_contacted,
+                        request.body(),
+                    );
                 }
             }
         }
@@ -135,6 +149,7 @@ where
         seed: &UsageFactsSeed,
         selection: &KeySelection,
         upstream_contacted: bool,
+        request_body: &[u8],
     ) -> Result<ForwardExchange<U::Exchange>, ProxyError> {
         if kind == FailureKind::Network {
             // Every key failed pre-first-byte with a network-class error.
@@ -146,7 +161,7 @@ where
             // per-attempt granularity is worth recording once the metering
             // spec addresses attempt-level detail.
             if upstream_contacted {
-                let facts = self.finalize_facts(seed, selection.key_id().clone());
+                let facts = self.finalize_facts(seed, selection.key_id().clone(), request_body);
                 finalize(
                     &facts,
                     None,
@@ -161,7 +176,7 @@ where
                 "network failure on every attempted key",
             ));
         }
-        let facts = self.finalize_facts(seed, selection.key_id().clone());
+        let facts = self.finalize_facts(seed, selection.key_id().clone(), request_body);
         Ok(self.synthesize_failure(kind, facts))
     }
 

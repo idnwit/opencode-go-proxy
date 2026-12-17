@@ -10,7 +10,8 @@ use crate::{
     SqliteStorage,
     error::map_error,
     models::{
-        MemberRow, MembershipRow, PrivatePolicyRow, TeamRow, TokenRow, UpstreamKeyRow, UsageRow,
+        MemberRow, MembershipRow, PrivatePolicyRow, TeamRow, TokenRow, UpstreamKeyRow,
+        UsageRollupBatchRow, UsageRollupRow, UsageRow,
     },
     schema::{self, SchemaState},
 };
@@ -24,7 +25,9 @@ async fn build(driver: Sqlite) -> Result<Db, StorageError> {
             TeamRow,
             MembershipRow,
             UsageRow,
-            UpstreamKeyRow
+            UpstreamKeyRow,
+            UsageRollupRow,
+            UsageRollupBatchRow
         ))
         .max_pool_size(1)
         .build(driver)
@@ -43,7 +46,7 @@ pub(crate) async fn open_file(path: &Path) -> Result<SqliteStorage, StorageError
         create_private_file(path).await?;
     }
     let mut db = build(Sqlite::open(path)).await?;
-    migrate_upstream_keys_free_models(&mut db).await?;
+    migrate_existing_schema(&mut db).await?;
     match schema::preflight(&mut db).await? {
         SchemaState::Ready => Ok(SqliteStorage { db }),
         SchemaState::Fresh => {
@@ -53,8 +56,22 @@ pub(crate) async fn open_file(path: &Path) -> Result<SqliteStorage, StorageError
     }
 }
 
-async fn migrate_upstream_keys_free_models(db: &mut Db) -> Result<(), StorageError> {
-    let rows = toasty::sql::query("PRAGMA table_info(\"upstream_keys\")")
+async fn migrate_existing_schema(db: &mut Db) -> Result<(), StorageError> {
+    ensure_bool_column(db, "upstream_keys", "free_models_enabled", true).await?;
+    ensure_bool_column(db, "upstream_keys", "trace_enabled", false).await?;
+    ensure_bool_column(db, "members", "trace_enabled", false).await?;
+    ensure_bool_column(db, "tokens", "trace_enabled", false).await?;
+    ensure_rollup_tables(db).await?;
+    Ok(())
+}
+
+async fn ensure_bool_column(
+    db: &mut Db,
+    table: &str,
+    column: &str,
+    default_value: bool,
+) -> Result<(), StorageError> {
+    let rows = toasty::sql::query(format!("PRAGMA table_info(\"{table}\")"))
         .exec(db)
         .await
         .map_err(|_| StorageError::Unavailable)?;
@@ -65,15 +82,208 @@ async fn migrate_upstream_keys_free_models(db: &mut Db) -> Result<(), StorageErr
         row.as_record()
             .and_then(|record| record.as_slice().get(1))
             .and_then(toasty::stmt::Value::as_str)
-            == Some("free_models_enabled")
+            == Some(column)
     });
     if !has_column {
+        let default_int = if default_value { 1 } else { 0 };
+        toasty::sql::query(format!(
+            "ALTER TABLE \"{table}\" ADD COLUMN \"{column}\" BOOLEAN NOT NULL DEFAULT {default_int}"
+        ))
+        .exec(db)
+        .await
+        .map_err(|_| StorageError::Unavailable)?;
+    }
+    Ok(())
+}
+
+async fn ensure_rollup_tables(db: &mut Db) -> Result<(), StorageError> {
+    let rows = toasty::sql::query("PRAGMA table_info(\"usage_records\")")
+        .exec(db)
+        .await
+        .map_err(|_| StorageError::Unavailable)?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    toasty::sql::query(
+        "CREATE TABLE IF NOT EXISTS usage_rollups (
+            utc_day TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            downstream_key_id TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            model TEXT NOT NULL,
+            protocol TEXT NOT NULL,
+            requests INTEGER NOT NULL,
+            incomplete_requests INTEGER NOT NULL,
+            failed_requests INTEGER NOT NULL,
+            input_tokens INTEGER NOT NULL,
+            output_tokens INTEGER NOT NULL,
+            reasoning_tokens INTEGER NOT NULL,
+            cache_read_tokens INTEGER NOT NULL,
+            cache_write_tokens INTEGER NOT NULL,
+            cost_micro_usd INTEGER NOT NULL,
+            allowance INTEGER NOT NULL,
+            first_byte_ms_sum INTEGER NOT NULL,
+            first_byte_count INTEGER NOT NULL,
+            total_ms_sum INTEGER NOT NULL,
+            gen_ms_sum INTEGER NOT NULL,
+            gen_output_tokens INTEGER NOT NULL,
+            cost_known_requests INTEGER NOT NULL,
+            PRIMARY KEY (utc_day, user_id, downstream_key_id, provider, model, protocol)
+        )",
+    )
+    .exec(db)
+    .await
+    .map_err(|_| StorageError::Unavailable)?;
+
+    migrate_usage_rollups_columns(db).await?;
+
+    toasty::sql::query(
+        "CREATE INDEX IF NOT EXISTS index_usage_rollups_by_user_id ON usage_rollups (user_id)",
+    )
+    .exec(db)
+    .await
+    .map_err(|_| StorageError::Unavailable)?;
+    toasty::sql::query(
+        "CREATE TABLE IF NOT EXISTS usage_rollup_batches (
+            batch_id TEXT PRIMARY KEY NOT NULL,
+            delta_count INTEGER NOT NULL
+        )",
+    )
+    .exec(db)
+    .await
+    .map_err(|_| StorageError::Unavailable)?;
+    Ok(())
+}
+
+async fn migrate_usage_rollups_columns(db: &mut Db) -> Result<(), StorageError> {
+    let info_rows = toasty::sql::query("PRAGMA table_info(\"usage_rollups\")")
+        .exec(db)
+        .await
+        .map_err(|_| StorageError::Unavailable)?;
+    let mut existing_cols = Vec::with_capacity(info_rows.len());
+    let mut provider_in_pk = false;
+    for row in &info_rows {
+        let fields = row
+            .as_record()
+            .map(|record| record.as_slice())
+            .ok_or(StorageError::Unavailable)?;
+        let Some(name) = fields.get(1).and_then(toasty::stmt::Value::as_str) else {
+            return Err(StorageError::Unavailable);
+        };
+        let pk_order = match fields.get(5) {
+            Some(toasty::stmt::Value::I64(v)) => *v,
+            _ => return Err(StorageError::Unavailable),
+        };
+        if name == "provider" && pk_order > 0 {
+            provider_in_pk = true;
+        }
+        existing_cols.push(name.to_owned());
+    }
+
+    const INT_METRIC_COLS: [&str; 16] = [
+        "requests",
+        "incomplete_requests",
+        "failed_requests",
+        "input_tokens",
+        "output_tokens",
+        "reasoning_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "cost_micro_usd",
+        "allowance",
+        "first_byte_ms_sum",
+        "first_byte_count",
+        "total_ms_sum",
+        "gen_ms_sum",
+        "gen_output_tokens",
+        "cost_known_requests",
+    ];
+
+    if !provider_in_pk {
+        let has_col = |col: &str| existing_cols.iter().any(|c| c == col);
+        let provider_expr = if has_col("provider") {
+            "provider"
+        } else {
+            "'opencode-go'"
+        };
+        let mut select_exprs = vec![
+            "utc_day".to_owned(),
+            "user_id".to_owned(),
+            "downstream_key_id".to_owned(),
+            provider_expr.to_owned(),
+            "model".to_owned(),
+            "protocol".to_owned(),
+        ];
+        for col in INT_METRIC_COLS {
+            if has_col(col) {
+                select_exprs.push(col.to_owned());
+            } else {
+                select_exprs.push("0".to_owned());
+            }
+        }
         toasty::sql::query(
-            "ALTER TABLE upstream_keys ADD COLUMN free_models_enabled BOOLEAN NOT NULL DEFAULT 1",
+            "CREATE TABLE usage_rollups_new (
+                utc_day TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                downstream_key_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                protocol TEXT NOT NULL,
+                requests INTEGER NOT NULL,
+                incomplete_requests INTEGER NOT NULL,
+                failed_requests INTEGER NOT NULL,
+                input_tokens INTEGER NOT NULL,
+                output_tokens INTEGER NOT NULL,
+                reasoning_tokens INTEGER NOT NULL,
+                cache_read_tokens INTEGER NOT NULL,
+                cache_write_tokens INTEGER NOT NULL,
+                cost_micro_usd INTEGER NOT NULL,
+                allowance INTEGER NOT NULL,
+                first_byte_ms_sum INTEGER NOT NULL,
+                first_byte_count INTEGER NOT NULL,
+                total_ms_sum INTEGER NOT NULL,
+                gen_ms_sum INTEGER NOT NULL,
+                gen_output_tokens INTEGER NOT NULL,
+                cost_known_requests INTEGER NOT NULL,
+                PRIMARY KEY (utc_day, user_id, downstream_key_id, provider, model, protocol)
+            )",
         )
         .exec(db)
         .await
         .map_err(|_| StorageError::Unavailable)?;
+        let insert_sql = format!(
+            "INSERT INTO usage_rollups_new (
+                utc_day, user_id, downstream_key_id, provider, model, protocol,
+                requests, incomplete_requests, failed_requests, input_tokens, output_tokens,
+                reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_micro_usd,
+                allowance, first_byte_ms_sum, first_byte_count, total_ms_sum, gen_ms_sum,
+                gen_output_tokens, cost_known_requests
+            ) SELECT {} FROM usage_rollups",
+            select_exprs.join(", ")
+        );
+        toasty::sql::query(insert_sql)
+            .exec(db)
+            .await
+            .map_err(|_| StorageError::Unavailable)?;
+        toasty::sql::query("DROP TABLE usage_rollups")
+            .exec(db)
+            .await
+            .map_err(|_| StorageError::Unavailable)?;
+        toasty::sql::query("ALTER TABLE usage_rollups_new RENAME TO usage_rollups")
+            .exec(db)
+            .await
+            .map_err(|_| StorageError::Unavailable)?;
+    } else {
+        for col in INT_METRIC_COLS {
+            if !existing_cols.iter().any(|c| c == col) {
+                toasty::sql::query(format!(
+                    "ALTER TABLE \"usage_rollups\" ADD COLUMN \"{col}\" INTEGER NOT NULL DEFAULT 0"
+                ))
+                .exec(db)
+                .await
+                .map_err(|_| StorageError::Unavailable)?;
+            }
+        }
     }
     Ok(())
 }
@@ -306,5 +516,128 @@ mod tests {
         let keys = reopened.list_upstream_keys().await.expect("list reopened");
         assert_eq!(keys.len(), 1);
         assert!(keys[0].free_models_enabled(), "case=reopen-still-true");
+        assert!(!keys[0].trace_enabled(), "case=reopen-trace-false");
+    }
+
+    #[tokio::test]
+    async fn migrates_legacy_tables_missing_trace_enabled_and_rollup_tables() {
+        use ocp_kernel_accounts::UserId;
+        use ocp_storage_contract::AccountStore;
+
+        let temp = TempDb::new("migrate-trace-and-rollups");
+        fresh_db(&temp).await;
+        raw_exec(&temp, "DROP TABLE usage_rollups").await;
+        raw_exec(&temp, "DROP TABLE usage_rollup_batches").await;
+        raw_exec(&temp, "DROP TABLE members").await;
+        raw_exec(
+            &temp,
+            "CREATE TABLE members (
+                id TEXT PRIMARY KEY NOT NULL,
+                clerk_subject TEXT NOT NULL,
+                email TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                role TEXT NOT NULL,
+                enabled BOOLEAN NOT NULL
+            )",
+        )
+        .await;
+        raw_exec(
+            &temp,
+            "INSERT INTO members (id, clerk_subject, email, display_name, role, enabled)
+             VALUES ('alice', 'clerk_alice', 'alice@example.com', 'Alice', 'member', 1)",
+        )
+        .await;
+        raw_exec(&temp, "DROP TABLE tokens").await;
+        raw_exec(
+            &temp,
+            "CREATE TABLE tokens (
+                id TEXT PRIMARY KEY NOT NULL,
+                owner_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                hash TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at_unix INTEGER NOT NULL,
+                last_used_at_unix INTEGER
+            )",
+        )
+        .await;
+        raw_exec(
+            &temp,
+            "CREATE UNIQUE INDEX index_tokens_by_hash ON tokens (hash)",
+        )
+        .await;
+
+        let storage = open_file(temp.path())
+            .await
+            .expect("migrates legacy schema");
+        let member = storage
+            .find_member(&UserId::new("alice"))
+            .await
+            .expect("find member")
+            .expect("alice exists");
+        assert!(!member.trace_enabled());
+
+        // Reopen is idempotent.
+        open_file(temp.path()).await.expect("idempotent reopen");
+    }
+
+    #[tokio::test]
+    async fn migrates_legacy_usage_rollups_without_provider_and_phase2_columns() {
+        use ocp_storage_contract::{UsageGroup, UsageQuery, UsageStore};
+
+        let temp = TempDb::new("migrate-rollups-v2");
+        fresh_db(&temp).await;
+        raw_exec(&temp, "DROP TABLE usage_rollups").await;
+        raw_exec(
+            &temp,
+            "CREATE TABLE usage_rollups (
+                utc_day TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                downstream_key_id TEXT NOT NULL,
+                model TEXT NOT NULL,
+                protocol TEXT NOT NULL,
+                requests INTEGER NOT NULL,
+                input_tokens INTEGER NOT NULL,
+                output_tokens INTEGER NOT NULL,
+                reasoning_tokens INTEGER NOT NULL,
+                cache_read_tokens INTEGER NOT NULL,
+                cache_write_tokens INTEGER NOT NULL,
+                cost_micro_usd INTEGER NOT NULL,
+                allowance INTEGER NOT NULL,
+                PRIMARY KEY (utc_day, user_id, downstream_key_id, model, protocol)
+            )",
+        )
+        .await;
+        raw_exec(
+            &temp,
+            "INSERT INTO usage_rollups (
+                utc_day, user_id, downstream_key_id, model, protocol,
+                requests, input_tokens, output_tokens, reasoning_tokens,
+                cache_read_tokens, cache_write_tokens, cost_micro_usd, allowance
+            ) VALUES (
+                '1970-01-01', 'alice', 'dk-1', 'claude-3-5', 'messages',
+                5, 100, 50, 10, 20, 5, 500, 2
+            )",
+        )
+        .await;
+
+        let storage = open_file(temp.path())
+            .await
+            .expect("migrates legacy usage_rollups");
+        let rows = storage
+            .query_usage(&UsageQuery::new(None, 0, 86_400_000, UsageGroup::ModelProvider).unwrap())
+            .await
+            .expect("query migrated rollups");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].group(), "claude-3-5|opencode-go");
+        assert_eq!(rows[0].provider(), "opencode-go");
+        assert_eq!(rows[0].requests(), 5);
+        assert_eq!(rows[0].reasoning_tokens(), 10);
+        assert_eq!(rows[0].cache_write_tokens(), 5);
+        assert_eq!(rows[0].incomplete_requests(), 0);
+        assert_eq!(rows[0].first_byte_count(), 0);
+
+        // Reopen is idempotent.
+        open_file(temp.path()).await.expect("idempotent reopen");
     }
 }

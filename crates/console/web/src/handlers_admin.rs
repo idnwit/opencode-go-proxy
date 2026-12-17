@@ -178,3 +178,100 @@ pub(crate) async fn edit_quota<B: ConsoleOperations>(
     detail_state.cost_dollars = None;
     render_member_detail(&state, &headers, &identity, user, detail_state).await
 }
+
+async fn set_member_trace<B: ConsoleOperations>(
+    state: &Shared<B>,
+    headers: &HeaderMap,
+    uri: &Uri,
+    id: String,
+    enabled: bool,
+) -> Result<Response, Response> {
+    let identity = authenticate(state, headers, uri).await?;
+    require_admin(&identity)?;
+    let user = UserId::new(id);
+    state
+        .ops
+        .set_member_trace_enabled(identity_clone(&identity), user.clone(), enabled)
+        .await
+        .map_err(|error| match error {
+            ocp_console_usecases::ConsoleError::NotFound => StatusCode::NOT_FOUND.into_response(),
+            _ => internal_error(),
+        })?;
+    render_member_detail(
+        state,
+        headers,
+        &identity,
+        user,
+        MemberDetailState::default(),
+    )
+    .await
+}
+
+pub(crate) async fn enable_member_trace<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(id): Path<String>,
+) -> Result<Response, Response> {
+    set_member_trace(&state, &headers, &uri, id, true).await
+}
+
+pub(crate) async fn disable_member_trace<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(id): Path<String>,
+) -> Result<Response, Response> {
+    set_member_trace(&state, &headers, &uri, id, false).await
+}
+
+async fn set_member_token_trace<B: ConsoleOperations>(
+    state: &Shared<B>,
+    headers: &HeaderMap,
+    uri: &Uri,
+    id: String,
+    token: String,
+    enabled: bool,
+) -> Result<Response, Response> {
+    let identity = authenticate(state, headers, uri).await?;
+    require_admin(&identity)?;
+    let user = UserId::new(id);
+    state
+        .ops
+        .set_token_trace_enabled(
+            identity_clone(&identity),
+            DownstreamKeyId::new(token),
+            enabled,
+        )
+        .await
+        .map_err(|error| match error {
+            ocp_console_usecases::ConsoleError::NotFound => StatusCode::NOT_FOUND.into_response(),
+            _ => internal_error(),
+        })?;
+    render_member_detail(
+        state,
+        headers,
+        &identity,
+        user,
+        MemberDetailState::default(),
+    )
+    .await
+}
+
+pub(crate) async fn enable_member_token_trace<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path((id, token)): Path<(String, String)>,
+) -> Result<Response, Response> {
+    set_member_token_trace(&state, &headers, &uri, id, token, true).await
+}
+
+pub(crate) async fn disable_member_token_trace<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path((id, token)): Path<(String, String)>,
+) -> Result<Response, Response> {
+    set_member_token_trace(&state, &headers, &uri, id, token, false).await
+}

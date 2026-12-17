@@ -23,6 +23,7 @@ fn member_from_row(row: MemberRow, policy: Option<&str>) -> Result<Member, Stora
         row.enabled,
         policy,
     )
+    .map(|member| member.with_trace_enabled(row.trace_enabled))
     .map_err(|_| StorageError::Unavailable)
 }
 
@@ -38,7 +39,8 @@ fn token_from_row(row: TokenRow) -> Result<DownstreamToken, StorageError> {
         status,
         row.created_at_unix,
         row.last_used_at_unix,
-    ))
+    )
+    .with_trace_enabled(row.trace_enabled))
 }
 
 impl AccountStore for SqliteStorage {
@@ -148,6 +150,7 @@ impl AccountStore for SqliteStorage {
                     .display_name(member.display_name())
                     .role(role)
                     .enabled(member.enabled())
+                    .trace_enabled(member.trace_enabled())
                     .exec(&mut tx)
                     .await
                     .map_err(map_error)?;
@@ -160,6 +163,7 @@ impl AccountStore for SqliteStorage {
                     .display_name(member.display_name())
                     .role(role)
                     .enabled(member.enabled())
+                    .trace_enabled(member.trace_enabled())
                     .exec(&mut tx)
                     .await
                     .map_err(map_error)?;
@@ -179,6 +183,7 @@ impl AccountStore for SqliteStorage {
             .status(codec::encode_token_status(token.status()))
             .created_at_unix(token.created_at_unix())
             .last_used_at_unix(token.last_used_at_unix())
+            .trace_enabled(token.trace_enabled())
             .exec(&mut db)
             .await
             .map_err(map_error)?;
@@ -236,6 +241,7 @@ impl AccountStore for SqliteStorage {
             .status(codec::encode_token_status(new_token.status()))
             .created_at_unix(new_token.created_at_unix())
             .last_used_at_unix(new_token.last_used_at_unix())
+            .trace_enabled(new_token.trace_enabled())
             .exec(&mut tx)
             .await
             .map_err(map_error)?;
@@ -270,6 +276,54 @@ impl AccountStore for SqliteStorage {
         };
         row.update()
             .last_used_at_unix(Some(used_at_unix))
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        tx.commit().await.map_err(map_error)?;
+        Ok(())
+    }
+
+    async fn set_member_trace_enabled(
+        &self,
+        id: &UserId,
+        enabled: bool,
+    ) -> Result<(), StorageError> {
+        let mut db = self.db();
+        let mut tx = db.transaction().await.map_err(map_error)?;
+        let existing = MemberRow::filter_by_id(id.as_str())
+            .first()
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        let Some(mut row) = existing else {
+            return Err(StorageError::NotFound);
+        };
+        row.update()
+            .trace_enabled(enabled)
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        tx.commit().await.map_err(map_error)?;
+        Ok(())
+    }
+
+    async fn set_token_trace_enabled(
+        &self,
+        id: &DownstreamKeyId,
+        enabled: bool,
+    ) -> Result<(), StorageError> {
+        let mut db = self.db();
+        let mut tx = db.transaction().await.map_err(map_error)?;
+        let existing = TokenRow::filter_by_id(id.as_str())
+            .first()
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        let Some(mut row) = existing else {
+            return Err(StorageError::NotFound);
+        };
+        row.update()
+            .trace_enabled(enabled)
             .exec(&mut tx)
             .await
             .map_err(map_error)?;

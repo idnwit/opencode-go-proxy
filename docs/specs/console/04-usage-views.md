@@ -30,8 +30,8 @@ Abstract: Members see their own usage dashboard and request history. Admins see 
 1. Rows are individual usage records, newest first.
 2. Filters: model, status, token, date range; filter state persists in the URL. The filter bar labels its date inputs, omits empty parameters from pushed URLs, offers a clear-filters action, and distinguishes "no requests yet" from "no matches for these filters". Filtering does not depend on keyboard-only controls.
 3. Row selection opens the read-only detail drawer and is keyboard accessible (Enter/Space); the drawer is reachable on every page that renders request history and fits narrow viewports.
-4. History contains metadata only; there is no prompt or completion content anywhere in the console.
-5. `TBD: retention window?` — durable SQLite history persists across restarts; no automated eviction exists yet.
+4. History contains metadata only by default; when admin trace mode is enabled for a member, downstream token, or upstream key, the in-memory detail drawer also shows the captured full `request_body` (never stored on disk).
+5. Retention: the console keeps only the **1000 most recent requests** in an in-memory ring buffer; older requests evict automatically and the buffer clears on restart. Durable stats come from SQLite rollups flushed every 60 seconds.
 
 ## Admin views
 
@@ -43,7 +43,7 @@ Abstract: Members see their own usage dashboard and request history. Admins see 
 
 ## Data freshness
 
-1. Usage data reflects completed metering writes; the console states honestly when data may lag, with the message `data may lag a few seconds`.
+1. Usage rollups flush every 60 seconds; the console states honestly when data may lag (`data may lag up to 60 seconds`), while `/requests` reflects the live in-memory ring buffer.
 2. No real-time push: pages refresh through normal navigation or manual refresh. `TBD: htmx polling for dashboards?`
 
 ## Invariants

@@ -39,16 +39,17 @@ const fn nullable(name: &'static str) -> ColumnSpec {
     }
 }
 
-const MEMBERS_COLUMNS: [ColumnSpec; 6] = [
+const MEMBERS_COLUMNS: [ColumnSpec; 7] = [
     nn("id"),
     nn("clerk_subject"),
     nn("email"),
     nn("display_name"),
     nn("role"),
     nn("enabled"),
+    nn("trace_enabled"),
 ];
 
-const TOKENS_COLUMNS: [ColumnSpec; 7] = [
+const TOKENS_COLUMNS: [ColumnSpec; 8] = [
     nn("id"),
     nn("owner_id"),
     nn("name"),
@@ -56,6 +57,7 @@ const TOKENS_COLUMNS: [ColumnSpec; 7] = [
     nn("status"),
     nn("created_at_unix"),
     nullable("last_used_at_unix"),
+    nn("trace_enabled"),
 ];
 
 const PRIVATE_POLICY_COLUMNS: [ColumnSpec; 2] = [nn("user_id"), nn("policy")];
@@ -86,17 +88,45 @@ const USAGE_COLUMNS: [ColumnSpec; 19] = [
     nn("total_ms"),
 ];
 
-const UPSTREAM_KEY_COLUMNS: [ColumnSpec; 7] = [
+const UPSTREAM_KEY_COLUMNS: [ColumnSpec; 8] = [
     nn("id"),
     nn("secret"),
     nn("enabled"),
     nn("free_models_enabled"),
+    nn("trace_enabled"),
     nn("created_at_unix"),
     nn("last_enabled_at_unix"),
     nullable("disable_cause"),
 ];
 
-const TABLE_SPECS: [TableSpec; 7] = [
+const USAGE_ROLLUPS_COLUMNS: [ColumnSpec; 22] = [
+    nn("utc_day"),
+    nn("user_id"),
+    nn("downstream_key_id"),
+    nn("provider"),
+    nn("model"),
+    nn("protocol"),
+    nn("requests"),
+    nn("incomplete_requests"),
+    nn("failed_requests"),
+    nn("input_tokens"),
+    nn("output_tokens"),
+    nn("reasoning_tokens"),
+    nn("cache_read_tokens"),
+    nn("cache_write_tokens"),
+    nn("cost_micro_usd"),
+    nn("allowance"),
+    nn("first_byte_ms_sum"),
+    nn("first_byte_count"),
+    nn("total_ms_sum"),
+    nn("gen_ms_sum"),
+    nn("gen_output_tokens"),
+    nn("cost_known_requests"),
+];
+
+const USAGE_ROLLUP_BATCHES_COLUMNS: [ColumnSpec; 2] = [nn("batch_id"), nn("delta_count")];
+
+const TABLE_SPECS: [TableSpec; 9] = [
     TableSpec {
         name: "members",
         columns: &MEMBERS_COLUMNS,
@@ -138,6 +168,25 @@ const TABLE_SPECS: [TableSpec; 7] = [
         columns: &UPSTREAM_KEY_COLUMNS,
         primary_key: &["id"],
         unique: &[&["secret"]],
+    },
+    TableSpec {
+        name: "usage_rollups",
+        columns: &USAGE_ROLLUPS_COLUMNS,
+        primary_key: &[
+            "utc_day",
+            "user_id",
+            "downstream_key_id",
+            "provider",
+            "model",
+            "protocol",
+        ],
+        unique: &[],
+    },
+    TableSpec {
+        name: "usage_rollup_batches",
+        columns: &USAGE_ROLLUP_BATCHES_COLUMNS,
+        primary_key: &["batch_id"],
+        unique: &[],
     },
 ];
 

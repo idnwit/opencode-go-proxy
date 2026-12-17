@@ -134,6 +134,16 @@ where
     pub fn usecases(&self) -> &ConsoleUseCases<S, U> {
         &self.usecases
     }
+
+    /// Attaches a live in-memory request log for `/requests`, dashboard recent
+    /// rows, and member detail history.
+    pub fn with_live_requests(
+        mut self,
+        log: std::sync::Arc<dyn ocp_console_usecases::LiveRequestLog>,
+    ) -> Self {
+        self.usecases.set_live_requests(log);
+        self
+    }
     /// Returns the identity adapter implementation.
     pub fn identity(&self) -> &V {
         &self.identity

@@ -307,6 +307,42 @@ where
             .await
     }
 
+    async fn set_member_trace_enabled(
+        &self,
+        identity: ConsoleIdentity,
+        user: UserId,
+        enabled: bool,
+    ) -> Result<(), ConsoleError> {
+        self.account
+            .usecases
+            .set_member_trace_enabled(&identity, &user, enabled)
+            .await
+    }
+
+    async fn set_token_trace_enabled(
+        &self,
+        identity: ConsoleIdentity,
+        token: DownstreamKeyId,
+        enabled: bool,
+    ) -> Result<(), ConsoleError> {
+        self.account
+            .usecases
+            .set_token_trace_enabled(&identity, &token, enabled)
+            .await
+    }
+
+    async fn set_pool_key_trace_enabled(
+        &self,
+        identity: ConsoleIdentity,
+        key: KeyId,
+        enabled: bool,
+    ) -> Result<(), ConsoleError> {
+        self.account
+            .usecases
+            .set_pool_key_trace_enabled(&identity, &key, enabled)
+            .await
+    }
+
     async fn delete_pool_key(
         &self,
         identity: ConsoleIdentity,

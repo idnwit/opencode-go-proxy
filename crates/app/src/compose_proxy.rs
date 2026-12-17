@@ -29,9 +29,10 @@ use ocp_upstream_opencode_go::OpenCodeGoClient;
 
 use crate::config::{
     DEFAULT_CONSOLE_SERVICE_URL, DEFAULT_EDGE_BIND, DEFAULT_POOL_SYNC_INTERVAL_SECS,
-    DEFAULT_UPSTREAM_BASE_URL, DEFAULT_USER_AGENT, ENV_CONSOLE_SERVICE_URL, ENV_EDGE_BIND,
-    ENV_INJECT_INCLUDE_USAGE, ENV_METER_POLL_INTERVAL_SECS, ENV_POOL_SYNC_INTERVAL_SECS,
-    ENV_UPSTREAM_BASE_URL, ENV_USER_AGENT, collect, parse_service_token,
+    DEFAULT_UPSTREAM_BASE_URL, DEFAULT_USAGE_ROLLUP_INTERVAL_SECS, DEFAULT_USER_AGENT,
+    ENV_CONSOLE_SERVICE_URL, ENV_EDGE_BIND, ENV_INJECT_INCLUDE_USAGE, ENV_METER_POLL_INTERVAL_SECS,
+    ENV_POOL_SYNC_INTERVAL_SECS, ENV_UPSTREAM_BASE_URL, ENV_USAGE_ROLLUP_INTERVAL_SECS,
+    ENV_USER_AGENT, collect, parse_service_token,
 };
 use crate::env::{optional, parse_bool};
 use crate::meter_poll::{DEFAULT_METER_POLL_INTERVAL_SECS, spawn_meter_poll_loop};
@@ -50,6 +51,7 @@ pub struct ProxyBinConfig {
     service_token: ocp_internal_api::ServiceToken,
     sync_interval_secs: u64,
     meter_poll_interval_secs: u64,
+    usage_rollup_interval_secs: u64,
 }
 
 impl fmt::Debug for ProxyBinConfig {
@@ -98,6 +100,10 @@ impl ProxyBinConfig {
             vars.get(ENV_METER_POLL_INTERVAL_SECS),
             DEFAULT_METER_POLL_INTERVAL_SECS,
         )?;
+        let usage_rollup_interval_secs = parse_interval(
+            vars.get(ENV_USAGE_ROLLUP_INTERVAL_SECS),
+            DEFAULT_USAGE_ROLLUP_INTERVAL_SECS,
+        )?;
         Ok(Self {
             edge_bind,
             upstream_base_url,
@@ -107,6 +113,7 @@ impl ProxyBinConfig {
             service_token,
             sync_interval_secs,
             meter_poll_interval_secs,
+            usage_rollup_interval_secs,
         })
     }
 
@@ -188,6 +195,7 @@ pub async fn build_proxy(config: &ProxyBinConfig) -> Result<ProxyServices, AppEr
         config.user_agent.clone(),
         config.inject_include_usage,
     );
+    let rollup_accumulator = Arc::new(ocp_internal_client::UsageRollupAccumulator::new());
     let forwarder: ProductionForwarder = Forwarder::new(
         upstream,
         ocp_edge_forward::ValidateMode::Remote(ocp_internal_client::RemoteValidate::new(
@@ -198,10 +206,18 @@ pub async fn build_proxy(config: &ProxyBinConfig) -> Result<ProxyServices, AppEr
         rewrite,
         clock,
         ids,
-        ocp_internal_client::remote_usage_sink(client.clone()),
+        ocp_internal_client::remote_usage_sink_with_rollup(
+            client.clone(),
+            Arc::clone(&rollup_accumulator),
+        ),
     );
     let forwarder = Arc::new(forwarder);
     let (first_sync_tx, first_sync_rx) = tokio::sync::watch::channel(false);
+    ocp_internal_client::spawn_usage_rollup_loop(
+        Arc::new(client.clone()),
+        rollup_accumulator,
+        config.usage_rollup_interval_secs,
+    );
     spawn_pool_sync_loop(
         Arc::clone(&forwarder),
         client,

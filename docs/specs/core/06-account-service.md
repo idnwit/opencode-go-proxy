@@ -23,8 +23,9 @@ Served by the console service under `/proxy/`; it is the only service-to-service
 
 | Endpoint | Direction | Purpose |
 |---|---|---|
-| `POST /proxy/auth/validate` | proxy → console service | validate a downstream key, return principal plus quota verdict |
-| `POST /proxy/usage/report` | proxy → console service | submit one usage record, idempotent by record id |
+| `POST /proxy/auth/validate` | proxy → console service | validate a downstream key, return principal, quota verdict, and `trace_enabled` |
+| `POST /proxy/usage/report` | proxy → console service | submit one live request event (with optional traced `request_body`) for the console's in-memory 1000-entry buffer |
+| `POST /proxy/usage/rollup` | proxy → console service | submit a 60-second batch of pre-aggregated `(utc_day, user_id, downstream_key_id, model, protocol)` stats deltas |
 | `POST /proxy/pool/sync` | bidirectional | proxy reports runtime pool status and meters; receives authoritative key set |
 
 ### Auth validate
@@ -61,7 +62,7 @@ sequenceDiagram
 0. Before the first successful sync the runtime pool is empty and inference rejects `503`; this is consistent with validation failing closed.
 1. The proxy polls at a fixed interval — 10 seconds by default, configurable per deployment; pool changes made through the console `/admin/pool` page propagate within one interval. `TBD: push-channel alternative`. A failed sync round leaves the last-known pool in place; inference continues because validate is the fail-closed gate.
 2. Upstream: the proxy reports per-key runtime state — cooldown, sticky session counts, last error class, and meter snapshots it observes. An `invalid_credential` failure report must carry the unix-seconds instant at which the proxy observed that failure.
-3. Downstream: the console service returns the full authoritative key set, including key material, operator enablement, and per-key `free_models_enabled` (additive optional field, defaulting to `true`); the proxy reconciles its runtime pool to match. A sticky mapping whose key is removed fails over on the next request exactly as if the key had reported an upstream failure.
+3. Downstream: the console service returns the full authoritative key set, including key material, operator enablement, per-key `free_models_enabled` (additive optional field, defaulting to `true`), and per-key `trace_enabled` (defaulting to `false`); the proxy reconciles its runtime pool to match. A sticky mapping whose key is removed fails over on the next request exactly as if the key had reported an upstream failure.
 4. Key material crosses this channel; it requires TLS or loopback and follows the redaction rules of `03-accounts.md`. The console UI never renders key material; only the masked form appears.
 5. Disable-cause ownership is explicit:
    - operator disable: console-service authoritative; sync applies it.

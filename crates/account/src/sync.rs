@@ -247,6 +247,7 @@ fn authoritative_wire(
     )
     .with_free_models_enabled(key.free_models_enabled())
     .with_clear_invalid_credential(clear_invalid_credential)
+    .with_trace_enabled(key.trace_enabled())
 }
 
 /// Computes whether the response repeats the proxy's local latch clear.

@@ -375,3 +375,20 @@ async fn manual_disable_of_unlatched_key_reports_manual_cause_after_restart() {
         "case=manual-status"
     );
 }
+
+#[tokio::test]
+async fn sync_propagates_trace_enabled_on_authoritative_keys() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "uk-a", "oc_sk_alpha0000000000000", true).await;
+    seed_key(&storage, "uk-b", "oc_sk_bravo0000000000000", true).await;
+    storage
+        .set_upstream_key_trace_enabled(&KeyId::new("uk-b"), true)
+        .await
+        .unwrap();
+    let registry = RuntimeRegistry::new();
+    let response = sync(&storage, &registry, &PoolSyncRequest::default())
+        .await
+        .unwrap();
+    assert!(!response.keys()[0].trace_enabled(), "case=uk-a-false");
+    assert!(response.keys()[1].trace_enabled(), "case=uk-b-true");
+}

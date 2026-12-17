@@ -60,6 +60,7 @@ where
     key_material: K,
     keypool: Mutex<KeyPool>,
     free_models: RwLock<HashSet<String>>,
+    traced_upstream_keys: RwLock<HashSet<KeyId>>,
     rewrite_config: IngressRewriteConfig,
     pub(crate) clock: ClockFn,
     pub(crate) ids: IdGenFn,
@@ -124,6 +125,7 @@ where
             key_material,
             keypool: Mutex::new(keypool),
             free_models: RwLock::new(HashSet::new()),
+            traced_upstream_keys: RwLock::new(HashSet::new()),
             rewrite_config,
             clock,
             ids,
@@ -243,6 +245,20 @@ where
             .unwrap_or_else(PoisonError::into_inner) = models;
     }
 
+    pub(crate) fn update_traced_upstream_keys(&self, keys: HashSet<KeyId>) {
+        *self
+            .traced_upstream_keys
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = keys;
+    }
+
+    pub(crate) fn is_upstream_key_traced(&self, key_id: &KeyId) -> bool {
+        self.traced_upstream_keys
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(key_id)
+    }
+
     fn facts(
         &self,
         validated: &crate::validate::Validated,
@@ -258,10 +274,22 @@ where
             protocol: request.protocol(),
             request_model,
             started_at_unix_ms,
+            trace_enabled: validated.trace_enabled(),
         }
     }
 
-    pub(crate) fn finalize_facts(&self, seed: &UsageFactsSeed, key_id: KeyId) -> UsageFacts {
+    pub(crate) fn finalize_facts(
+        &self,
+        seed: &UsageFactsSeed,
+        key_id: KeyId,
+        request_body: &[u8],
+    ) -> UsageFacts {
+        let traced = seed.trace_enabled || self.is_upstream_key_traced(&key_id);
+        let captured_body = if traced {
+            Some(String::from_utf8_lossy(request_body).into_owned())
+        } else {
+            None
+        };
         UsageFacts {
             user_id: seed.user_id.clone(),
             downstream_key_id: seed.downstream_key_id.clone(),
@@ -271,6 +299,7 @@ where
             request_model: seed.request_model.clone(),
             started_at_unix_ms: seed.started_at_unix_ms,
             first_byte_ms: None,
+            request_body: captured_body,
         }
     }
 
@@ -321,6 +350,7 @@ pub(crate) struct UsageFactsSeed {
     pub(crate) protocol: ProtocolFamily,
     pub(crate) request_model: Option<String>,
     pub(crate) started_at_unix_ms: u64,
+    pub(crate) trace_enabled: bool,
 }
 
 pub(crate) fn pool_exhausted() -> ProxyError {
