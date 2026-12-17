@@ -26,7 +26,7 @@ use crate::{ClockFn, IdGenFn};
 ///
 /// [`spawn_usage_sink`] covers the standard spawn-onto-the-current-runtime
 /// implementation over any storage adapter.
-pub type UsageSink = Arc<dyn Fn(UsageRecord) + Send + Sync>;
+pub type UsageSink = Arc<dyn Fn(UsageRecord, Option<String>) + Send + Sync>;
 
 /// Builds the standard usage sink that spawns each append on the current
 /// tokio runtime. The storage handle is borrowed and cloned per record.
@@ -35,7 +35,7 @@ where
     S: UsageStore + Send + Sync + 'static,
 {
     let storage = Arc::clone(storage);
-    Arc::new(move |record| {
+    Arc::new(move |record, _request_body| {
         let storage = Arc::clone(&storage);
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
@@ -62,6 +62,7 @@ pub(crate) struct UsageFacts {
     pub(crate) request_model: Option<String>,
     pub(crate) started_at_unix_ms: u64,
     pub(crate) first_byte_ms: Option<u64>,
+    pub(crate) request_body: Option<String>,
 }
 
 /// Builds the record for one terminated exchange, or `None` when no model is
@@ -157,6 +158,6 @@ pub(crate) fn finalize(
     sink: &UsageSink,
 ) {
     if let Some(record) = build_record(facts, observation, status, clock, ids) {
-        sink(record);
+        sink(record, facts.request_body.clone());
     }
 }

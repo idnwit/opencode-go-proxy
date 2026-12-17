@@ -31,6 +31,7 @@ use crate::authenticate::{authenticate, enforce_member_quota};
 pub struct Validated {
     user_id: UserId,
     downstream_key_id: DownstreamKeyId,
+    trace_enabled: bool,
 }
 
 impl Validated {
@@ -39,7 +40,14 @@ impl Validated {
         Self {
             user_id,
             downstream_key_id,
+            trace_enabled: false,
         }
+    }
+
+    /// Sets whether request tracing is enabled for this validated principal.
+    pub fn with_trace_enabled(mut self, trace_enabled: bool) -> Self {
+        self.trace_enabled = trace_enabled;
+        self
     }
 
     /// Returns the internal member id.
@@ -50,6 +58,11 @@ impl Validated {
     /// Returns the downstream key id.
     pub fn downstream_key_id(&self) -> &DownstreamKeyId {
         &self.downstream_key_id
+    }
+
+    /// Returns whether request tracing is enabled for this principal or key.
+    pub fn trace_enabled(&self) -> bool {
+        self.trace_enabled
     }
 }
 
@@ -106,10 +119,11 @@ where
         let model_id = ModelId::new(model)
             .map_err(|_| ProxyError::new(ErrorCode::ValidationError, "model id invalid"))?;
         enforce_member_quota(self.storage.as_ref(), &auth.member, &model_id, now_unix).await?;
-        Ok(Validated::new(
-            auth.member.id().clone(),
-            auth.token.id().clone(),
-        ))
+        let trace_enabled = auth.member.trace_enabled() || auth.token.trace_enabled();
+        Ok(
+            Validated::new(auth.member.id().clone(), auth.token.id().clone())
+                .with_trace_enabled(trace_enabled),
+        )
     }
 }
 

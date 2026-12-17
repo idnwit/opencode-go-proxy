@@ -9,7 +9,8 @@ mod validate;
 
 pub use error::WireError;
 pub use report::{
-    ProtocolWire, UsageRecordWire, UsageReportRequest, UsageReportResponse, UsageStatusWire,
+    ProtocolWire, UsageRecordWire, UsageReportRequest, UsageReportResponse, UsageRollupEntryWire,
+    UsageRollupRequest, UsageRollupResponse, UsageStatusWire,
 };
 pub use sync::{
     AuthoritativeKeyWire, DisableCauseWire, FailureClassWire, KeyMaterial, MeterSnapshotWire,

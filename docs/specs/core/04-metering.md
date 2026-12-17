@@ -35,8 +35,8 @@ Abstract: Every inference response is metered by parsing token and cost data out
 | `status` | proxy | `completed` / `incomplete` / `failed` |
 | `latency_ms` | proxy clock | first byte and total |
 
-1. Records are append-only; nothing updates or deletes them except retention.
-2. Records never contain prompt text, completion text, or tool call arguments.
+38. Records are append-only in concept; durable storage persists pre-aggregated rollups keyed by `(utc_day, user_id, downstream_key_id, provider, model, protocol)` flushed by the proxy every 60 seconds, while individual request events live in the console's in-memory 1000-entry ring buffer for `/requests`. Each rollup carries `requests` (completed + incomplete), `incomplete_requests`, `failed_requests`, token totals (`input`, `output`, `reasoning`, `cache_read`, `cache_write`), `cost_micro_usd`, `cost_known_requests`, `allowance`, and timing sums (`first_byte_ms_sum`, `first_byte_count`, `total_ms_sum`, `gen_ms_sum`, `gen_output_tokens`) for weighted avg TTFT and TPS.
+39. Durable records and default logs never contain prompt text, completion text, or tool call arguments. Optional request body capture for the in-memory ring buffer is off by default and only enabled when an admin activates trace mode for a specific member, downstream token, or upstream key; traced bodies stay strictly in RAM (never written to SQLite or log files) and evict with the 1000-entry ring buffer.
 
 ## Cost normalization
 
@@ -54,8 +54,8 @@ Abstract: Every inference response is metered by parsing token and cost data out
 ## Aggregation
 
 1. Stats queries group usage records by user, model, protocol, quota scope, and UTC day.
-2. Aggregation happens at query time in the console service over records in its storage port; no pre-computed counters are required.
-3. Quota enforcement reads the same recorded usage; in-flight and not-yet-reported consumption is invisible to validation, so enforcement lags reality by the report path delay.
+2. Aggregation happens on the proxy into `(utc_day, user_id, downstream_key_id, model, protocol)` rollup deltas and flushes every 60 seconds to the console service (`POST /proxy/usage/rollup`) for batch SQLite persistence.
+3. Quota enforcement reads the same durable rollup usage; in-flight and not-yet-flushed consumption is invisible to validation, so enforcement lags reality by up to the 60-second flush interval.
 
 ### Amendments after implementation review
 

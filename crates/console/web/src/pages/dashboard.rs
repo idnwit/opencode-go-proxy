@@ -187,7 +187,7 @@ fn chart_section(view: &DashboardView) -> View {
         section(class="fe-panel") {
             div(class="fe-panel__head") {
                 h2(class="fe-panel__title") { "Usage over time" }
-                span(class="fe-panel__meta") { "tokens · data may lag a few seconds" }
+                span(class="fe-panel__meta") { "tokens · data may lag up to 60 seconds" }
             }
             div(class="fe-panel__body") {
                 div(class="fe-chart") { (chart) }
@@ -254,6 +254,35 @@ fn recent_panel(view: &DashboardView) -> View {
     }
 }
 
+/// Formats the optional cache-hit subline for the Tokens stat card.
+pub(crate) fn tokens_subline(totals: &ocp_console_usecases::Totals) -> Option<String> {
+    totals
+        .cache_hit_percent
+        .map(|percent| format!("cache hit {percent}%"))
+}
+
+/// Formats the optional TTFT / TPS subline for the Requests stat card.
+pub(crate) fn speed_subline(totals: &ocp_console_usecases::Totals) -> Option<String> {
+    match (totals.avg_ttft_ms, totals.avg_tps) {
+        (Some(ttft), Some(tps)) => Some(format!(
+            "avg TTFT {} · avg {}",
+            fmt::ttft(ttft),
+            fmt::tps(tps)
+        )),
+        (Some(ttft), None) => Some(format!("avg TTFT {}", fmt::ttft(ttft))),
+        (None, Some(tps)) => Some(format!("avg {}", fmt::tps(tps))),
+        (None, None) => None,
+    }
+}
+
+/// Renders a `StatCard` with an optional subline, omitting `.fe-stat__delta` when `None`.
+pub(crate) fn stat_with_opt_sub(label: &'static str, value: String, sub: Option<String>) -> View {
+    match sub {
+        Some(sub) => view! { StatCard(label=label, value=value, sub=sub) },
+        None => view! { StatCard(label=label, value=value) },
+    }
+}
+
 /// Renders the full `<main>` fragment for the dashboard.
 pub(crate) fn render(view: &DashboardView) -> View {
     let header = dashboard_header();
@@ -263,16 +292,24 @@ pub(crate) fn render(view: &DashboardView) -> View {
     let chart = chart_section(view);
     let ranks = rank_grid(view);
     let recent = recent_panel(view);
-    let tokens_value = fmt::tokens(view.totals.input_tokens + view.totals.output_tokens);
-    let requests_value = view.totals.requests.to_string();
+    let tokens_card = stat_with_opt_sub(
+        "Tokens",
+        fmt::tokens(view.totals.input_tokens + view.totals.output_tokens),
+        tokens_subline(&view.totals),
+    );
+    let requests_card = stat_with_opt_sub(
+        "Requests",
+        view.totals.requests.to_string(),
+        speed_subline(&view.totals),
+    );
     let cost_value = format!("~{}", fmt::cost(view.totals.cost_micro_usd));
     let content = view! {
         (header)
         (banner)
         PeriodPills(active=view.period, base="")
         section(class="fe-stats", "aria-label"="Usage summary") {
-            StatCard(label="Tokens", value=tokens_value)
-            StatCard(label="Requests", value=requests_value)
+            (tokens_card)
+            (requests_card)
             StatCard(label="Est. cost", value=cost_value)
             (quota_card)
         }

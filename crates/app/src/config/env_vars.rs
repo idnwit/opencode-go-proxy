@@ -37,6 +37,10 @@ pub const ENV_SERVICE_TOKEN_PROXY: &str = "OCP_SERVICE_TOKEN_PROXY";
 pub const ENV_POOL_SYNC_INTERVAL_SECS: &str = "OCP_POOL_SYNC_INTERVAL_SECS";
 /// Upstream meter-polling interval in seconds.
 pub const ENV_METER_POLL_INTERVAL_SECS: &str = "OCP_METER_POLL_INTERVAL_SECS";
+/// Usage rollup flush interval in seconds; defaults to 60 per the spec.
+pub const ENV_USAGE_ROLLUP_INTERVAL_SECS: &str = "OCP_USAGE_ROLLUP_INTERVAL_SECS";
+/// Default usage rollup flush interval in seconds.
+pub const DEFAULT_USAGE_ROLLUP_INTERVAL_SECS: u64 = 60;
 /// SQLite database path owned by the console service.
 pub const ENV_ACCOUNT_DB_PATH: &str = "OCP_ACCOUNT_DB_PATH";
 /// Default console-service SQLite database path.

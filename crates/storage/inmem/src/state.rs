@@ -1,6 +1,6 @@
 //! Internal storage state. All collections are keyed in deterministic order.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use ocp_kernel_accounts::{DownstreamKeyId, DownstreamToken, Member, Team, TeamId, UserId};
 use ocp_kernel_keypool::KeyId;
@@ -13,6 +13,38 @@ use ocp_storage_contract::StoredUpstreamKey;
 /// policy is `TBD` in `docs/specs/core/03-accounts.md`.
 pub(crate) const MAX_USAGE_RECORDS: usize = 100_000;
 
+/// Key for an in-memory usage rollup bucket:
+/// `(utc_day, user_id, downstream_key_id, provider, model_or_empty, protocol_str)`.
+pub(crate) type RollupKey = (
+    String,
+    UserId,
+    DownstreamKeyId,
+    String,
+    String,
+    &'static str,
+);
+
+/// Accumulated counters for one usage rollup bucket.
+#[derive(Default)]
+pub(crate) struct RollupTotals {
+    pub(crate) requests: u64,
+    pub(crate) incomplete_requests: u64,
+    pub(crate) failed_requests: u64,
+    pub(crate) input_tokens: u64,
+    pub(crate) output_tokens: u64,
+    pub(crate) reasoning_tokens: u64,
+    pub(crate) cache_read_tokens: u64,
+    pub(crate) cache_write_tokens: u64,
+    pub(crate) cost_micro_usd: u64,
+    pub(crate) allowance: u64,
+    pub(crate) first_byte_ms_sum: u64,
+    pub(crate) first_byte_count: u64,
+    pub(crate) total_ms_sum: u64,
+    pub(crate) gen_ms_sum: u64,
+    pub(crate) gen_output_tokens: u64,
+    pub(crate) cost_known_requests: u64,
+}
+
 /// Mutable storage state owned behind one lock inside [`crate::InMemoryStorage`].
 pub(crate) struct State {
     pub(crate) members: BTreeMap<UserId, Member>,
@@ -21,6 +53,10 @@ pub(crate) struct State {
     pub(crate) token_hashes: HashMap<ocp_kernel_accounts::TokenHash, DownstreamKeyId>,
     /// Append-only usage records in insertion order; eviction drops the oldest.
     pub(crate) usage: VecDeque<UsageRecord>,
+    /// Pre-aggregated usage rollups keyed by `(utc_day, user_id, downstream_key_id, provider, model, protocol)`.
+    pub(crate) usage_rollups: BTreeMap<RollupKey, RollupTotals>,
+    /// Applied rollup batch ids for idempotency.
+    pub(crate) usage_rollup_batches: HashSet<String>,
     pub(crate) private_policies: BTreeMap<UserId, QuotaPolicy>,
     pub(crate) teams: BTreeMap<TeamId, Team>,
     /// Bare memberships keyed by (team, user); the value is the membership
@@ -37,6 +73,8 @@ impl State {
             tokens: BTreeMap::new(),
             token_hashes: HashMap::new(),
             usage: VecDeque::new(),
+            usage_rollups: BTreeMap::new(),
+            usage_rollup_batches: HashSet::new(),
             private_policies: BTreeMap::new(),
             teams: BTreeMap::new(),
             memberships: BTreeMap::new(),

@@ -289,3 +289,44 @@ fn replace_token_rejects_already_revoked_missing_and_colliding_without_mutation(
         "rejected replacement must not insert new token"
     );
 }
+
+#[test]
+fn set_member_and_token_trace_enabled_toggles_and_preserves() {
+    let storage = InMemoryStorage::new();
+    let owner = UserId::new("alice");
+    let tok = token("tok-1", &owner, &secret('a'));
+    block_on(storage.upsert_member(&member("alice"))).expect("upsert member");
+    block_on(storage.create_token(&tok)).expect("create token");
+
+    assert!(
+        !block_on(storage.find_member(&owner))
+            .unwrap()
+            .unwrap()
+            .trace_enabled()
+    );
+    assert!(!block_on(storage.list_tokens(&owner)).unwrap()[0].trace_enabled());
+
+    block_on(storage.set_member_trace_enabled(&owner, true)).expect("enable member trace");
+    block_on(storage.set_token_trace_enabled(tok.id(), true)).expect("enable token trace");
+
+    let (found_member, found_tok) = block_on(storage.find_token(tok.hash()))
+        .unwrap()
+        .expect("token found");
+    assert!(found_member.trace_enabled());
+    assert!(found_tok.trace_enabled());
+
+    // Preserved across touch_token and revoke_token.
+    block_on(storage.touch_token(tok.id(), 2_000)).expect("touch");
+    block_on(storage.revoke_token(tok.id())).expect("revoke");
+    assert!(block_on(storage.list_tokens(&owner)).unwrap()[0].trace_enabled());
+
+    let err_member = block_on(storage.set_member_trace_enabled(&UserId::new("ghost"), true));
+    assert_eq!(
+        err_member,
+        Err(ocp_storage_contract::StorageError::NotFound)
+    );
+    let err_token = block_on(
+        storage.set_token_trace_enabled(&ocp_kernel_accounts::DownstreamKeyId::new("ghost"), true),
+    );
+    assert_eq!(err_token, Err(ocp_storage_contract::StorageError::NotFound));
+}

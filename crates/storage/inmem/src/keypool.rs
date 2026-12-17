@@ -71,6 +71,7 @@ impl KeyPoolStore for InMemoryStorage {
             copy.created_at_unix(),
         )
         .with_free_models_enabled(copy.free_models_enabled())
+        .with_trace_enabled(copy.trace_enabled())
         .with_last_enabled_at_unix(last_enabled)
         .with_disable_cause(cause);
         state.upstream_keys.insert(id.clone(), updated);
@@ -85,6 +86,18 @@ impl KeyPoolStore for InMemoryStorage {
         let mut state = self.write()?;
         let existing = state.upstream_keys.get(id).ok_or(StorageError::NotFound)?;
         let updated = rebuild::upstream_key(existing).with_free_models_enabled(enabled);
+        state.upstream_keys.insert(id.clone(), updated);
+        Ok(())
+    }
+
+    async fn set_upstream_key_trace_enabled(
+        &self,
+        id: &KeyId,
+        enabled: bool,
+    ) -> Result<(), StorageError> {
+        let mut state = self.write()?;
+        let existing = state.upstream_keys.get(id).ok_or(StorageError::NotFound)?;
+        let updated = rebuild::upstream_key(existing).with_trace_enabled(enabled);
         state.upstream_keys.insert(id.clone(), updated);
         Ok(())
     }
@@ -107,6 +120,7 @@ impl KeyPoolStore for InMemoryStorage {
             copy.created_at_unix(),
         )
         .with_free_models_enabled(copy.free_models_enabled())
+        .with_trace_enabled(copy.trace_enabled())
         .with_last_enabled_at_unix(copy.last_enabled_at_unix())
         .with_disable_cause(Some(DisableReason::InvalidCredential));
         state.upstream_keys.insert(id.clone(), updated);

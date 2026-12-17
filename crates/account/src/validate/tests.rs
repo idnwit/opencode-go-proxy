@@ -297,3 +297,77 @@ async fn per_model_dimension_enforces_only_matching_model() {
     };
     assert_eq!(quota, QuotaVerdict::Allow, "case=other-model-allowed");
 }
+
+#[tokio::test]
+async fn rollup_usage_enforces_quota_via_query_usage() {
+    use ocp_storage_contract::UsageRollupDelta;
+    let storage = InMemoryStorage::new();
+    let (user, hash) = seed_member_with_token(&storage, 8).await;
+    storage
+        .set_private_policy(&user, Some(finite_policy(Dimension::TokensTotal, 100)))
+        .await
+        .unwrap();
+    // NOW = 1_700_100_000 -> 2023-11-16 UTC.
+    let delta = UsageRollupDelta::new(
+        "2023-11-16".to_owned(),
+        user,
+        DownstreamKeyId::new("key-8"),
+        Some("muse-large".to_owned()),
+        ProtocolFamily::AnthropicMessages,
+        1,
+        60,
+        30,
+        0,
+        10,
+        0,
+        0,
+        0,
+    );
+    storage
+        .upsert_usage_rollups("batch-q1", &[delta])
+        .await
+        .unwrap();
+    let response = validate(&storage, &ValidateRequest::new(hash, "muse-large"), NOW)
+        .await
+        .unwrap();
+    let ValidateResponse::Known { quota, .. } = response else {
+        panic!("case=known expected");
+    };
+    assert!(
+        matches!(quota, QuotaVerdict::Deny { ref dimension, .. } if dimension == "tokens.total"),
+        "case=rollup-60+30+10=100-denies, got {quota:?}"
+    );
+}
+
+#[tokio::test]
+async fn trace_enabled_propagates_from_member_or_token() {
+    let storage = InMemoryStorage::new();
+
+    // Case 1: neither member nor token has trace_enabled -> false.
+    let (user1, hash1) = seed_member_with_token(&storage, 9).await;
+    let resp1 = validate(&storage, &ValidateRequest::new(hash1, "muse-large"), NOW)
+        .await
+        .unwrap();
+    assert!(!resp1.trace_enabled(), "case=both-false");
+
+    // Case 2: member has trace_enabled = true -> true.
+    storage
+        .set_member_trace_enabled(&user1, true)
+        .await
+        .unwrap();
+    let resp2 = validate(&storage, &ValidateRequest::new(hash1, "muse-large"), NOW)
+        .await
+        .unwrap();
+    assert!(resp2.trace_enabled(), "case=member-true");
+
+    // Case 3: token has trace_enabled = true (member false) -> true.
+    let (_, hash2) = seed_member_with_token(&storage, 10).await;
+    storage
+        .set_token_trace_enabled(&DownstreamKeyId::new("key-10"), true)
+        .await
+        .unwrap();
+    let resp3 = validate(&storage, &ValidateRequest::new(hash2, "muse-large"), NOW)
+        .await
+        .unwrap();
+    assert!(resp3.trace_enabled(), "case=token-true");
+}

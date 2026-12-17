@@ -113,6 +113,7 @@ async fn boot_proxy(console_url: &str, upstream_url: &str) -> String {
         ("OCP_SERVICE_TOKEN_PROXY", SERVICE_TOKEN_PROXY),
         ("OCP_POOL_SYNC_INTERVAL_SECS", "1"),
         ("OCP_METER_POLL_INTERVAL_SECS", "1"),
+        ("OCP_USAGE_ROLLUP_INTERVAL_SECS", "1"),
     ]))
     .expect("valid proxy config");
     let services = build_proxy(&config).await.expect("proxy builds");

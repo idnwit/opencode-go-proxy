@@ -21,7 +21,8 @@ use ocp_upstream_contract::{
 };
 
 use crate::{
-    ClockSource, ConsoleError, ConsoleIdentity, ConsoleUseCases, Period, RandomnessSource,
+    ClockSource, ConsoleError, ConsoleIdentity, ConsoleUseCases, LiveRequest, LiveRequestLog,
+    Period, RandomnessSource,
 };
 
 /// Fixed test time: 2024-02-15T12:00:00Z.
@@ -293,26 +294,77 @@ async fn duplicate_active_token_name_conflicts() {
     );
 }
 
+#[derive(Default)]
+struct FakeLiveLog(Mutex<Vec<LiveRequest>>);
+
+impl LiveRequestLog for FakeLiveLog {
+    fn recent_all(&self) -> Vec<LiveRequest> {
+        self.0.lock().expect("lock").iter().rev().cloned().collect()
+    }
+
+    fn recent_for_user(&self, user: &UserId, limit: usize) -> Vec<LiveRequest> {
+        self.0
+            .lock()
+            .expect("lock")
+            .iter()
+            .rev()
+            .filter(|entry| &entry.user_id == user)
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+}
+
+fn live_request(
+    id: &str,
+    user: &str,
+    key: &str,
+    model: &str,
+    ts_ms: u64,
+    input: u64,
+    output: u64,
+) -> LiveRequest {
+    LiveRequest {
+        id: id.to_owned(),
+        timestamp_unix_ms: ts_ms,
+        user_id: UserId::new(user),
+        downstream_key_id: DownstreamKeyId::new(key),
+        upstream_key_id: KeyId::new("uk1"),
+        session_id: "ses".to_owned(),
+        provider: "opencode-go".to_owned(),
+        protocol: ProtocolFamily::AnthropicMessages,
+        model: Some(model.to_owned()),
+        input_tokens: Some(input),
+        output_tokens: Some(output),
+        reasoning_tokens: None,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+        cost_micro_usd: None,
+        billing_source: None,
+        allowance: None,
+        status: UsageStatus::Completed,
+        first_byte_ms: Some(10),
+        total_ms: 100,
+        request_body: None,
+    }
+}
+
 #[tokio::test]
 async fn request_history_paginates_with_cursor_over_store_data() {
-    let service = harness();
+    let live_log = Arc::new(FakeLiveLog::default());
+    let service = harness().with_live_requests(Arc::clone(&live_log) as Arc<dyn LiveRequestLog>);
     let identity = member_identity();
     for index in 0..7u64 {
         let ts = NOW * 1_000 - (6 - index) * 60_000;
-        service
-            .storage()
-            .append_usage(usage_record(
-                &format!("r{index}"),
-                "user-1",
-                "k1",
-                "kimi-k3",
-                ts,
-                1,
-                1,
-                0,
-            ))
-            .await
-            .expect("append");
+        live_log.0.lock().expect("lock").push(live_request(
+            &format!("r{index}"),
+            "user-1",
+            "k1",
+            "kimi-k3",
+            ts,
+            1,
+            1,
+        ));
     }
     let filters = crate::RequestFilters::default();
     let page1 = service
@@ -602,40 +654,31 @@ async fn admin_revokes_other_members_token() {
 
 #[tokio::test]
 async fn request_history_filters_actually_filter() {
-    let service = harness();
+    let live_log = Arc::new(FakeLiveLog::default());
+    let service = harness().with_live_requests(Arc::clone(&live_log) as Arc<dyn LiveRequestLog>);
     let creation = service
         .create_token(&member_identity(), TokenName::new("laptop").expect("name"))
         .await
         .expect("create");
     let key_id = creation.metadata().id().as_str().to_owned();
-    service
-        .storage()
-        .append_usage(usage_record(
-            "r1",
-            "user-1",
-            &key_id,
-            "kimi-k3",
-            NOW * 1_000 - 60_000,
-            100,
-            50,
-            0,
-        ))
-        .await
-        .expect("append");
-    service
-        .storage()
-        .append_usage(usage_record(
-            "r2",
-            "user-1",
-            "other-key",
-            "glm-5.3",
-            NOW * 1_000 - 30_000,
-            100,
-            50,
-            0,
-        ))
-        .await
-        .expect("append");
+    live_log.0.lock().expect("lock").push(live_request(
+        "r1",
+        "user-1",
+        &key_id,
+        "kimi-k3",
+        NOW * 1_000 - 60_000,
+        100,
+        50,
+    ));
+    live_log.0.lock().expect("lock").push(live_request(
+        "r2",
+        "user-1",
+        "other-key",
+        "glm-5.3",
+        NOW * 1_000 - 30_000,
+        100,
+        50,
+    ));
     let identity = member_identity();
 
     let filters = crate::RequestFilters {
@@ -676,4 +719,38 @@ async fn request_history_filters_actually_filter() {
         .await
         .expect("history");
     assert_eq!(page.rows.len(), 2, "case=no filters returns both");
+}
+
+#[tokio::test]
+async fn set_token_trace_enabled_enforces_ownership_and_persists() {
+    let service = harness();
+    let owner = member_identity();
+    let foreign = ConsoleIdentity::new(UserId::new("user-2"), Role::Member, "s".to_owned());
+    let creation = service
+        .create_token(&owner, TokenName::new("dev").expect("name"))
+        .await
+        .expect("create");
+    let token_id = creation.metadata().id().clone();
+
+    assert_eq!(
+        service
+            .set_token_trace_enabled(&foreign, &token_id, true)
+            .await,
+        Err(ConsoleError::NotFound),
+        "case=foreign member rejected"
+    );
+
+    service
+        .set_token_trace_enabled(&owner, &token_id, true)
+        .await
+        .expect("owner enable");
+    let rows = service.list_tokens(&owner).await.expect("list");
+    assert!(rows[0].trace_enabled, "case=persisted true");
+
+    service
+        .set_token_trace_enabled(&admin_identity(), &token_id, false)
+        .await
+        .expect("admin disable");
+    let rows = service.list_tokens(&owner).await.expect("list");
+    assert!(!rows[0].trace_enabled, "case=admin disabled");
 }

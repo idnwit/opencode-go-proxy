@@ -9,13 +9,12 @@ use std::collections::BTreeMap;
 
 use ocp_edge_api::{DownstreamCredential, ErrorCode, ProxyError};
 use ocp_kernel_accounts::{DownstreamToken, Member, PlaintextToken, TokenStatus, hash_token};
-use ocp_kernel_metering::UsageRecord;
 use ocp_kernel_quota::{
     Dimension, ModelId, QuotaDecision, QuotaPeriod, UsageTotals, enforce, virtual_quota,
 };
-use ocp_storage_contract::{AccountStore, QuotaStore, StorageError, UsageStore};
-
-use crate::QUOTA_SCAN_LIMIT;
+use ocp_storage_contract::{
+    AccountStore, QuotaStore, StorageError, UsageAggregate, UsageGroup, UsageQuery, UsageStore,
+};
 
 /// Authentication outcome: the enabled member and their active token.
 pub(crate) struct Authenticated {
@@ -88,11 +87,18 @@ where
     let sources: Vec<_> = private.iter().chain(team.iter()).collect();
     let quota = virtual_quota(sources);
     let period = QuotaPeriod::containing(now_unix);
-    let records = storage
-        .member_usage(member.id(), QUOTA_SCAN_LIMIT)
+    let query = UsageQuery::new(
+        Some(member.id().clone()),
+        period.starts_at_unix().saturating_mul(1000),
+        period.resets_at_unix().saturating_mul(1000),
+        UsageGroup::Model,
+    )
+    .map_err(|e| quota_failed_closed(e, "usage-query"))?;
+    let aggregates = storage
+        .query_usage(&query)
         .await
         .map_err(|e| quota_failed_closed(e, "usage"))?;
-    let totals = month_to_date_totals(&records, period.starts_at_unix() * 1000);
+    let totals = month_to_date_totals(&aggregates);
     match enforce(&quota, &totals, model, &period) {
         QuotaDecision::Allow => Ok(()),
         QuotaDecision::NoQuotaSources => Err(quota_error("member has no quota allocation")),
@@ -118,13 +124,11 @@ fn quota_failed_closed(error: StorageError, stage: &str) -> ProxyError {
     )
 }
 
-/// Sums month-to-date usage per dimension from individual records.
+/// Sums month-to-date usage per dimension from per-model aggregate rows.
 ///
 /// Token dimensions sum input plus output tokens; cost dimensions sum
-/// normalized integer micro-USD. Records without the measured field contribute
-/// nothing, matching docs/specs/core/04-metering.md schema rule: absent
-/// fields stay absent.
-fn month_to_date_totals(records: &[UsageRecord], month_start_unix_ms: u64) -> UsageTotals {
+/// normalized integer micro-USD.
+fn month_to_date_totals(aggregates: &[UsageAggregate]) -> UsageTotals {
     let mut dimensions = BTreeMap::<Dimension, u64>::new();
     let mut add = |dimension: Dimension, amount: u64| {
         dimensions
@@ -132,27 +136,19 @@ fn month_to_date_totals(records: &[UsageRecord], month_start_unix_ms: u64) -> Us
             .and_modify(|total| *total = total.saturating_add(amount))
             .or_insert(amount);
     };
-    for record in records {
-        if record.timestamp_unix_ms() < month_start_unix_ms {
-            continue;
-        }
-        let tokens = record
-            .input_tokens()
-            .unwrap_or(0)
-            .saturating_add(record.output_tokens().unwrap_or(0));
+    for row in aggregates {
+        let tokens = row.input_tokens().saturating_add(row.output_tokens());
         if tokens > 0 {
             add(Dimension::TokensTotal, tokens);
-            if let Some(model) = record.model().and_then(|m| ModelId::new(m).ok()) {
+            if let Ok(model) = ModelId::new(row.group()) {
                 add(Dimension::TokensModel(model), tokens);
             }
         }
-        if let Some(cost) = record.cost() {
-            let micros = cost.value();
-            if micros > 0 {
-                add(Dimension::CostTotal, micros);
-                if let Some(model) = record.model().and_then(|m| ModelId::new(m).ok()) {
-                    add(Dimension::CostModel(model), micros);
-                }
+        let micros = row.cost_micro_usd();
+        if micros > 0 {
+            add(Dimension::CostTotal, micros);
+            if let Ok(model) = ModelId::new(row.group()) {
+                add(Dimension::CostModel(model), micros);
             }
         }
     }

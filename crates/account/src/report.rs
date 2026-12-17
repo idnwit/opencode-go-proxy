@@ -1,30 +1,28 @@
-//! `POST /proxy/usage/report`: idempotent usage-record ingestion.
+//! `POST /proxy/usage/report` and `POST /proxy/usage/rollup`:
+//! live request ring-buffer ingestion and durable rollup persistence.
 //!
 //! `docs/specs/core/06-account-service.md` usage-report rule 2: delivery is
 //! at-least-once with bounded retry; the console service deduplicates by
-//! record id, giving effectively-once records.
-//!
-//! Dedupe design: storage enforces record-id uniqueness atomically
-//! (`UsageStore::append_usage`: an already-stored id returns
-//! `StorageError::Conflict` and stores nothing). That is the durable answer:
-//! duplicate delivery is idempotent across restarts, dedupe-window eviction,
-//! and concurrent deliveries. `ReportDedupe` remains an in-memory bounded
-//! fast path that avoids storage round-trips for recent duplicates; ids enter
-//! it only after append success or conflict, so a failed append never poisons
-//! a later retry. A `Conflict` response means the record is already stored,
-//! so ingestion treats it as an idempotent success no-op.
+//! record id. Per-request reports feed the in-memory [`RequestRingBuffer`]
+//! for live-view inspection without writing per-request rows to durable
+//! storage. Aggregated usage rollups persist idempotently via
+//! `UsageStore::upsert_usage_rollups` keyed by `batch_id`.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Mutex;
 
-use ocp_internal_api::{ProtocolWire, UsageRecordWire, UsageReportResponse, UsageStatusWire};
+use ocp_internal_api::{
+    ProtocolWire, UsageRecordWire, UsageReportResponse, UsageRollupEntryWire, UsageRollupRequest,
+    UsageRollupResponse, UsageStatusWire,
+};
 use ocp_kernel_accounts::{DownstreamKeyId, UserId};
-use ocp_kernel_keypool::{KeyId, SessionId};
-use ocp_kernel_metering::{Attribution, MicroUsd, UsageRecord, UsageRecordId, UsageStatus};
+use ocp_kernel_keypool::KeyId;
+use ocp_kernel_metering::UsageStatus;
 use ocp_pipeline_core::ProtocolFamily;
-use ocp_storage_contract::{StorageError, UsageStore};
+use ocp_storage_contract::{UsageRollupDelta, UsageStore};
 
 use crate::error::AccountError;
+use crate::ring_buffer::{LiveRequestEntry, RequestRingBuffer};
 
 /// Bounded dedupe window: distinct record ids remembered for effectively-once
 /// ingestion. Sized far above the retry budget times expected report rate.
@@ -84,61 +82,92 @@ impl Default for ReportDedupe {
     }
 }
 
-/// Ingests one usage report idempotently.
+/// Ingests one usage report idempotently into the live request ring buffer.
 ///
 /// Duplicate delivery of an already-ingested record id is a success no-op:
 /// the proxy stops retrying on any success response, whether the record was
 /// new or a duplicate.
-pub async fn report<S>(
-    storage: &S,
+pub async fn report(
     dedupe: &ReportDedupe,
+    ring_buffer: &RequestRingBuffer,
     wire: &UsageRecordWire,
-) -> Result<UsageReportResponse, AccountError>
-where
-    S: UsageStore,
-{
+) -> Result<UsageReportResponse, AccountError> {
     if dedupe.contains(wire.id()) {
         return Ok(UsageReportResponse::default());
     }
-    let record = map_record(wire)?;
-    match storage.append_usage(record).await {
-        Ok(()) => {}
-        // Already durably stored: duplicate delivery is success, not failure.
-        Err(StorageError::Conflict) => {}
-        Err(error) => return Err(error.into()),
-    }
-    // Mark only after success or conflict: a failed append never reaches
-    // this point, so the proxy's bounded retry gets another chance.
+    ring_buffer.push(map_live_entry(wire));
     dedupe.insert(wire.id());
     Ok(UsageReportResponse::default())
 }
 
-/// Maps the wire record schema onto the kernel usage record.
-fn map_record(wire: &UsageRecordWire) -> Result<UsageRecord, AccountError> {
-    let attribution = Attribution::new(
-        UserId::new(wire.user_id()),
-        DownstreamKeyId::new(wire.downstream_key_id()),
-        KeyId::new(wire.upstream_key_id()),
-        SessionId::new(wire.session_id()),
-    );
-    Ok(UsageRecord::from_parts(
-        UsageRecordId::new(wire.id()),
-        wire.timestamp_unix_ms(),
-        attribution,
-        map_protocol(wire.protocol()),
-        wire.model().map(str::to_owned),
-        wire.input_tokens(),
-        wire.output_tokens(),
-        wire.reasoning_tokens(),
-        wire.cache_read_tokens(),
-        wire.cache_write_tokens(),
-        wire.cost_micro_usd().map(MicroUsd::new),
-        wire.billing_source().map(str::to_owned),
-        wire.allowance(),
-        map_status(wire.status()),
-        wire.first_byte_ms(),
-        wire.total_ms(),
-    ))
+/// Persists one pre-aggregated usage rollup batch idempotently.
+pub async fn rollup<S>(
+    storage: &S,
+    request: &UsageRollupRequest,
+) -> Result<UsageRollupResponse, AccountError>
+where
+    S: UsageStore,
+{
+    let deltas: Vec<UsageRollupDelta> = request.entries().iter().map(map_rollup_delta).collect();
+    storage
+        .upsert_usage_rollups(request.batch_id(), &deltas)
+        .await?;
+    Ok(UsageRollupResponse::default())
+}
+
+/// Maps the wire record schema onto a live request ring-buffer entry.
+fn map_live_entry(wire: &UsageRecordWire) -> LiveRequestEntry {
+    LiveRequestEntry {
+        id: wire.id().to_owned(),
+        timestamp_unix_ms: wire.timestamp_unix_ms(),
+        user_id: UserId::new(wire.user_id()),
+        downstream_key_id: DownstreamKeyId::new(wire.downstream_key_id()),
+        upstream_key_id: KeyId::new(wire.upstream_key_id()),
+        session_id: wire.session_id().to_owned(),
+        provider: wire.provider().to_owned(),
+        protocol: map_protocol(wire.protocol()),
+        model: wire.model().map(str::to_owned),
+        input_tokens: wire.input_tokens(),
+        output_tokens: wire.output_tokens(),
+        reasoning_tokens: wire.reasoning_tokens(),
+        cache_read_tokens: wire.cache_read_tokens(),
+        cache_write_tokens: wire.cache_write_tokens(),
+        cost_micro_usd: wire.cost_micro_usd(),
+        billing_source: wire.billing_source().map(str::to_owned),
+        allowance: wire.allowance(),
+        status: map_status(wire.status()),
+        first_byte_ms: wire.first_byte_ms(),
+        total_ms: wire.total_ms(),
+        request_body: wire.request_body().map(str::to_owned),
+    }
+}
+
+/// Maps one wire rollup entry onto the storage rollup delta.
+fn map_rollup_delta(entry: &UsageRollupEntryWire) -> UsageRollupDelta {
+    UsageRollupDelta::new(
+        entry.utc_day().to_owned(),
+        UserId::new(entry.user_id()),
+        DownstreamKeyId::new(entry.downstream_key_id()),
+        entry.model().map(str::to_owned),
+        map_protocol(entry.protocol()),
+        entry.completed_or_incomplete(),
+        entry.input_tokens(),
+        entry.output_tokens(),
+        entry.reasoning_tokens(),
+        entry.cache_read_tokens(),
+        entry.cache_write_tokens(),
+        entry.cost_micro_usd(),
+        entry.allowance(),
+    )
+    .with_provider(entry.provider())
+    .with_incomplete_requests(entry.incomplete_requests())
+    .with_failed_requests(entry.failed_requests())
+    .with_first_byte_ms_sum(entry.first_byte_ms_sum())
+    .with_first_byte_count(entry.first_byte_count())
+    .with_total_ms_sum(entry.total_ms_sum())
+    .with_gen_ms_sum(entry.gen_ms_sum())
+    .with_gen_output_tokens(entry.gen_output_tokens())
+    .with_cost_known_requests(entry.cost_known_requests())
 }
 
 fn map_protocol(protocol: ProtocolWire) -> ProtocolFamily {

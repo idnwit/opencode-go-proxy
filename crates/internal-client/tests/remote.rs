@@ -12,9 +12,13 @@ use axum::{Json, body::Bytes};
 use ocp_edge_api::ErrorCode;
 use ocp_edge_forward::ValidatePort;
 use ocp_internal_api::{
-    PoolSyncRequest, PoolSyncResponse, QuotaVerdict, ServiceToken, ValidateResponse,
+    PoolSyncRequest, PoolSyncResponse, QuotaVerdict, ServiceToken, UsageRollupRequest,
+    ValidateResponse,
 };
-use ocp_internal_client::{InternalClient, RemoteValidate, remote_usage_sink};
+use ocp_internal_client::{
+    InternalClient, RemoteValidate, UsageRollupAccumulator, remote_usage_sink,
+    remote_usage_sink_with_rollup,
+};
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
@@ -34,6 +38,8 @@ struct Observations {
     validate_body: Option<serde_json::Value>,
     report_posts: usize,
     report_ids: Vec<String>,
+    report_bodies: Vec<Option<String>>,
+    rollup_requests: Vec<UsageRollupRequest>,
     sync_posts: usize,
 }
 
@@ -41,6 +47,7 @@ async fn spawn(service: FakeAccount) -> String {
     let app = Router::new()
         .route("/proxy/auth/validate", post(handle_validate))
         .route("/proxy/usage/report", post(handle_report))
+        .route("/proxy/usage/rollup", post(handle_rollup))
         .route("/proxy/pool/sync", post(handle_sync))
         .with_state(service);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -91,6 +98,8 @@ async fn handle_report(State(state): State<FakeAccount>, body: Bytes) -> impl In
         if let Some(id) = json["record"]["id"].as_str() {
             obs.report_ids.push(id.to_owned());
         }
+        obs.report_bodies
+            .push(json["record"]["request_body"].as_str().map(str::to_owned));
     }
     if *failures > 0 {
         *failures -= 1;
@@ -106,6 +115,19 @@ async fn handle_sync(
     state.observations.lock().expect("obs").sync_posts += 1;
     let response = state.sync_response.lock().expect("sync").clone();
     Json(response)
+}
+
+async fn handle_rollup(
+    State(state): State<FakeAccount>,
+    Json(request): Json<UsageRollupRequest>,
+) -> impl IntoResponse {
+    state
+        .observations
+        .lock()
+        .expect("obs")
+        .rollup_requests
+        .push(request);
+    Json(serde_json::json!({}))
 }
 
 fn client(base: &str) -> InternalClient {
@@ -322,7 +344,7 @@ async fn report_retries_until_success() {
     *service.report_failures_left.lock().expect("failures") = 2;
     let base = spawn(service.clone()).await;
     let sink = remote_usage_sink(client(&base));
-    sink(sample_record());
+    sink(sample_record(), None);
     // The sink is fire-and-forget; give the retry loop time to deliver.
     tokio::time::sleep(std::time::Duration::from_millis(900)).await;
     let obs = service.observations.lock().expect("obs");
@@ -340,7 +362,7 @@ async fn report_exhaustion_drops_without_panicking() {
     *service.report_failures_left.lock().expect("failures") = 99;
     let base = spawn(service.clone()).await;
     let sink = remote_usage_sink(client(&base));
-    sink(sample_record());
+    sink(sample_record(), None);
     tokio::time::sleep(std::time::Duration::from_millis(900)).await;
     let obs = service.observations.lock().expect("obs");
     assert_eq!(
@@ -383,4 +405,43 @@ async fn pool_sync_round_trips_authoritative_set() {
         1,
         "case=one-post"
     );
+}
+
+#[tokio::test]
+async fn validate_propagates_trace_enabled() {
+    let service = FakeAccount::default();
+    *service.validate_response.lock().expect("resp") = Some(known_allow().with_trace_enabled(true));
+    let base = spawn(service.clone()).await;
+    let validator = RemoteValidate::new(client(&base));
+
+    let validated = validator
+        .validate("ocp_plaintext_key", "muse-large", 1_000)
+        .await
+        .expect("known key validates");
+    assert!(validated.trace_enabled(), "case=trace-enabled-true");
+}
+
+#[tokio::test]
+async fn remote_usage_sink_with_rollup_sends_trace_and_accumulates() {
+    let service = FakeAccount::default();
+    let base = spawn(service.clone()).await;
+    let c = client(&base);
+    let acc = Arc::new(UsageRollupAccumulator::new());
+    let sink = remote_usage_sink_with_rollup(c.clone(), Arc::clone(&acc));
+
+    sink(sample_record(), Some("{\"model\":\"gpt-test\"}".to_owned()));
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    let batch = acc.drain_batch("batch-1".to_owned()).expect("rollup batch");
+    c.rollup(&batch).await.expect("rollup post succeeds");
+
+    let obs = service.observations.lock().expect("obs");
+    assert_eq!(obs.report_posts, 1, "case=live-report-sent");
+    assert_eq!(
+        obs.report_bodies,
+        vec![Some("{\"model\":\"gpt-test\"}".to_owned())],
+        "case=trace-body-sent"
+    );
+    assert_eq!(obs.rollup_requests.len(), 1, "case=rollup-posted");
+    assert_eq!(obs.rollup_requests[0].batch_id(), "batch-1");
 }

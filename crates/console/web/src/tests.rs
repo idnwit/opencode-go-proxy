@@ -362,3 +362,27 @@ async fn logout_clears_all_clerk_cookies_with_attributes() {
         assert!(cookie.contains("SameSite=Lax"), "case=samesite");
     }
 }
+
+#[tokio::test]
+async fn admin_trace_routes_require_admin() {
+    let router = harness(VerdictKind::Member);
+    for path in [
+        "/admin/members/user-1/trace/enable",
+        "/admin/members/user-1/trace/disable",
+        "/admin/members/user-1/tokens/k-1/trace/enable",
+        "/admin/members/user-1/tokens/k-1/trace/disable",
+        "/admin/pool/keys/k1/trace/enable",
+        "/admin/pool/keys/k1/trace/disable",
+    ] {
+        let response = router
+            .clone()
+            .oneshot(authed_post(path, ""))
+            .await
+            .expect("response");
+        assert_eq!(
+            response.status(),
+            StatusCode::FORBIDDEN,
+            "case={path} requires admin"
+        );
+    }
+}

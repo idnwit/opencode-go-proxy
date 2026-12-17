@@ -398,3 +398,58 @@ async fn replace_token_rejects_already_revoked_missing_and_colliding_without_mut
         "rejected replacement must not insert new token"
     );
 }
+
+#[tokio::test]
+async fn set_member_and_token_trace_enabled_toggles_and_preserves() {
+    let storage = util::storage().await;
+    let owner = UserId::new("alice");
+    let tok = token("tok-1", &owner, &secret('a'));
+    storage
+        .upsert_member(&member("alice"))
+        .await
+        .expect("upsert member");
+    storage.create_token(&tok).await.expect("create token");
+
+    assert!(
+        !storage
+            .find_member(&owner)
+            .await
+            .unwrap()
+            .unwrap()
+            .trace_enabled()
+    );
+    assert!(!storage.list_tokens(&owner).await.unwrap()[0].trace_enabled());
+
+    storage
+        .set_member_trace_enabled(&owner, true)
+        .await
+        .expect("enable member trace");
+    storage
+        .set_token_trace_enabled(tok.id(), true)
+        .await
+        .expect("enable token trace");
+
+    let (found_member, found_tok) = storage
+        .find_token(tok.hash())
+        .await
+        .unwrap()
+        .expect("token found");
+    assert!(found_member.trace_enabled());
+    assert!(found_tok.trace_enabled());
+
+    storage.touch_token(tok.id(), 2_000).await.expect("touch");
+    storage.revoke_token(tok.id()).await.expect("revoke");
+    assert!(storage.list_tokens(&owner).await.unwrap()[0].trace_enabled());
+
+    let err_member = storage
+        .set_member_trace_enabled(&UserId::new("ghost"), true)
+        .await;
+    assert_eq!(
+        err_member,
+        Err(ocp_storage_contract::StorageError::NotFound)
+    );
+    let err_token = storage
+        .set_token_trace_enabled(&ocp_kernel_accounts::DownstreamKeyId::new("ghost"), true)
+        .await;
+    assert_eq!(err_token, Err(ocp_storage_contract::StorageError::NotFound));
+}

@@ -68,6 +68,11 @@ async fn pool_page_renders_design_structure() {
             "hx-post=\"/admin/pool/keys/k1/free-models/disable\"",
             "free models toggle",
         ),
+        ("<th>Trace</th>", "trace column"),
+        (
+            "hx-post=\"/admin/pool/keys/k1/trace/enable\"",
+            "trace toggle",
+        ),
         ("oc_sk_9f2a…yzaa", "masked key form"),
         ("added", "added date line"),
         ("fe-badge fe-badge--ok", "active pill"),
@@ -480,6 +485,7 @@ fn absent_meter_renders_dash_never_zero_percent() {
         monthly: None,
         rate_limited_skip: false,
         free_models_enabled: true,
+        trace_enabled: false,
     };
     let html = crate::pages::admin_pool::row_html(&row, crate::testsupport::NOW);
     let dash_count = html.matches("<span>—</span>").count();
@@ -514,6 +520,7 @@ fn pool_fragments_escape_hostile_text_and_strip_hydration_markers() {
         monthly: None,
         rate_limited_skip: false,
         free_models_enabled: true,
+        trace_enabled: false,
     };
     let html = crate::pages::admin_pool::row_html(&row, crate::testsupport::NOW);
     assert_no_hydration_artifacts(&html, "row html");
@@ -550,4 +557,43 @@ async fn pool_responses_carry_no_hydration_markers() {
         let body = body_string(response).await;
         assert_no_hydration_artifacts(&body, path);
     }
+}
+
+#[tokio::test]
+async fn trace_toggle_posts_flip_state_and_persist() {
+    let router = pool_router().await;
+    let enabled = router
+        .clone()
+        .oneshot(authed_post("/admin/pool/keys/k1/trace/enable", ""))
+        .await
+        .expect("enable trace");
+    assert_eq!(enabled.status(), StatusCode::OK, "case=enable trace ok");
+    assert_eq!(
+        enabled
+            .headers()
+            .get("hx-retarget")
+            .and_then(|v| v.to_str().ok()),
+        Some("#pool-live"),
+        "case=retargets live region"
+    );
+    let body = body_string(enabled).await;
+    assert!(
+        body.contains("hx-post=\"/admin/pool/keys/k1/trace/disable\""),
+        "case=flips to disable action: {body}"
+    );
+    assert!(
+        body.contains("aria-pressed=\"true\""),
+        "case=aria pressed true: {body}"
+    );
+
+    let disabled = router
+        .oneshot(authed_post("/admin/pool/keys/k1/trace/disable", ""))
+        .await
+        .expect("disable trace");
+    assert_eq!(disabled.status(), StatusCode::OK, "case=disable trace ok");
+    let body = body_string(disabled).await;
+    assert!(
+        body.contains("hx-post=\"/admin/pool/keys/k1/trace/enable\""),
+        "case=flips back to enable action: {body}"
+    );
 }

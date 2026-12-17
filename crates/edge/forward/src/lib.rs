@@ -26,9 +26,3 @@ pub use validate::{LocalValidate, ValidateMode, ValidatePort, Validated};
 /// is skipped. docs/specs/core/04-metering.md: parse failure never breaks the
 /// stream.
 pub(crate) const NONSTREAM_SHADOW_CAP: usize = 1024 * 1024;
-
-/// Upper bound of member usage records scanned for month-to-date quota
-/// enforcement. v1 computes totals at query time per
-/// docs/specs/core/04-metering.md aggregation rule 2; a member beyond this
-/// many records in one month is a `TBD:` documented limitation.
-pub(crate) const QUOTA_SCAN_LIMIT: usize = 10_000;

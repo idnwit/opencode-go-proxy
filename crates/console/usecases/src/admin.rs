@@ -31,6 +31,29 @@ pub struct FleetMemberRow {
     pub share_percent: u8,
 }
 
+/// One model × provider comparison row for admin fleet observability.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProviderComparisonRow {
+    /// Exact model id (or `—` when absent).
+    pub model: String,
+    /// Upstream provider id.
+    pub provider: String,
+    /// Completed + incomplete requests in window.
+    pub requests: u64,
+    /// Error rate percentage (`failed / (requests + failed)`).
+    pub error_rate_percent: u8,
+    /// Weighted average time to first byte in milliseconds.
+    pub avg_ttft_ms: Option<u64>,
+    /// Weighted average generation tokens per second.
+    pub avg_tps: Option<f64>,
+    /// Cache hit rate percentage across prompt input tokens.
+    pub cache_hit_percent: Option<u8>,
+    /// Cost per 1M tokens in micro-USD, when tokens > 0.
+    pub cost_per_1m_micro_usd: Option<u64>,
+    /// Total cost estimate in micro-USD.
+    pub cost_micro_usd: u64,
+}
+
 /// Admin fleet usage view data.
 pub struct AdminFleetView {
     /// Fleet headline stats.
@@ -39,6 +62,8 @@ pub struct AdminFleetView {
     pub members: Vec<FleetMemberRow>,
     /// Per-model rows ranked by tokens.
     pub models: Vec<ModelRow>,
+    /// Per-(model, provider) comparison rows.
+    pub provider_comparison: Vec<ProviderComparisonRow>,
 }
 
 /// Admin member drill-down view data.
@@ -49,6 +74,8 @@ pub struct AdminMemberView {
     pub display_name: String,
     /// Verified email when provisioned.
     pub email: String,
+    /// Whether request-body tracing is enabled for this member.
+    pub trace_enabled: bool,
     /// Private policy when set.
     pub private_policy: Option<QuotaPolicy>,
     /// Composed virtual quota.
@@ -98,18 +125,18 @@ where
         .query_usage(&by_model)
         .await
         .map_err(|_| ConsoleError::Backend)?;
+    let by_provider = UsageQuery::new(None, from_ms, to_ms, UsageGroup::ModelProvider)
+        .map_err(|_| ConsoleError::Backend)?;
+    let provider_rows = storage
+        .query_usage(&by_provider)
+        .await
+        .map_err(|_| ConsoleError::Backend)?;
 
-    let mut totals = Totals::default();
+    let totals = crate::dashboard::headline_totals(&user_rows);
     let fleet_tokens: u64 = user_rows
         .iter()
         .map(|row| row.input_tokens() + row.output_tokens() + row.cache_read_tokens())
         .sum();
-    for row in &user_rows {
-        totals.requests = totals.requests.saturating_add(row.requests());
-        totals.input_tokens = totals.input_tokens.saturating_add(row.input_tokens());
-        totals.output_tokens = totals.output_tokens.saturating_add(row.output_tokens());
-        totals.cost_micro_usd = totals.cost_micro_usd.saturating_add(row.cost_micro_usd());
-    }
     let mut members: Vec<FleetMemberRow> = user_rows
         .iter()
         .map(|row| {
@@ -134,32 +161,64 @@ where
         .collect();
     members.sort_by_key(|row| std::cmp::Reverse(row.tokens));
 
-    let total_model_tokens: u64 = model_rows
-        .iter()
-        .map(|row| row.input_tokens() + row.output_tokens() + row.cache_read_tokens())
-        .sum();
-    let mut models: Vec<ModelRow> = model_rows
+    let models = crate::dashboard::model_breakdown(&model_rows);
+
+    let mut provider_comparison: Vec<ProviderComparisonRow> = provider_rows
         .iter()
         .map(|row| {
-            let tokens = row.input_tokens() + row.output_tokens() + row.cache_read_tokens();
-            ModelRow {
-                model: row.group().to_owned(),
+            let (model, provider) = row
+                .group()
+                .split_once('|')
+                .map(|(m, p)| (m.to_owned(), p.to_owned()))
+                .unwrap_or_else(|| (row.group().to_owned(), row.provider().to_owned()));
+            let total_attempts = row.requests().saturating_add(row.failed_requests());
+            let error_rate_percent = row
+                .failed_requests()
+                .saturating_mul(100)
+                .checked_div(total_attempts)
+                .map_or(0, |v| u8::try_from(v.min(100)).unwrap_or(100));
+            let tokens = row
+                .input_tokens()
+                .saturating_add(row.output_tokens())
+                .saturating_add(row.cache_read_tokens());
+            let cost_per_1m_micro_usd = if tokens > 0 {
+                let scaled = (u128::from(row.cost_micro_usd())).saturating_mul(1_000_000)
+                    / u128::from(tokens);
+                Some(u64::try_from(scaled).unwrap_or(u64::MAX))
+            } else {
+                None
+            };
+            ProviderComparisonRow {
+                model,
+                provider,
                 requests: row.requests(),
-                tokens,
+                error_rate_percent,
+                avg_ttft_ms: crate::dashboard::avg_ttft_ms(
+                    row.first_byte_ms_sum(),
+                    row.first_byte_count(),
+                ),
+                avg_tps: crate::dashboard::avg_tps(row.gen_output_tokens(), row.gen_ms_sum()),
+                cache_hit_percent: crate::dashboard::cache_hit_percent(
+                    row.cache_read_tokens(),
+                    row.input_tokens(),
+                ),
+                cost_per_1m_micro_usd,
                 cost_micro_usd: row.cost_micro_usd(),
-                share_percent: tokens
-                    .saturating_mul(100)
-                    .checked_div(total_model_tokens)
-                    .map_or(0, |share| u8::try_from(share.min(100)).unwrap_or(100)),
             }
         })
         .collect();
-    models.sort_by_key(|row| std::cmp::Reverse(row.tokens));
+    provider_comparison.sort_by(|a, b| {
+        b.requests
+            .cmp(&a.requests)
+            .then_with(|| a.model.cmp(&b.model))
+            .then_with(|| a.provider.cmp(&b.provider))
+    });
 
     Ok(AdminFleetView {
         totals,
         members,
         models,
+        provider_comparison,
     })
 }
 
@@ -214,6 +273,9 @@ where
             .as_ref()
             .map(|m| m.email().to_owned())
             .unwrap_or_default(),
+        trace_enabled: member
+            .as_ref()
+            .is_some_and(ocp_kernel_accounts::Member::trace_enabled),
         private_policy,
         quota,
         usage,
@@ -234,6 +296,8 @@ pub struct AdminMemberRow {
     pub email: String,
     /// Console role.
     pub role: ocp_kernel_accounts::Role,
+    /// Whether request-body tracing is enabled for this member.
+    pub trace_enabled: bool,
     /// Private policy summary when present.
     pub private_policy: Option<QuotaPolicy>,
     /// Team names the member belongs to.
@@ -294,6 +358,7 @@ where
             display_name: member.display_name().to_owned(),
             email: member.email().to_owned(),
             role: member.role(),
+            trace_enabled: member.trace_enabled(),
             private_policy,
             teams: labeled
                 .iter()

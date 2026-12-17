@@ -7,7 +7,7 @@
 
 use ocp_internal_api::{
     PoolSyncRequest, PoolSyncResponse, ServiceToken, UsageReportRequest, UsageReportResponse,
-    ValidateRequest, ValidateResponse,
+    UsageRollupRequest, UsageRollupResponse, ValidateRequest, ValidateResponse,
 };
 
 use crate::error::ClientError;
@@ -85,6 +85,15 @@ impl InternalClient {
         request: &UsageReportRequest,
     ) -> Result<UsageReportResponse, ClientError> {
         self.post("/proxy/usage/report", request, OFFPATH_DEADLINE_SECS)
+            .await
+    }
+
+    /// `POST /proxy/usage/rollup`: pre-aggregated usage rollup deltas.
+    pub async fn rollup(
+        &self,
+        request: &UsageRollupRequest,
+    ) -> Result<UsageRollupResponse, ClientError> {
+        self.post("/proxy/usage/rollup", request, OFFPATH_DEADLINE_SECS)
             .await
     }
 

@@ -287,7 +287,7 @@ pub(crate) fn render(page: &HistoryPage, filters: &RequestFilters, bucket_counts
         section(class="fe-panel") {
             div(class="fe-panel__head") {
                 h2(class="fe-panel__title") { "Request log" }
-                span(class="fe-panel__meta") { (row_count_label) }
+                span(class="fe-panel__meta") { (format!("{row_count_label} · 1,000-entry in-memory buffer")) }
             }
             div(class="fe-panel__body fe-panel__body--flush") {
                 RequestTable(
@@ -347,8 +347,12 @@ fn drawer_metrics(row: &RequestRow) -> View {
     let ttft = detail_row(
         "time to first token",
         row.first_byte_ms
-            .map(fmt::latency)
+            .map(fmt::ttft)
             .unwrap_or_else(|| "—".to_owned()),
+    );
+    let tps = detail_row(
+        "generation speed",
+        row.tps.map(fmt::tps).unwrap_or_else(|| "—".to_owned()),
     );
     let tokens = detail_row(
         "tokens in / out",
@@ -358,17 +362,44 @@ fn drawer_metrics(row: &RequestRow) -> View {
             row.output_tokens.unwrap_or(0)
         ),
     );
+    let reasoning = detail_row(
+        "reasoning tokens",
+        row.reasoning_tokens
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "—".to_owned()),
+    );
+    let cache_read = detail_row(
+        "cache read tokens",
+        row.cache_read_tokens
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "—".to_owned()),
+    );
+    let cache_write = detail_row(
+        "cache write tokens",
+        row.cache_write_tokens
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "—".to_owned()),
+    );
     let cost = detail_row(
         "est. cost",
         row.cost_micro_usd
             .map(|micro| format!("~{}", fmt::cost(micro)))
             .unwrap_or_else(|| "—".to_owned()),
     );
+    let billing_source = detail_row(
+        "billing source",
+        row.billing_source.clone().unwrap_or_else(|| "—".to_owned()),
+    );
     view! {
         (latency)
         (ttft)
+        (tps)
         (tokens)
+        (reasoning)
+        (cache_read)
+        (cache_write)
         (cost)
+        (billing_source)
     }
 }
 
@@ -378,9 +409,22 @@ fn drawer_body(row: &RequestRow) -> View {
     let date = fmt::date_ms(row.timestamp_ms);
     let id_row = drawer_id_row(&row.id);
     let model = row.model.clone().unwrap_or_else(|| "—".to_owned());
+    let provider = row.provider.clone();
     let token_name = row.token_name.clone().unwrap_or_else(|| "—".to_owned());
     let protocol = protocol_label(row);
     let metrics = drawer_metrics(row);
+    let trace_section = match &row.request_body {
+        Some(body) => {
+            let body = body.clone();
+            view! {
+                div(class="fe-stack") {
+                    div(class="fe-label-text") { "Request body (trace)" }
+                    pre(class="fe-code") { (body) }
+                }
+            }
+        }
+        None => View::new(),
+    };
     view! {
         div(class="fe-drawer__body") {
             div(class="fe-row") {
@@ -391,10 +435,12 @@ fn drawer_body(row: &RequestRow) -> View {
             dl(class="fe-kv") {
                 (id_row)
                 dt { "model" } dd(class="mono") { (model) }
+                dt { "provider" } dd(class="mono") { (provider) }
                 dt { "token" } dd { (token_name) }
                 dt { "protocol" } dd(class="mono") { (protocol) }
                 (metrics)
             }
+            (trace_section)
         }
     }
 }

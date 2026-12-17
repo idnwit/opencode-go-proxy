@@ -580,3 +580,38 @@ async fn delete_pool_key_removes_from_storage_and_runtime() {
         "case=missing key 404s"
     );
 }
+
+#[tokio::test]
+async fn set_pool_key_trace_enabled_requires_admin_and_persists() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "k1", KEY_A).await;
+    let (upstream, _) = SpyUpstream::metered(false);
+    let (pool, _, _) = FakePool::new(vec![]);
+    let usecases = harness(storage, upstream, Box::new(pool));
+
+    assert!(
+        matches!(
+            usecases
+                .set_pool_key_trace_enabled(&member(), &KeyId::new("k1"), true)
+                .await,
+            Err(crate::ConsoleError::Forbidden)
+        ),
+        "case=member forbidden"
+    );
+    assert!(
+        matches!(
+            usecases
+                .set_pool_key_trace_enabled(&admin(), &KeyId::new("nope"), true)
+                .await,
+            Err(crate::ConsoleError::NotFound)
+        ),
+        "case=unknown key 404s"
+    );
+
+    usecases
+        .set_pool_key_trace_enabled(&admin(), &KeyId::new("k1"), true)
+        .await
+        .expect("enable trace");
+    let view = usecases.admin_pool(&admin()).await.expect("pool view");
+    assert!(view.rows[0].trace_enabled, "case=row shows trace_enabled");
+}

@@ -20,7 +20,10 @@ use ocp_upstream_contract::{
     UpstreamRequest, UpstreamResponseHead, UpstreamUsage,
 };
 
-use crate::{ClockSource, ConsoleIdentity, ConsoleUseCases, Period, RandomnessSource};
+use crate::{
+    ClockSource, ConsoleIdentity, ConsoleUseCases, LiveRequest, LiveRequestLog, Period,
+    RandomnessSource,
+};
 
 /// Fixed test time: 2024-02-15T12:00:00Z.
 const NOW: u64 = 1_708_099_200;
@@ -284,9 +287,31 @@ async fn dashboard_aggregates_usage_for_window() {
     assert!(mtd.days.len() >= 14, "case=day series spans month window");
 }
 
+#[derive(Default)]
+struct FakeLiveLog(Mutex<Vec<LiveRequest>>);
+
+impl LiveRequestLog for FakeLiveLog {
+    fn recent_all(&self) -> Vec<LiveRequest> {
+        self.0.lock().expect("lock").iter().rev().cloned().collect()
+    }
+
+    fn recent_for_user(&self, user: &UserId, limit: usize) -> Vec<LiveRequest> {
+        self.0
+            .lock()
+            .expect("lock")
+            .iter()
+            .rev()
+            .filter(|entry| &entry.user_id == user)
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+}
+
 #[tokio::test]
 async fn dashboard_token_shares_join_token_names() {
-    let service = harness();
+    let live_log = Arc::new(FakeLiveLog::default());
+    let service = harness().with_live_requests(Arc::clone(&live_log) as Arc<dyn LiveRequestLog>);
     let identity = member_identity();
     let creation = service
         .create_token(&identity, TokenName::new("ci-bot").expect("name"))
@@ -307,6 +332,29 @@ async fn dashboard_token_shares_join_token_names() {
         ))
         .await
         .expect("append");
+    live_log.0.lock().expect("lock").push(LiveRequest {
+        id: "r1".to_owned(),
+        timestamp_unix_ms: NOW * 1_000 - 3_600_000,
+        user_id: UserId::new("user-1"),
+        downstream_key_id: DownstreamKeyId::new(&key_id),
+        upstream_key_id: KeyId::new("uk1"),
+        session_id: "ses".to_owned(),
+        provider: "opencode-go".to_owned(),
+        protocol: ProtocolFamily::AnthropicMessages,
+        model: Some("kimi-k3".to_owned()),
+        input_tokens: Some(100),
+        output_tokens: Some(50),
+        reasoning_tokens: None,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+        cost_micro_usd: None,
+        billing_source: None,
+        allowance: None,
+        status: UsageStatus::Completed,
+        first_byte_ms: Some(100),
+        total_ms: 1_100,
+        request_body: None,
+    });
     let dashboard = service
         .member_dashboard(&identity, Period::Hours24)
         .await
@@ -315,6 +363,7 @@ async fn dashboard_token_shares_join_token_names() {
     assert_eq!(dashboard.token_shares[0].0, "ci-bot", "case=name joined");
     assert_eq!(dashboard.recent.len(), 1, "case=recent row");
     assert_eq!(dashboard.recent[0].token_name.as_deref(), Some("ci-bot"));
+    assert_eq!(dashboard.recent[0].tps, Some(50.0));
 }
 
 #[tokio::test]

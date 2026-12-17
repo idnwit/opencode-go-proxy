@@ -25,6 +25,41 @@ fn row_view(row: &TokenRow) -> View {
     } else {
         view! { StatusPill(tone=PillTone::Dim, label="revoked") }
     };
+    let trace_cell = if row.active {
+        let id = row.id.as_str().to_owned();
+        let token_name = row.name.clone();
+        let (action, label, pressed, aria, btn_class) = if row.trace_enabled {
+            (
+                "disable",
+                "on",
+                "true",
+                format!("Disable trace for token {token_name}"),
+                "fe-btn fe-btn--sm",
+            )
+        } else {
+            (
+                "enable",
+                "off",
+                "false",
+                format!("Enable trace for token {token_name}"),
+                "fe-btn fe-btn--ghost fe-btn--sm",
+            )
+        };
+        let trace_url = format!("/tokens/{id}/trace/{action}");
+        view! {
+            button(
+                class=btn_class,
+                r#type="button",
+                "hx-post"=trace_url,
+                "hx-target"="#tokens-panel",
+                "hx-swap"="outerHTML",
+                "aria-pressed"=pressed,
+                "aria-label"=aria
+            ) { (label) }
+        }
+    } else {
+        view! { span(class="fe-mono fe-muted") { "—" } }
+    };
     let action = if row.active {
         let url = format!("/tokens/{}", row.id.as_str());
         let confirm = format!("Revoke {}? New requests reject immediately.", row.name);
@@ -64,6 +99,7 @@ fn row_view(row: &TokenRow) -> View {
             td(class="fe-mono") { (created) }
             (last_used)
             td { (pill) }
+            td { (trace_cell) }
             td(class="fe-table__actions fe-table__actions--visible") { (action) }
         }
     }
@@ -101,7 +137,7 @@ fn panel_inner(rows: &[TokenRow]) -> View {
         };
         view! {
             tr {
-                td(class="fe-table__empty", colspan="6") { (empty) }
+                td(class="fe-table__empty", colspan="7") { (empty) }
             }
         }
     } else {
@@ -123,6 +159,7 @@ fn panel_inner(rows: &[TokenRow]) -> View {
                             th { "Created" }
                             th { "Last used" }
                             th { "Status" }
+                            th { "Trace" }
                             th(class="fe-table__actions", "aria-label"="Actions") {}
                         }
                     }
@@ -151,6 +188,17 @@ pub(crate) fn render(rows: &[TokenRow]) -> View {
         div(id="modal-root") {}
     };
     crate::shell::main_column(content)
+}
+
+/// Renders the `#tokens-panel` fragment for trace-toggle mutation responses.
+pub(crate) fn panel_html(rows: &[TokenRow]) -> String {
+    let rows = rows.to_vec();
+    ssr::render(move || {
+        let inner = panel_inner(&rows);
+        view! {
+            section(class="fe-panel", id="tokens-panel") { (inner) }
+        }
+    })
 }
 
 /// Renders an out-of-band refreshed token table for creation responses so

@@ -12,18 +12,12 @@
 
 use ocp_internal_api::{QuotaVerdict, ValidateRequest, ValidateResponse};
 use ocp_kernel_accounts::TokenStatus;
-use ocp_kernel_metering::UsageRecord;
 use ocp_kernel_quota::{Dimension, QuotaBound, QuotaPeriod, virtual_quota};
-use ocp_storage_contract::{AccountStore, QuotaStore, UsageStore};
+use ocp_storage_contract::{
+    AccountStore, QuotaStore, UsageAggregate, UsageGroup, UsageQuery, UsageStore,
+};
 
 use crate::error::AccountError;
-
-/// How many of a member's newest usage records the month scan reads.
-///
-/// Mirrors the enforcement scan bound of the single-process edge; month
-/// aggregation at query time is the `04-metering.md` aggregation rule-2
-/// design, and the scan window covers the hot path for v1.
-const QUOTA_SCAN_LIMIT: usize = 10_000;
 
 /// Validates one downstream key hash and computes the quota verdict.
 ///
@@ -48,13 +42,15 @@ where
     if enabled {
         storage.touch_token(token.id(), now_unix).await?;
     }
+    let trace_enabled = member.trace_enabled() || token.trace_enabled();
     let quota = quota_verdict(storage, &member, request.model(), now_unix).await?;
     Ok(ValidateResponse::known(
         member.id().as_str().to_owned(),
         token.id().as_str().to_owned(),
         enabled,
         quota,
-    ))
+    )
+    .with_trace_enabled(trace_enabled))
 }
 
 /// Computes the quota verdict for one member at request start.
@@ -88,13 +84,20 @@ where
     }
     let quota = virtual_quota(sources);
     let period = QuotaPeriod::containing(now_unix);
-    let records = storage.member_usage(member.id(), QUOTA_SCAN_LIMIT).await?;
-    let month_start_ms = period.starts_at_unix() * 1_000;
+    let month_start_ms = period.starts_at_unix().saturating_mul(1_000);
+    let month_end_ms = period.resets_at_unix().saturating_mul(1_000);
+    let query = UsageQuery::new(
+        Some(member.id().clone()),
+        month_start_ms,
+        month_end_ms,
+        UsageGroup::Model,
+    )?;
+    let aggregates = storage.query_usage(&query).await?;
     for (dimension, bound) in quota.iter() {
         let QuotaBound::Finite(limit) = bound else {
             continue;
         };
-        let used = month_usage_for_dimension(&records, month_start_ms, dimension, model);
+        let used = month_usage_for_dimension(&aggregates, dimension, model);
         if used >= *limit {
             return Ok(QuotaVerdict::Deny {
                 dimension: dimension.wire_key(),
@@ -105,27 +108,22 @@ where
     Ok(QuotaVerdict::Allow)
 }
 
-/// Sums month-to-date usage for one dimension from individual records.
+/// Sums month-to-date usage for one dimension from pre-aggregated model rows.
 ///
 /// Token dimensions sum input plus output plus cache-read tokens at face
 /// value; cost dimensions sum normalized integer micro-USD. Per-model
-/// dimensions only count records of the requested model. Absent fields
-/// contribute nothing, matching the metering schema rule.
+/// dimensions only count aggregates of the requested model.
 fn month_usage_for_dimension(
-    records: &[UsageRecord],
-    month_start_unix_ms: u64,
+    aggregates: &[UsageAggregate],
     dimension: &Dimension,
     model: &str,
 ) -> u64 {
     let mut total = 0u64;
-    for record in records {
-        if record.timestamp_unix_ms() < month_start_unix_ms {
-            continue;
-        }
+    for agg in aggregates {
         let applies = match dimension {
             Dimension::TokensTotal | Dimension::CostTotal => true,
             Dimension::TokensModel(id) | Dimension::CostModel(id) => {
-                record.model() == Some(id.as_str()) && id.as_str() == model
+                agg.group() == id.as_str() && id.as_str() == model
             }
         };
         if !applies {
@@ -134,17 +132,13 @@ fn month_usage_for_dimension(
         match dimension {
             Dimension::TokensTotal | Dimension::TokensModel(_) => {
                 total = total.saturating_add(
-                    record
-                        .input_tokens()
-                        .unwrap_or(0)
-                        .saturating_add(record.output_tokens().unwrap_or(0))
-                        .saturating_add(record.cache_read_tokens().unwrap_or(0)),
+                    agg.input_tokens()
+                        .saturating_add(agg.output_tokens())
+                        .saturating_add(agg.cache_read_tokens()),
                 );
             }
             Dimension::CostTotal | Dimension::CostModel(_) => {
-                if let Some(cost) = record.cost().filter(|cost| cost.value() > 0) {
-                    total = total.saturating_add(cost.value());
-                }
+                total = total.saturating_add(agg.cost_micro_usd());
             }
         }
     }

@@ -245,6 +245,52 @@ pub(crate) async fn regenerate_token<B: ConsoleOperations>(
     Ok(Html(pages::tokens::creation_response(&creation, &rows)).into_response())
 }
 
+async fn set_token_trace<B: ConsoleOperations>(
+    state: &Shared<B>,
+    headers: &HeaderMap,
+    uri: &Uri,
+    id: String,
+    enabled: bool,
+) -> Result<Response, Response> {
+    let identity = authenticate(state, headers, uri).await?;
+    let token_id = DownstreamKeyId::new(id);
+    state
+        .ops
+        .set_token_trace_enabled(identity_clone(&identity), token_id, enabled)
+        .await
+        .map_err(|error| match error {
+            ocp_console_usecases::ConsoleError::NotFound => StatusCode::NOT_FOUND.into_response(),
+            _ => internal_error(),
+        })?;
+    if !is_htmx(headers) {
+        return Ok(redirect_or_hx(headers, "/tokens"));
+    }
+    let rows = state
+        .ops
+        .list_tokens(identity_clone(&identity))
+        .await
+        .map_err(|_| internal_error())?;
+    Ok(Html(pages::tokens::panel_html(&rows)).into_response())
+}
+
+pub(crate) async fn enable_token_trace<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(id): Path<String>,
+) -> Result<Response, Response> {
+    set_token_trace(&state, &headers, &uri, id, true).await
+}
+
+pub(crate) async fn disable_token_trace<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(id): Path<String>,
+) -> Result<Response, Response> {
+    set_token_trace(&state, &headers, &uri, id, false).await
+}
+
 pub(crate) async fn requests_page<B: ConsoleOperations>(
     State(state): State<Shared<B>>,
     headers: HeaderMap,

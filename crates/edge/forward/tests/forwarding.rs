@@ -465,3 +465,74 @@ async fn include_usage_injected_for_chat_completions() {
     );
     assert!(sent.get("model").is_some(), "other body fields preserved");
 }
+
+#[tokio::test]
+async fn trace_capture_follows_upstream_key_sync_flag() {
+    use ocp_internal_api::{AuthoritativeKeyWire, KeyMaterial};
+    use std::sync::Mutex;
+
+    let captured: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured_sink = Arc::clone(&captured);
+    let sink: ocp_edge_forward::UsageSink = Arc::new(move |_record, body| {
+        captured_sink.lock().expect("lock").push(body);
+    });
+
+    let storage = seed_storage(Some(1_000_000)).await;
+    let upstream = FakeUpstream::new(vec![
+        Script::Respond {
+            status: 200,
+            content_type: Some("application/json"),
+            chunks: vec![nonstream_response()],
+            terminal_error: None,
+        },
+        Script::Respond {
+            status: 200,
+            content_type: Some("application/json"),
+            chunks: vec![nonstream_response()],
+            terminal_error: None,
+        },
+    ]);
+    let service = Forwarder::new(
+        upstream,
+        ocp_edge_forward::LocalValidate::new(Arc::clone(&storage)),
+        ocp_edge_forward::StorageKeyMaterial::new(Arc::clone(&storage)),
+        KeyPool::new(vec![KeyId::new("key-a")]),
+        rewrite_config(),
+        fixed_clock(),
+        id_gen(),
+        sink,
+    );
+
+    // 1. Default: trace disabled everywhere -> None.
+    let mut ex1 = service
+        .open(make_request(&chat_body(), Some("trace-off")))
+        .await
+        .expect("opens");
+    drain(&mut ex1).await;
+
+    // 2. Sync upstream key with trace_enabled = true -> Some(request_body).
+    service.apply_pool_sync(
+        &[AuthoritativeKeyWire::new(
+            "key-a".to_owned(),
+            KeyMaterial::new("sk-a".to_owned()),
+            true,
+            None,
+        )
+        .with_trace_enabled(true)],
+        NOW_MS / 1000,
+    );
+    let mut ex2 = service
+        .open(make_request(&chat_body(), Some("trace-on")))
+        .await
+        .expect("opens");
+    drain(&mut ex2).await;
+
+    let seen = captured.lock().expect("lock");
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0], None, "case=trace-disabled-captures-none");
+    assert_eq!(
+        seen[1].as_deref(),
+        Some(std::str::from_utf8(&chat_body()).expect("utf8")),
+        "case=upstream-key-trace-enabled-captures-body"
+    );
+}

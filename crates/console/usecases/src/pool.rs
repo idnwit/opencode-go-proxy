@@ -110,6 +110,8 @@ pub struct PoolKeyRow {
     pub rate_limited_skip: bool,
     /// Whether this key accepts free-model traffic.
     pub free_models_enabled: bool,
+    /// Whether request-body tracing is enabled for this key.
+    pub trace_enabled: bool,
 }
 
 /// The assembled `/admin/pool` view.
@@ -303,6 +305,7 @@ fn build_row(
         monthly,
         rate_limited_skip,
         free_models_enabled: record.free_models_enabled(),
+        trace_enabled: record.trace_enabled(),
     }
 }
 

@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_arguments)]
+
 use toasty::Model;
 
 #[derive(Model)]
@@ -10,6 +12,7 @@ pub(crate) struct MemberRow {
     pub(crate) display_name: String,
     pub(crate) role: String,
     pub(crate) enabled: bool,
+    pub(crate) trace_enabled: bool,
 }
 
 #[derive(Model)]
@@ -25,6 +28,7 @@ pub(crate) struct TokenRow {
     pub(crate) status: String,
     pub(crate) created_at_unix: u64,
     pub(crate) last_used_at_unix: Option<u64>,
+    pub(crate) trace_enabled: bool,
 }
 
 #[derive(Model)]
@@ -91,7 +95,45 @@ pub(crate) struct UpstreamKeyRow {
     pub(crate) secret: String,
     pub(crate) enabled: bool,
     pub(crate) free_models_enabled: bool,
+    pub(crate) trace_enabled: bool,
     pub(crate) created_at_unix: u64,
     pub(crate) last_enabled_at_unix: u64,
     pub(crate) disable_cause: Option<String>,
+}
+
+#[derive(Model)]
+#[table = "usage_rollups"]
+#[key(utc_day, user_id, downstream_key_id, provider, model, protocol)]
+pub(crate) struct UsageRollupRow {
+    pub(crate) utc_day: String,
+    #[index]
+    pub(crate) user_id: String,
+    pub(crate) downstream_key_id: String,
+    pub(crate) provider: String,
+    pub(crate) model: String,
+    pub(crate) protocol: String,
+    pub(crate) requests: u64,
+    pub(crate) incomplete_requests: u64,
+    pub(crate) failed_requests: u64,
+    pub(crate) input_tokens: u64,
+    pub(crate) output_tokens: u64,
+    pub(crate) reasoning_tokens: u64,
+    pub(crate) cache_read_tokens: u64,
+    pub(crate) cache_write_tokens: u64,
+    pub(crate) cost_micro_usd: u64,
+    pub(crate) allowance: u64,
+    pub(crate) first_byte_ms_sum: u64,
+    pub(crate) first_byte_count: u64,
+    pub(crate) total_ms_sum: u64,
+    pub(crate) gen_ms_sum: u64,
+    pub(crate) gen_output_tokens: u64,
+    pub(crate) cost_known_requests: u64,
+}
+
+#[derive(Model)]
+#[table = "usage_rollup_batches"]
+pub(crate) struct UsageRollupBatchRow {
+    #[key]
+    pub(crate) batch_id: String,
+    pub(crate) delta_count: u64,
 }

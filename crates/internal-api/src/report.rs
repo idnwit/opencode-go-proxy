@@ -29,6 +29,10 @@ pub enum UsageStatusWire {
     Failed,
 }
 
+fn default_provider() -> String {
+    "opencode-go".to_owned()
+}
+
 /// One append-only usage record in wire form.
 ///
 /// Required fields are constructor parameters; observed-but-absent fields are
@@ -43,6 +47,8 @@ pub struct UsageRecordWire {
     downstream_key_id: String,
     upstream_key_id: String,
     session_id: String,
+    #[serde(default = "default_provider")]
+    provider: String,
     protocol: ProtocolWire,
     status: UsageStatusWire,
     total_ms: u64,
@@ -66,6 +72,8 @@ pub struct UsageRecordWire {
     allowance: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     first_byte_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    request_body: Option<String>,
 }
 
 impl UsageRecordWire {
@@ -92,6 +100,7 @@ impl UsageRecordWire {
             downstream_key_id,
             upstream_key_id,
             session_id,
+            provider: default_provider(),
             protocol,
             status,
             total_ms,
@@ -105,7 +114,14 @@ impl UsageRecordWire {
             billing_source: None,
             allowance: None,
             first_byte_ms: None,
+            request_body: None,
         }
+    }
+
+    /// Sets the upstream provider identifier.
+    pub fn with_provider(mut self, provider: impl Into<String>) -> Self {
+        self.provider = provider.into();
+        self
     }
 
     /// Attaches the exact requested model id.
@@ -155,6 +171,12 @@ impl UsageRecordWire {
         self
     }
 
+    /// Attaches the captured request body when trace mode is enabled.
+    pub fn with_request_body(mut self, body: Option<String>) -> Self {
+        self.request_body = body;
+        self
+    }
+
     /// Returns the record id, unique across proxy restarts.
     pub fn id(&self) -> &str {
         &self.id
@@ -178,6 +200,10 @@ impl UsageRecordWire {
     /// Returns the upstream session id.
     pub fn session_id(&self) -> &str {
         &self.session_id
+    }
+    /// Returns the upstream provider identifier.
+    pub fn provider(&self) -> &str {
+        &self.provider
     }
     /// Returns the endpoint protocol family.
     pub fn protocol(&self) -> ProtocolWire {
@@ -231,6 +257,10 @@ impl UsageRecordWire {
     pub fn first_byte_ms(&self) -> Option<u64> {
         self.first_byte_ms
     }
+    /// Returns the captured request body when trace mode is enabled.
+    pub fn request_body(&self) -> Option<&str> {
+        self.request_body.as_deref()
+    }
 }
 
 /// Request of `POST /proxy/usage/report`: exactly one usage record.
@@ -263,6 +293,256 @@ impl UsageReportRequest {
 /// object keeps the response additive for future fields.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct UsageReportResponse {}
+
+/// One pre-aggregated usage rollup delta in wire form for `POST /proxy/usage/rollup`.
+///
+/// Keyed by `(utc_day, user_id, downstream_key_id, model, protocol, provider)`.
+/// `completed_or_incomplete` counts completed and incomplete requests only,
+/// while token, cost, and allowance totals sum all statuses including failed.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct UsageRollupEntryWire {
+    utc_day: String,
+    user_id: String,
+    downstream_key_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    protocol: ProtocolWire,
+    #[serde(default = "default_provider")]
+    provider: String,
+    requests: u64,
+    completed_or_incomplete: u64,
+    #[serde(default)]
+    incomplete_requests: u64,
+    #[serde(default)]
+    failed_requests: u64,
+    input_tokens: u64,
+    output_tokens: u64,
+    reasoning_tokens: u64,
+    cache_read_tokens: u64,
+    cache_write_tokens: u64,
+    cost_micro_usd: u64,
+    allowance: u64,
+    #[serde(default)]
+    first_byte_ms_sum: u64,
+    #[serde(default)]
+    first_byte_count: u64,
+    #[serde(default)]
+    total_ms_sum: u64,
+    #[serde(default)]
+    gen_ms_sum: u64,
+    #[serde(default)]
+    gen_output_tokens: u64,
+    #[serde(default)]
+    cost_known_requests: u64,
+}
+
+impl UsageRollupEntryWire {
+    /// Creates one rollup delta entry.
+    // Allow reason: mirrors the flat rollup wire schema without inventing extra wrapper structs.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        utc_day: String,
+        user_id: String,
+        downstream_key_id: String,
+        model: Option<String>,
+        protocol: ProtocolWire,
+        requests: u64,
+        completed_or_incomplete: u64,
+        input_tokens: u64,
+        output_tokens: u64,
+        reasoning_tokens: u64,
+        cache_read_tokens: u64,
+        cache_write_tokens: u64,
+        cost_micro_usd: u64,
+        allowance: u64,
+    ) -> Self {
+        Self {
+            utc_day,
+            user_id,
+            downstream_key_id,
+            model,
+            protocol,
+            provider: default_provider(),
+            requests,
+            completed_or_incomplete,
+            incomplete_requests: 0,
+            failed_requests: 0,
+            input_tokens,
+            output_tokens,
+            reasoning_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            cost_micro_usd,
+            allowance,
+            first_byte_ms_sum: 0,
+            first_byte_count: 0,
+            total_ms_sum: 0,
+            gen_ms_sum: 0,
+            gen_output_tokens: 0,
+            cost_known_requests: 0,
+        }
+    }
+
+    /// Sets the upstream provider identifier.
+    pub fn with_provider(mut self, provider: impl Into<String>) -> Self {
+        self.provider = provider.into();
+        self
+    }
+
+    /// Attaches status breakdown, latency, generation throughput, and cost-coverage counters.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_extended_metrics(
+        mut self,
+        incomplete_requests: u64,
+        failed_requests: u64,
+        first_byte_ms_sum: u64,
+        first_byte_count: u64,
+        total_ms_sum: u64,
+        gen_ms_sum: u64,
+        gen_output_tokens: u64,
+        cost_known_requests: u64,
+    ) -> Self {
+        self.incomplete_requests = incomplete_requests;
+        self.failed_requests = failed_requests;
+        self.first_byte_ms_sum = first_byte_ms_sum;
+        self.first_byte_count = first_byte_count;
+        self.total_ms_sum = total_ms_sum;
+        self.gen_ms_sum = gen_ms_sum;
+        self.gen_output_tokens = gen_output_tokens;
+        self.cost_known_requests = cost_known_requests;
+        self
+    }
+
+    /// Returns the UTC day formatted as `YYYY-MM-DD`.
+    pub fn utc_day(&self) -> &str {
+        &self.utc_day
+    }
+    /// Returns the internal member id.
+    pub fn user_id(&self) -> &str {
+        &self.user_id
+    }
+    /// Returns the downstream key id.
+    pub fn downstream_key_id(&self) -> &str {
+        &self.downstream_key_id
+    }
+    /// Returns the exact requested model id, when present.
+    pub fn model(&self) -> Option<&str> {
+        self.model.as_deref()
+    }
+    /// Returns the endpoint protocol family.
+    pub fn protocol(&self) -> ProtocolWire {
+        self.protocol
+    }
+    /// Returns the upstream provider identifier.
+    pub fn provider(&self) -> &str {
+        &self.provider
+    }
+    /// Returns total requests in this rollup bucket.
+    pub fn requests(&self) -> u64 {
+        self.requests
+    }
+    /// Returns the count of completed and incomplete requests in this bucket.
+    pub fn completed_or_incomplete(&self) -> u64 {
+        self.completed_or_incomplete
+    }
+    /// Returns the count of incomplete requests in this bucket.
+    pub fn incomplete_requests(&self) -> u64 {
+        self.incomplete_requests
+    }
+    /// Returns the count of failed requests in this bucket.
+    pub fn failed_requests(&self) -> u64 {
+        self.failed_requests
+    }
+    /// Returns summed input tokens.
+    pub fn input_tokens(&self) -> u64 {
+        self.input_tokens
+    }
+    /// Returns summed output tokens.
+    pub fn output_tokens(&self) -> u64 {
+        self.output_tokens
+    }
+    /// Returns summed reasoning tokens.
+    pub fn reasoning_tokens(&self) -> u64 {
+        self.reasoning_tokens
+    }
+    /// Returns summed cache-read tokens.
+    pub fn cache_read_tokens(&self) -> u64 {
+        self.cache_read_tokens
+    }
+    /// Returns summed cache-write tokens.
+    pub fn cache_write_tokens(&self) -> u64 {
+        self.cache_write_tokens
+    }
+    /// Returns summed normalized integer micro-USD cost.
+    pub fn cost_micro_usd(&self) -> u64 {
+        self.cost_micro_usd
+    }
+    /// Returns summed upstream allowance consumption.
+    pub fn allowance(&self) -> u64 {
+        self.allowance
+    }
+    /// Returns summed first-byte latency in milliseconds.
+    pub fn first_byte_ms_sum(&self) -> u64 {
+        self.first_byte_ms_sum
+    }
+    /// Returns the count of requests with an observed first-byte latency.
+    pub fn first_byte_count(&self) -> u64 {
+        self.first_byte_count
+    }
+    /// Returns summed total request latency in milliseconds.
+    pub fn total_ms_sum(&self) -> u64 {
+        self.total_ms_sum
+    }
+    /// Returns summed generation duration (`total_ms - first_byte_ms` when positive) in milliseconds.
+    pub fn gen_ms_sum(&self) -> u64 {
+        self.gen_ms_sum
+    }
+    /// Returns summed output tokens for requests with positive generation duration.
+    pub fn gen_output_tokens(&self) -> u64 {
+        self.gen_output_tokens
+    }
+    /// Returns the count of requests with an observed cost.
+    pub fn cost_known_requests(&self) -> u64 {
+        self.cost_known_requests
+    }
+}
+
+/// Request of `POST /proxy/usage/rollup`: a batch of pre-aggregated usage rollup deltas.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct UsageRollupRequest {
+    batch_id: String,
+    entries: Vec<UsageRollupEntryWire>,
+}
+
+impl UsageRollupRequest {
+    /// Creates a rollup request carrying one batch id and its rollup entries.
+    pub fn new(batch_id: String, entries: Vec<UsageRollupEntryWire>) -> Self {
+        Self { batch_id, entries }
+    }
+
+    /// Returns the idempotency batch id.
+    pub fn batch_id(&self) -> &str {
+        &self.batch_id
+    }
+
+    /// Returns the rollup entries in this batch.
+    pub fn entries(&self) -> &[UsageRollupEntryWire] {
+        &self.entries
+    }
+
+    /// Consumes the request and returns the batch id and rollup entries.
+    pub fn into_parts(self) -> (String, Vec<UsageRollupEntryWire>) {
+        (self.batch_id, self.entries)
+    }
+}
+
+/// Response of `POST /proxy/usage/rollup`.
+///
+/// Empty in v1: delivery is at-least-once and the proxy stops retrying on any
+/// success response, whether the batch was new or a duplicate. The empty
+/// object keeps the response additive for future fields.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct UsageRollupResponse {}
 
 #[cfg(test)]
 mod tests {
@@ -323,7 +603,13 @@ mod tests {
             5,
         );
         let json = serde_json::to_string(&record).unwrap();
-        for field in ["model", "input_tokens", "cost_micro_usd", "first_byte_ms"] {
+        for field in [
+            "model",
+            "input_tokens",
+            "cost_micro_usd",
+            "first_byte_ms",
+            "request_body",
+        ] {
             assert!(!json.contains(field), "case={field} json={json}");
         }
     }
@@ -363,5 +649,70 @@ mod tests {
         value["future_field"] = serde_json::json!("x");
         let parsed: UsageRecordWire = serde_json::from_value(value).unwrap();
         assert_eq!(parsed, sample_record(), "case=additive");
+    }
+
+    #[test]
+    fn usage_record_request_body_round_trip() {
+        let record = sample_record().with_request_body(Some(r#"{"model":"gpt-5"}"#.to_owned()));
+        assert_eq!(record.request_body(), Some(r#"{"model":"gpt-5"}"#));
+        let json = serde_json::to_string(&record).unwrap();
+        let back: UsageRecordWire = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, record);
+    }
+
+    #[test]
+    fn usage_rollup_round_trip_and_empty_response() {
+        let entry = UsageRollupEntryWire::new(
+            "2026-12-17".to_owned(),
+            "user-1".to_owned(),
+            "dk-1".to_owned(),
+            Some("gpt-5".to_owned()),
+            ProtocolWire::Responses,
+            5,
+            4,
+            100,
+            200,
+            10,
+            20,
+            30,
+            450,
+            2,
+        )
+        .with_provider("opencode-go")
+        .with_extended_metrics(1, 1, 300, 4, 2400, 1800, 190, 3);
+        let req = UsageRollupRequest::new("batch-1".to_owned(), vec![entry.clone()]);
+        let json = serde_json::to_string(&req).unwrap();
+        let back: UsageRollupRequest = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, req);
+        assert_eq!(back.batch_id(), "batch-1");
+        assert_eq!(back.entries(), &[entry]);
+        assert_eq!(back.entries()[0].provider(), "opencode-go");
+        assert_eq!(back.entries()[0].incomplete_requests(), 1);
+        assert_eq!(back.entries()[0].failed_requests(), 1);
+        assert_eq!(back.entries()[0].first_byte_ms_sum(), 300);
+        assert_eq!(back.entries()[0].first_byte_count(), 4);
+        assert_eq!(back.entries()[0].total_ms_sum(), 2400);
+        assert_eq!(back.entries()[0].gen_ms_sum(), 1800);
+        assert_eq!(back.entries()[0].gen_output_tokens(), 190);
+        assert_eq!(back.entries()[0].cost_known_requests(), 3);
+
+        let resp_json = serde_json::to_string(&UsageRollupResponse::default()).unwrap();
+        assert_eq!(resp_json, "{}");
+        let parsed_resp: UsageRollupResponse = serde_json::from_str(r#"{"future":1}"#).unwrap();
+        assert_eq!(parsed_resp, UsageRollupResponse::default());
+    }
+
+    #[test]
+    fn provider_defaults_when_omitted_and_round_trips() {
+        let mut record_val = serde_json::to_value(sample_record()).unwrap();
+        record_val.as_object_mut().unwrap().remove("provider");
+        let parsed_record: UsageRecordWire = serde_json::from_value(record_val).unwrap();
+        assert_eq!(parsed_record.provider(), "opencode-go");
+
+        let custom = sample_record().with_provider("zen");
+        assert_eq!(custom.provider(), "zen");
+        let json = serde_json::to_string(&custom).unwrap();
+        let back: UsageRecordWire = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.provider(), "zen");
     }
 }

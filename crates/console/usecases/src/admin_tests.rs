@@ -562,4 +562,50 @@ async fn fleet_identity_and_cost_progress_use_roster_and_cost_primary() {
         "case=list cost progress matches detail"
     );
     assert_eq!(rows[0].cost_progress.percent, 50, "case=list cost percent");
+    assert_eq!(
+        fleet.provider_comparison.len(),
+        1,
+        "case=provider comparison row"
+    );
+    assert_eq!(fleet.provider_comparison[0].model, "kimi-k3");
+    assert_eq!(fleet.provider_comparison[0].provider, "opencode-go");
+    assert_eq!(fleet.provider_comparison[0].requests, 1);
+}
+
+#[tokio::test]
+async fn set_member_trace_enabled_requires_admin_and_surfaces_on_views() {
+    let service = harness();
+    let user = UserId::new("user-1");
+    provision(service.storage(), "user-1").await;
+    let member_id = ConsoleIdentity::new(user.clone(), Role::Member, "s".to_owned());
+
+    assert_eq!(
+        service
+            .set_member_trace_enabled(&member_id, &user, true)
+            .await,
+        Err(ConsoleError::Forbidden),
+        "case=member forbidden"
+    );
+    assert_eq!(
+        service
+            .set_member_trace_enabled(&admin_identity(), &UserId::new("missing"), true)
+            .await,
+        Err(ConsoleError::NotFound),
+        "case=missing member 404s"
+    );
+
+    service
+        .set_member_trace_enabled(&admin_identity(), &user, true)
+        .await
+        .expect("enable");
+    let detail = service
+        .admin_member(&admin_identity(), &user)
+        .await
+        .expect("detail");
+    assert!(detail.trace_enabled, "case=detail shows trace_enabled");
+    let rows = service
+        .admin_members_list(&admin_identity())
+        .await
+        .expect("members");
+    assert!(rows[0].trace_enabled, "case=list shows trace_enabled");
 }

@@ -7,10 +7,11 @@ use ocp_storage_contract::{AccountStore, StorageError};
 
 use crate::{InMemoryStorage, rebuild, state::State};
 
-/// Rebuilds a stored member with its private policy merged from the policy
-/// store, the single source of truth (see the storage contract). Members are
-/// stored without their policy so the two views can never disagree.
-fn member_with_policy(state: &State, member: &Member) -> Result<Member, StorageError> {
+fn rebuild_member(
+    member: &Member,
+    policy: Option<ocp_kernel_quota::QuotaPolicy>,
+    trace_enabled: bool,
+) -> Result<Member, StorageError> {
     Member::new(
         member.id().clone(),
         member.clerk_subject().to_owned(),
@@ -18,9 +19,21 @@ fn member_with_policy(state: &State, member: &Member) -> Result<Member, StorageE
         member.display_name().to_owned(),
         member.role(),
         member.enabled(),
-        state.private_policies.get(member.id()).map(rebuild::policy),
+        policy,
     )
+    .map(|built| built.with_trace_enabled(trace_enabled))
     .map_err(|_| StorageError::InvalidInput)
+}
+
+/// Rebuilds a stored member with its private policy merged from the policy
+/// store, the single source of truth (see the storage contract). Members are
+/// stored without their policy so the two views can never disagree.
+fn member_with_policy(state: &State, member: &Member) -> Result<Member, StorageError> {
+    rebuild_member(
+        member,
+        state.private_policies.get(member.id()).map(rebuild::policy),
+        member.trace_enabled(),
+    )
 }
 
 impl AccountStore for InMemoryStorage {
@@ -86,16 +99,7 @@ impl AccountStore for InMemoryStorage {
         }
         // Members are stored stripped of their policy: the policy store is
         // the single source of truth and read paths merge from it.
-        let stripped = Member::new(
-            member.id().clone(),
-            member.clerk_subject().to_owned(),
-            member.email().to_owned(),
-            member.display_name().to_owned(),
-            member.role(),
-            member.enabled(),
-            None,
-        )
-        .map_err(|_| StorageError::InvalidInput)?;
+        let stripped = rebuild_member(member, None, member.trace_enabled())?;
         state.members.insert(stripped.id().clone(), stripped);
         Ok(())
     }
@@ -123,7 +127,8 @@ impl AccountStore for InMemoryStorage {
             TokenStatus::Revoked,
             existing.created_at_unix(),
             existing.last_used_at_unix(),
-        );
+        )
+        .with_trace_enabled(existing.trace_enabled());
         state.tokens.insert(id.clone(), revoked);
         Ok(())
     }
@@ -151,7 +156,8 @@ impl AccountStore for InMemoryStorage {
             TokenStatus::Revoked,
             existing.created_at_unix(),
             existing.last_used_at_unix(),
-        );
+        )
+        .with_trace_enabled(existing.trace_enabled());
         state.tokens.insert(old_id.clone(), revoked);
         state
             .token_hashes
@@ -187,8 +193,33 @@ impl AccountStore for InMemoryStorage {
             existing.status(),
             existing.created_at_unix(),
             Some(used_at_unix),
-        );
+        )
+        .with_trace_enabled(existing.trace_enabled());
         state.tokens.insert(id.clone(), touched);
+        Ok(())
+    }
+
+    async fn set_member_trace_enabled(
+        &self,
+        id: &UserId,
+        enabled: bool,
+    ) -> Result<(), StorageError> {
+        let mut state = self.write()?;
+        let existing = state.members.get(id).ok_or(StorageError::NotFound)?;
+        let updated = rebuild_member(existing, None, enabled)?;
+        state.members.insert(id.clone(), updated);
+        Ok(())
+    }
+
+    async fn set_token_trace_enabled(
+        &self,
+        id: &DownstreamKeyId,
+        enabled: bool,
+    ) -> Result<(), StorageError> {
+        let mut state = self.write()?;
+        let existing = state.tokens.get(id).ok_or(StorageError::NotFound)?;
+        let updated = rebuild::token(existing).with_trace_enabled(enabled);
+        state.tokens.insert(id.clone(), updated);
         Ok(())
     }
 }

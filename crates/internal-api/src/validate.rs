@@ -141,6 +141,9 @@ pub enum ValidateResponse {
         enabled: bool,
         /// The quota verdict for the requested usage.
         quota: QuotaVerdict,
+        /// Whether request tracing is enabled for this principal or key.
+        #[serde(default)]
+        trace_enabled: bool,
     },
     /// The key hash matches no downstream key.
     UnknownKey,
@@ -159,6 +162,27 @@ impl ValidateResponse {
             downstream_key_id,
             enabled,
             quota,
+            trace_enabled: false,
+        }
+    }
+
+    /// Sets whether request tracing is enabled for a known key.
+    pub fn with_trace_enabled(mut self, enabled: bool) -> Self {
+        if let Self::Known {
+            ref mut trace_enabled,
+            ..
+        } = self
+        {
+            *trace_enabled = enabled;
+        }
+        self
+    }
+
+    /// Returns whether request tracing is enabled; always `false` for unknown keys.
+    pub fn trace_enabled(&self) -> bool {
+        match self {
+            Self::Known { trace_enabled, .. } => *trace_enabled,
+            Self::UnknownKey => false,
         }
     }
 
@@ -261,5 +285,28 @@ mod tests {
         let raw = r#"{"outcome":"unknown_key","future_field":42}"#;
         let parsed: ValidateResponse = serde_json::from_str(raw).unwrap();
         assert_eq!(parsed, ValidateResponse::UnknownKey, "case=additive");
+    }
+
+    #[test]
+    fn validate_response_trace_enabled_defaults_false_and_round_trips() {
+        let base = ValidateResponse::known(
+            "user-1".to_owned(),
+            "key-1".to_owned(),
+            true,
+            QuotaVerdict::Allow,
+        );
+        assert!(!base.trace_enabled());
+        assert!(!ValidateResponse::unknown_key().trace_enabled());
+
+        let traced = base.clone().with_trace_enabled(true);
+        assert!(traced.trace_enabled());
+        let json = serde_json::to_string(&traced).unwrap();
+        let back: ValidateResponse = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, traced);
+        assert!(back.trace_enabled());
+
+        let legacy_raw = r#"{"outcome":"known","user_id":"u","downstream_key_id":"k","enabled":true,"quota":{"verdict":"allow"}}"#;
+        let legacy: ValidateResponse = serde_json::from_str(legacy_raw).unwrap();
+        assert!(!legacy.trace_enabled());
     }
 }

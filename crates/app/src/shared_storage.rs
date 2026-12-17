@@ -15,7 +15,7 @@ use ocp_kernel_metering::UsageRecord;
 use ocp_kernel_quota::QuotaPolicy;
 use ocp_storage_contract::{
     AccountStore, KeyPoolStore, QuotaStore, StorageError, StoredUpstreamKey, UsageAggregate,
-    UsageQuery, UsageStore,
+    UsageQuery, UsageRollupDelta, UsageStore,
 };
 use ocp_storage_inmem::InMemoryStorage;
 
@@ -81,6 +81,22 @@ impl AccountStore for SharedStorage {
     ) -> Result<(), StorageError> {
         self.inner.touch_token(id, used_at_unix).await
     }
+
+    async fn set_member_trace_enabled(
+        &self,
+        id: &UserId,
+        enabled: bool,
+    ) -> Result<(), StorageError> {
+        self.inner.set_member_trace_enabled(id, enabled).await
+    }
+
+    async fn set_token_trace_enabled(
+        &self,
+        id: &DownstreamKeyId,
+        enabled: bool,
+    ) -> Result<(), StorageError> {
+        self.inner.set_token_trace_enabled(id, enabled).await
+    }
 }
 
 impl UsageStore for SharedStorage {
@@ -98,6 +114,14 @@ impl UsageStore for SharedStorage {
         limit: usize,
     ) -> Result<Vec<UsageRecord>, StorageError> {
         self.inner.member_usage(user, limit).await
+    }
+
+    async fn upsert_usage_rollups(
+        &self,
+        batch_id: &str,
+        deltas: &[UsageRollupDelta],
+    ) -> Result<bool, StorageError> {
+        self.inner.upsert_usage_rollups(batch_id, deltas).await
     }
 }
 
@@ -192,6 +216,14 @@ impl KeyPoolStore for SharedStorage {
         self.inner
             .set_upstream_key_free_models_enabled(id, enabled)
             .await
+    }
+
+    async fn set_upstream_key_trace_enabled(
+        &self,
+        id: &KeyId,
+        enabled: bool,
+    ) -> Result<(), StorageError> {
+        self.inner.set_upstream_key_trace_enabled(id, enabled).await
     }
 
     async fn latch_invalid_credential(

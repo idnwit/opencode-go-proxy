@@ -9,6 +9,7 @@ mod ops_core;
 mod proxy;
 mod registry_pool;
 mod report;
+mod ring_buffer;
 mod sync;
 mod token;
 mod validate;
@@ -23,4 +24,5 @@ pub use ocp_internal_api::{MIN_SERVICE_TOKEN_LEN, ServiceToken, ServiceTokenErro
 pub use ops::AccountOperations;
 pub use proxy::{ClockSource, proxy_router};
 pub use report::ReportDedupe;
+pub use ring_buffer::{LiveRequestEntry, RequestRingBuffer};
 pub use sync::RuntimeRegistry;

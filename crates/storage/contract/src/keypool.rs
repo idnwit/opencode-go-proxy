@@ -35,6 +35,7 @@ pub struct StoredUpstreamKey {
     secret: UpstreamKeySecret,
     enabled: bool,
     free_models_enabled: bool,
+    trace_enabled: bool,
     created_at_unix: u64,
     last_enabled_at_unix: u64,
     disable_cause: Option<DisableReason>,
@@ -52,6 +53,7 @@ impl StoredUpstreamKey {
             secret,
             enabled,
             free_models_enabled: true,
+            trace_enabled: false,
             created_at_unix,
             last_enabled_at_unix: if enabled { created_at_unix } else { 0 },
             disable_cause: if enabled {
@@ -65,6 +67,12 @@ impl StoredUpstreamKey {
     /// Overrides whether the key may be used for free-tier models.
     pub fn with_free_models_enabled(mut self, enabled: bool) -> Self {
         self.free_models_enabled = enabled;
+        self
+    }
+
+    /// Overrides whether request/response tracing is enabled for this key.
+    pub fn with_trace_enabled(mut self, enabled: bool) -> Self {
+        self.trace_enabled = enabled;
         self
     }
 
@@ -102,6 +110,10 @@ impl StoredUpstreamKey {
     /// Returns whether the key may be used for free-tier models.
     pub fn free_models_enabled(&self) -> bool {
         self.free_models_enabled
+    }
+    /// Returns whether request/response tracing is enabled for this key.
+    pub fn trace_enabled(&self) -> bool {
+        self.trace_enabled
     }
     /// Returns creation time.
     pub fn created_at_unix(&self) -> u64 {
@@ -166,6 +178,14 @@ pub trait KeyPoolStore {
     ///
     /// The absent key fails with [`StorageError::NotFound`].
     fn set_upstream_key_free_models_enabled(
+        &self,
+        id: &KeyId,
+        enabled: bool,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+    /// Sets whether request/response tracing is enabled for this upstream key.
+    ///
+    /// The absent key fails with [`StorageError::NotFound`].
+    fn set_upstream_key_trace_enabled(
         &self,
         id: &KeyId,
         enabled: bool,

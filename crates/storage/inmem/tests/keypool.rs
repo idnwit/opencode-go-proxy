@@ -373,3 +373,25 @@ fn delete_upstream_key_removes_existing_and_returns_not_found_when_missing() {
         "case=delete-missing"
     );
 }
+
+#[test]
+fn set_upstream_key_trace_enabled_toggles_and_preserves() {
+    let storage = InMemoryStorage::new();
+    block_on(storage.upsert_upstream_key(&key("alpha", true))).expect("upsert");
+    assert!(!block_on(storage.list_upstream_keys()).unwrap()[0].trace_enabled());
+
+    block_on(storage.set_upstream_key_trace_enabled(&KeyId::new("alpha"), true))
+        .expect("enable trace");
+    assert!(block_on(storage.list_upstream_keys()).unwrap()[0].trace_enabled());
+
+    // Preserved across enable/disable and free_models_enabled toggles.
+    block_on(storage.set_upstream_key_enabled(&KeyId::new("alpha"), false, 2_000))
+        .expect("disable");
+    block_on(storage.set_upstream_key_free_models_enabled(&KeyId::new("alpha"), false))
+        .expect("disable free");
+    let keys = block_on(storage.list_upstream_keys()).unwrap();
+    assert!(keys[0].trace_enabled());
+
+    let err = block_on(storage.set_upstream_key_trace_enabled(&KeyId::new("ghost"), true));
+    assert_eq!(err, Err(StorageError::NotFound));
+}

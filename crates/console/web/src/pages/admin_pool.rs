@@ -131,6 +131,40 @@ fn free_models_cell(row: &PoolKeyRow) -> View {
     }
 }
 
+fn trace_cell(row: &PoolKeyRow) -> View {
+    let id = row.key_id.as_str().to_owned();
+    let masked = row.masked.clone();
+    let (action, label, pressed, aria, class) = if row.trace_enabled {
+        (
+            "disable",
+            "on",
+            "true",
+            format!("Disable trace for key {masked}"),
+            "fe-btn fe-btn--sm",
+        )
+    } else {
+        (
+            "enable",
+            "off",
+            "false",
+            format!("Enable trace for key {masked}"),
+            "fe-btn fe-btn--ghost fe-btn--sm",
+        )
+    };
+    let url = format!("/admin/pool/keys/{id}/trace/{action}");
+    view! {
+        button(
+            class=class,
+            r#type="button",
+            "hx-post"=url,
+            "hx-target"="#pool-live",
+            "hx-swap"="outerHTML",
+            "aria-pressed"=pressed,
+            "aria-label"=aria
+        ) { (label) }
+    }
+}
+
 fn action_cell(row: &PoolKeyRow) -> View {
     let id = row.key_id.as_str().to_owned();
     let masked = row.masked.clone();
@@ -200,6 +234,7 @@ fn row_view(row: &PoolKeyRow, now: u64) -> View {
     let weekly = meter_cell(row.weekly.as_ref(), now);
     let monthly = meter_cell(row.monthly.as_ref(), now);
     let free_models = free_models_cell(row);
+    let trace = trace_cell(row);
     let action = action_cell(row);
     view! {
         tr(class=class) {
@@ -215,6 +250,7 @@ fn row_view(row: &PoolKeyRow, now: u64) -> View {
             td { (weekly) }
             td { (monthly) }
             td { (free_models) }
+            td { (trace) }
             td(class="fe-table__actions fe-table__actions--visible") { (action) }
         }
     }
@@ -277,7 +313,7 @@ fn pool_rows(view: &AdminPoolView, now: u64) -> View {
         };
         return view! {
             tr {
-                td(class="fe-table__empty", colspan="8") { (empty) }
+                td(class="fe-table__empty", colspan="9") { (empty) }
             }
         };
     }
@@ -300,6 +336,7 @@ fn table_panel(rows: View, note: String) -> View {
                                 th { "Weekly" }
                                 th { "Monthly" }
                                 th { "Free models" }
+                                th { "Trace" }
                                 th(class="fe-table__actions", "aria-label"="Actions") {}
                             }
                         }

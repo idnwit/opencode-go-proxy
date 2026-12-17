@@ -37,6 +37,11 @@ pub(crate) fn RequestRowView(props: RequestRowViewProps) -> View {
     let status_pill = view! { RequestStatusPill(status=status) };
     let model = row.model.unwrap_or_else(|| "—".to_owned());
     let latency = fmt::latency(row.latency_ms);
+    let ttft = row
+        .first_byte_ms
+        .map(fmt::ttft)
+        .unwrap_or_else(|| "—".to_owned());
+    let tps = row.tps.map(fmt::tps).unwrap_or_else(|| "—".to_owned());
     let in_out = fmt::in_out(row.input_tokens, row.output_tokens);
     let cost = row
         .cost_micro_usd
@@ -58,6 +63,8 @@ pub(crate) fn RequestRowView(props: RequestRowViewProps) -> View {
             td { (status_pill) }
             td(class="fe-mono") { (model) }
             td(class="num") { (latency) }
+            td(class="num") { (ttft) }
+            td(class="num") { (tps) }
             td(class="num") { (in_out) }
             td(class="num") { (cost) }
             td { (token_name) }
@@ -83,7 +90,7 @@ pub(crate) fn RequestTable(props: RequestTableProps) -> View {
         let empty = view! { EmptyState(message=empty_message) };
         view! {
             tr {
-                td(class="fe-table__empty", colspan="7") { (empty) }
+                td(class="fe-table__empty", colspan="9") { (empty) }
             }
         }
     } else {
@@ -103,6 +110,8 @@ pub(crate) fn RequestTable(props: RequestTableProps) -> View {
                         th { "Status" }
                         th { "Model" }
                         th(class="num") { "Latency" }
+                        th(class="num") { "TTFT" }
+                        th(class="num") { "TPS" }
                         th(class="num") { "In/out" }
                         th(class="num") { (cost_heading) }
                         th { "Token" }
@@ -124,18 +133,23 @@ mod tests {
             id: "req-1".to_owned(),
             timestamp_ms: 1_708_560_000_000,
             status,
+            provider: "opencode-go".to_owned(),
             model: Some("kimi-k3".to_owned()),
             protocol: ocp_pipeline_core::ProtocolFamily::OpenAiResponses,
             input_tokens: Some(1_000),
             output_tokens: Some(200),
             reasoning_tokens: None,
             cache_read_tokens: None,
+            cache_write_tokens: None,
             cost_micro_usd: Some(12_100),
+            billing_source: Some("subscription".to_owned()),
             latency_ms: 1_840,
             first_byte_ms: Some(120),
+            tps: Some(116.3),
             downstream_key_id: "key-1".to_owned(),
             token_name: Some("laptop".to_owned()),
             session_id: "sess-1".to_owned(),
+            request_body: None,
         }
     }
 
@@ -151,7 +165,7 @@ mod tests {
             }
         });
         assert!(
-            html.contains(r#"<td class="fe-table__empty" colspan="7">"#),
+            html.contains(r#"<td class="fe-table__empty" colspan="9">"#),
             "case=colspan: {html}"
         );
         assert!(

@@ -61,6 +61,20 @@ pub fn latency(ms: u64) -> String {
     format!("{:.2}s", ms as f64 / 1_000.0)
 }
 
+/// Formats time-to-first-token milliseconds compactly: `120ms` or `1.84s`.
+pub fn ttft(ms: u64) -> String {
+    if ms < 1_000 {
+        format!("{ms}ms")
+    } else {
+        latency(ms)
+    }
+}
+
+/// Formats generation speed as `42.5 tok/s`.
+pub fn tps(value: f64) -> String {
+    format!("{value:.1} tok/s")
+}
+
 /// Formats a unix-ms UTC timestamp as `HH:MM:SS`.
 pub fn time_of_day(unix_ms: u64) -> String {
     let secs = unix_ms / 1_000 % 86_400;

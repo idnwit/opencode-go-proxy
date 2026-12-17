@@ -87,6 +87,8 @@ pub struct TokenRow {
     pub last_used_at_unix: Option<u64>,
     /// Whether the token is active.
     pub active: bool,
+    /// Whether request-body tracing is enabled for this token.
+    pub trace_enabled: bool,
 }
 
 /// Lists one member's tokens newest-first, hiding revoked tokens older than
@@ -120,6 +122,7 @@ where
             created_at_unix: token.created_at_unix(),
             last_used_at_unix: token.last_used_at_unix(),
             active: token.status() == TokenStatus::Active,
+            trace_enabled: token.trace_enabled(),
         })
         .collect();
     Ok(rows)
