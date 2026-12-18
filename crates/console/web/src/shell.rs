@@ -95,7 +95,7 @@ pub(crate) fn Sidebar(props: SidebarProps) -> View {
     let admin_section = if admin {
         view! {
             div(class="fe-nav__group") {
-                div(class="fe-nav__section") { "Admin" }
+                div(class="fe-nav__section fe-nav__section--admin") { "Admin" }
                 NavItem(active=active == Nav::AdminUsage, href="/admin/usage", label="Usage")
                 NavItem(active=active == Nav::AdminMembers, href="/admin/members", label="Members")
                 NavItem(active=active == Nav::AdminTeams, href="/admin/teams", label="Teams")
@@ -153,7 +153,7 @@ pub(crate) fn DocumentShell(props: DocumentShellProps) -> View {
                 title { (page_title) }
                 link(rel="preconnect", href="https://fonts.googleapis.com")
                 link(rel="preconnect", href="https://fonts.gstatic.com", crossorigin="anonymous")
-                link(rel="stylesheet", href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap")
+                link(rel="stylesheet", href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap")
                 link(rel="stylesheet", href="/static/tokens.css")
                 link(rel="stylesheet", href="/static/components.css")
                 script(src="https://unpkg.com/htmx.org@2.0.4", integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+", crossorigin="anonymous")
