@@ -83,6 +83,14 @@ impl SessionVerifier for ProgrammableVerifier {
             VerdictKind::Invalid => SessionVerdict::Invalid,
         })
     }
+
+    async fn resolve_handshake(&self, token: &str) -> Result<Vec<String>, ConsoleError> {
+        if token == "valid" {
+            Ok(vec!["__session=abc; Path=/".to_owned()])
+        } else {
+            Err(ConsoleError::Unauthenticated)
+        }
+    }
 }
 
 impl IdentityDirectory for ProgrammableVerifier {

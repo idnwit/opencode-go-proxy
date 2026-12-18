@@ -28,6 +28,10 @@ where
         SessionVerifier::verify(self.identity(), &token).await
     }
 
+    async fn resolve_handshake(&self, token: String) -> Result<Vec<String>, ConsoleError> {
+        SessionVerifier::resolve_handshake(self.identity(), &token).await
+    }
+
     async fn provision(&self, identity: ConsoleIdentity) -> Result<ConsoleIdentity, ConsoleError> {
         let member = ocp_console_usecases::provision_member(
             self.usecases().storage(),

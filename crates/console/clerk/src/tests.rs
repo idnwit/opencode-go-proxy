@@ -388,3 +388,82 @@ fn config_refuses_invalid_input() {
     );
     assert!(loopback.is_ok(), "case=loopback http allowed for fixtures");
 }
+
+fn sign_raw_jwt<T: Serialize>(header_json: &str, payload: &T) -> String {
+    fn b64u(bytes: &[u8]) -> String {
+        const TABLE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let b0 = chunk[0] as usize;
+            let b1 = *chunk.get(1).unwrap_or(&0) as usize;
+            let b2 = *chunk.get(2).unwrap_or(&0) as usize;
+            out.push(TABLE[b0 >> 2] as char);
+            out.push(TABLE[((b0 & 0x03) << 4) | (b1 >> 4)] as char);
+            if chunk.len() > 1 {
+                out.push(TABLE[((b1 & 0x0f) << 2) | (b2 >> 6)] as char);
+            }
+            if chunk.len() > 2 {
+                out.push(TABLE[b2 & 0x3f] as char);
+            }
+        }
+        out
+    }
+
+    let payload_bytes = serde_json::to_vec(payload).expect("serialize payload");
+    let signing_input = format!("{}.{}", b64u(header_json.as_bytes()), b64u(&payload_bytes));
+    let key = EncodingKey::from_rsa_pem(TEST_PRIVATE_KEY.as_bytes()).expect("test key parses");
+    let sig = jsonwebtoken::crypto::sign(signing_input.as_bytes(), &key, Algorithm::RS256)
+        .expect("sign test jwt");
+    format!("{signing_input}.{sig}")
+}
+
+#[tokio::test]
+async fn handshake_token_verifies_session_category_and_sanitizes_cookies() {
+    #[derive(Serialize)]
+    struct HandshakePayload<'a> {
+        handshake: Vec<&'a str>,
+    }
+
+    let fapi = mock_jwks_server("kid-hs").await;
+    let client = client(&fapi);
+    let payload = HandshakePayload {
+        handshake: vec![
+            "__session=tok123; Path=/; HttpOnly",
+            "__client_uat=1700000000; Path=/",
+            "evil_cookie=nope; Path=/",
+            "__session=crlf\r\nInjected: 1",
+        ],
+    };
+
+    let valid_cat = sign_raw_jwt(
+        r#"{"alg":"RS256","cat":"cl_B7d4PD111AAA","kid":"kid-hs","typ":"JWT"}"#,
+        &payload,
+    );
+    let directives = client
+        .resolve_handshake(&valid_cat)
+        .await
+        .expect("valid session category passes");
+    assert_eq!(
+        directives,
+        vec![
+            "__session=tok123; Path=/; HttpOnly".to_owned(),
+            "__client_uat=1700000000; Path=/".to_owned(),
+        ]
+    );
+
+    let absent_cat = sign_raw_jwt(r#"{"alg":"RS256","kid":"kid-hs","typ":"JWT"}"#, &payload);
+    assert!(
+        client.resolve_handshake(&absent_cat).await.is_ok(),
+        "case=absent cat tolerated"
+    );
+
+    let template_cat = sign_raw_jwt(
+        r#"{"alg":"RS256","cat":"cl_B7d4PD222AAA","kid":"kid-hs","typ":"JWT"}"#,
+        &payload,
+    );
+    assert!(
+        client.resolve_handshake(&template_cat).await.is_err(),
+        "case=jwt template category rejected"
+    );
+}

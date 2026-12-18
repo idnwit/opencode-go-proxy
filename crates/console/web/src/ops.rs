@@ -24,6 +24,14 @@ pub trait ConsoleOperations: Send + Sync + 'static {
         token: SessionToken,
     ) -> impl Future<Output = Result<SessionVerdict, ConsoleError>> + Send;
 
+    /// Verifies a Clerk handshake token and returns sanitized `Set-Cookie` directives.
+    fn resolve_handshake(
+        &self,
+        _token: String,
+    ) -> impl Future<Output = Result<Vec<String>, ConsoleError>> + Send {
+        async { Err(ConsoleError::Unauthenticated) }
+    }
+
     /// Provisions or refreshes the local member for one verified identity and
     /// returns the effective identity with the role resolved from storage.
     fn provision(

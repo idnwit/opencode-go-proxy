@@ -49,6 +49,10 @@ where
         SessionVerifier::verify(&self.identity, &token).await
     }
 
+    async fn resolve_handshake(&self, token: String) -> Result<Vec<String>, ConsoleError> {
+        SessionVerifier::resolve_handshake(&self.identity, &token).await
+    }
+
     async fn provision(&self, identity: ConsoleIdentity) -> Result<ConsoleIdentity, ConsoleError> {
         let user = identity.user_id().clone();
         let org_role = identity.org_role().map(str::to_owned);

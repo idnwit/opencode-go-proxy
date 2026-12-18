@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use axum::http::header::{CACHE_CONTROL, HeaderValue, LOCATION, SET_COOKIE};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 
@@ -28,12 +29,31 @@ pub(crate) struct AppState<B: ConsoleOperations> {
 
 pub(crate) type Shared<B> = Arc<AppState<B>>;
 
-/// Extracts the `__session` cookie value from headers.
-fn session_cookie(headers: &HeaderMap) -> Option<String> {
-    let header = headers.get("cookie")?.to_str().ok()?;
-    for part in header.split(';') {
-        let part = part.trim();
-        if let Some(value) = part.strip_prefix("__session=")
+/// Extracts one named non-empty cookie value from headers.
+fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    for raw in headers.get_all("cookie") {
+        let Ok(header) = raw.to_str() else {
+            continue;
+        };
+        for part in header.split(';') {
+            let part = part.trim();
+            if let Some(rest) = part.strip_prefix(name)
+                && let Some(value) = rest.strip_prefix('=')
+                && !value.is_empty()
+            {
+                return Some(value.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Extracts one named non-empty query parameter value from a URI.
+fn query_param(uri: &Uri, name: &str) -> Option<String> {
+    let query = uri.query()?;
+    for pair in query.split('&') {
+        if let Some(rest) = pair.strip_prefix(name)
+            && let Some(value) = rest.strip_prefix('=')
             && !value.is_empty()
         {
             return Some(value.to_owned());
@@ -42,23 +62,31 @@ fn session_cookie(headers: &HeaderMap) -> Option<String> {
     None
 }
 
-/// Returns whether the request carries any Clerk client state cookies.
+/// Returns whether the request carries active Clerk client state cookies.
+///
+/// When `__client_uat=0` and no `__session` exists, Clerk marks the browser as
+/// signed out; ignoring `__clerk_db_jwt` in that state avoids an infinite
+/// handshake loop.
 fn has_clerk_cookies(headers: &HeaderMap) -> bool {
-    let Some(header) = headers.get("cookie").and_then(|v| v.to_str().ok()) else {
+    let has_session = cookie_value(headers, "__session").is_some();
+    let client_uat = cookie_value(headers, "__client_uat");
+    if client_uat.as_deref() == Some("0") && !has_session {
         return false;
-    };
-    header.contains("__client_uat")
-        || header.contains("__clerk_db_jwt")
-        || header.contains("__session")
+    }
+    has_session
+        || client_uat.is_some_and(|value| value != "0")
+        || cookie_value(headers, "__clerk_db_jwt").is_some()
 }
 
 /// Authenticates one request, or produces the redirect response to send.
 ///
-/// Expired or absent sessions with Clerk client cookies redirect `307` to the
+/// Expired or absent sessions with Clerk client state redirect `307` to the
 /// handshake endpoint (`docs/specs/console/01-identity.md` sign-in rule 3);
-/// anything else unauthenticated goes to `/sign-in`. Token-auth is never
-/// accepted on console routes (`03-member-tokens.md` invariant): only the
-/// `__session` cookie is inspected.
+/// returning `__clerk_handshake` tokens are verified and converted into
+/// `Set-Cookie` headers before redirecting back; anything else
+/// unauthenticated goes to `/sign-in`. Token-auth is never accepted on
+/// console routes (`03-member-tokens.md` invariant): only Clerk session state
+/// is inspected.
 pub(crate) async fn authenticate<B: ConsoleOperations>(
     state: &AppState<B>,
     headers: &HeaderMap,
@@ -74,11 +102,22 @@ pub(crate) async fn authenticate<B: ConsoleOperations>(
             .map(axum::http::uri::PathAndQuery::as_str)
             .unwrap_or_else(|| uri.path())
     );
+    if !state.config.dev_auth() {
+        let handshake_query = query_param(uri, "__clerk_handshake");
+        let handshake_cookie = cookie_value(headers, "__clerk_handshake");
+        let from_cookie = handshake_query.is_none() && handshake_cookie.is_some();
+        if let Some(token) = handshake_query.or(handshake_cookie) {
+            return Err(
+                handle_handshake_callback(state, uri, &current_url, token, from_cookie).await,
+            );
+        }
+    }
+
     // Dev mode (`docs/specs/console/01-identity.md` dev-mode rule 1) skips
     // Clerk verification entirely: the token is empty when no cookie exists,
     // and the dev identity adapter still verifies every request as the dev
     // member. In Clerk mode an absent cookie never reaches verification.
-    let token = match session_cookie(headers) {
+    let token = match cookie_value(headers, "__session") {
         Some(cookie) => Some(cookie),
         None if state.config.dev_auth() => Some(String::new()),
         None => None,
@@ -90,31 +129,118 @@ pub(crate) async fn authenticate<B: ConsoleOperations>(
                 .ops
                 .verify(SessionToken::new(cookie))
                 .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
+                .map_err(|_| {
+                    tracing::warn!(path = %uri.path(), "console auth: session verify failed");
+                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                })?;
             match verdict {
                 SessionVerdict::Valid(identity) => {
-                    return provision_identity(state, identity).await;
+                    return provision_identity(state, uri, identity).await;
                 }
                 SessionVerdict::Expired => Some(ocp_console_clerk::VerifyOutcome::Expired),
-                SessionVerdict::Invalid => Some(ocp_console_clerk::VerifyOutcome::Invalid),
+                SessionVerdict::Invalid => {
+                    tracing::info!(path = %uri.path(), "console auth: session token invalid");
+                    Some(ocp_console_clerk::VerifyOutcome::Invalid)
+                }
             }
         }
     };
     // The Clerk adapter owns handshake decision and URL construction; the
     // transport only maps them onto HTTP responses.
-    match ocp_console_clerk::decide_handshake(
+    let active_clerk_cookies = has_clerk_cookies(headers);
+    let dev_browser_query = query_param(uri, "__clerk_db_jwt");
+    let dev_browser = dev_browser_query
+        .clone()
+        .or_else(|| cookie_value(headers, "__clerk_db_jwt"));
+    let should_pass_db = dev_browser_query.is_some() || active_clerk_cookies;
+    match ocp_console_clerk::decide_handshake_with_dev_browser(
         outcome.as_ref(),
-        has_clerk_cookies(headers),
+        active_clerk_cookies || dev_browser_query.is_some(),
+        if should_pass_db {
+            dev_browser.as_deref()
+        } else {
+            None
+        },
         state.config.clerk_frontend_api(),
         &current_url,
     ) {
-        ocp_console_clerk::HandshakeDecision::Redirect(url) => Err((
-            StatusCode::TEMPORARY_REDIRECT,
-            [(axum::http::header::LOCATION, url)],
-        )
-            .into_response()),
+        ocp_console_clerk::HandshakeDecision::Redirect(url) => {
+            tracing::info!(
+                path = %uri.path(),
+                has_dev_browser_query = dev_browser_query.is_some(),
+                "console auth: redirecting to Clerk handshake"
+            );
+            Err((
+                StatusCode::TEMPORARY_REDIRECT,
+                [(LOCATION, url), (CACHE_CONTROL, "no-store".to_owned())],
+            )
+                .into_response())
+        }
         ocp_console_clerk::HandshakeDecision::SignIn => {
+            tracing::info!(path = %uri.path(), "console auth: redirecting to sign-in");
             Err(Redirect::to("/sign-in").into_response())
+        }
+    }
+}
+
+async fn handle_handshake_callback<B: ConsoleOperations>(
+    state: &AppState<B>,
+    uri: &Uri,
+    current_url: &str,
+    token: String,
+    from_cookie: bool,
+) -> Response {
+    match state.ops.resolve_handshake(token).await {
+        Ok(directives) => {
+            let has_session = directives.iter().any(|directive| {
+                directive
+                    .strip_prefix("__session=")
+                    .and_then(|rest| rest.split(';').next())
+                    .is_some_and(|value| !value.is_empty())
+            });
+            let target = if has_session {
+                ocp_console_clerk::strip_clerk_query_params(current_url)
+            } else {
+                "/sign-in".to_owned()
+            };
+            tracing::info!(
+                path = %uri.path(),
+                directive_count = directives.len(),
+                has_session,
+                "console auth: resolved Clerk handshake"
+            );
+            let mut response = (
+                StatusCode::SEE_OTHER,
+                [(LOCATION, target), (CACHE_CONTROL, "no-store".to_owned())],
+            )
+                .into_response();
+            let headers = response.headers_mut();
+            let mut clears_handshake_cookie = false;
+            for directive in directives {
+                if directive.starts_with("__clerk_handshake=") {
+                    clears_handshake_cookie = true;
+                }
+                if let Ok(value) = HeaderValue::from_str(&directive) {
+                    headers.append(SET_COOKIE, value);
+                }
+            }
+            if from_cookie && !clears_handshake_cookie {
+                headers.append(
+                    SET_COOKIE,
+                    HeaderValue::from_static(
+                        "__clerk_handshake=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
+                    ),
+                );
+            }
+            response
+        }
+        Err(_) => {
+            tracing::warn!(path = %uri.path(), "console auth: handshake verification failed");
+            (
+                StatusCode::SEE_OTHER,
+                [(LOCATION, "/sign-in"), (CACHE_CONTROL, "no-store")],
+            )
+                .into_response()
         }
     }
 }
@@ -125,17 +251,17 @@ pub(crate) async fn authenticate<B: ConsoleOperations>(
 /// stored member role is the only authority for admin guards.
 async fn provision_identity<B: ConsoleOperations>(
     state: &AppState<B>,
+    uri: &Uri,
     identity: ConsoleIdentity,
 ) -> Result<ConsoleIdentity, Response> {
-    state
-        .ops
-        .provision(identity)
-        .await
-        .map_err(|error| match error {
+    state.ops.provision(identity).await.map_err(|error| {
+        tracing::warn!(path = %uri.path(), code = error.code(), "console auth: provision failed");
+        match error {
             ConsoleError::Unauthenticated => StatusCode::UNAUTHORIZED.into_response(),
             ConsoleError::Forbidden => StatusCode::FORBIDDEN.into_response(),
             _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-        })
+        }
+    })
 }
 
 /// Requires the admin role; `/admin` routes return 403 for members.

@@ -180,6 +180,14 @@ pub trait SessionVerifier {
         &self,
         token: &SessionToken,
     ) -> impl Future<Output = Result<SessionVerdict, ConsoleError>> + Send;
+
+    /// Verifies a Clerk handshake token and returns sanitized `Set-Cookie` directives.
+    fn resolve_handshake(
+        &self,
+        _token: &str,
+    ) -> impl Future<Output = Result<Vec<String>, ConsoleError>> + Send {
+        async { Err(ConsoleError::Unauthenticated) }
+    }
 }
 
 /// Provisions the local member for one verified identity when missing.
