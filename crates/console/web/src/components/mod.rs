@@ -4,11 +4,13 @@
 //! Every template is a sycamore `view!` macro rendered through
 //! [`crate::ssr::render`]; no component injects dynamic data as raw HTML.
 
+mod chart;
 mod data;
 mod modal;
 mod primitives;
 mod requests;
 
+pub(crate) use chart::{ChartKind, ChartSpec, UPlotChart, uplot_palette};
 pub(crate) use data::{MeterTone, MiniMeter, RankList};
 pub(crate) use modal::Modal;
 pub(crate) use primitives::{EmptyState, PeriodPills, PillTone, StatCard, StatusPill};

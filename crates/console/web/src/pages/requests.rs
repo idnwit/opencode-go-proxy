@@ -4,7 +4,10 @@ use ocp_console_usecases::{HistoryPage, RequestFilters, RequestRow};
 use ocp_kernel_metering::UsageStatus;
 use sycamore::prelude::*;
 
-use crate::components::{RequestRowView, RequestStatusPill, RequestTable, bare_marker};
+use crate::components::{
+    ChartKind, ChartSpec, RequestRowView, RequestStatusPill, RequestTable, UPlotChart, bare_marker,
+    uplot_palette,
+};
 use crate::fmt;
 use crate::ssr;
 use crate::svg;
@@ -237,10 +240,38 @@ fn filter_query(filters: &RequestFilters) -> String {
     }
 }
 
+fn histogram_chart_spec(page: &HistoryPage, bucket_counts: &[u64]) -> ChartSpec {
+    let count = bucket_counts.len().min(60);
+    let end_s = page
+        .rows
+        .first()
+        .and_then(|row| i64::try_from(row.timestamp_ms / 60_000 * 60).ok())
+        .unwrap_or(3_600)
+        .max(i64::try_from(count).unwrap_or(0) * 60);
+    let timestamps: Vec<i64> = (0..count)
+        .map(|i| end_s - i64::try_from(count - 1 - i).unwrap_or(0) * 60)
+        .collect();
+    let values: Vec<Option<f64>> = bucket_counts
+        .iter()
+        .take(count)
+        .map(|&v| Some(v as f64))
+        .collect();
+    let accent = uplot_palette()[4].to_owned();
+    ChartSpec {
+        kind: ChartKind::Bars,
+        sync: None,
+        labels: vec!["Requests".to_owned()],
+        colors: vec![accent],
+        timestamps,
+        series: vec![values],
+    }
+}
+
 /// Renders the full `<main>` fragment for the requests page.
 pub(crate) fn render(page: &HistoryPage, filters: &RequestFilters, bucket_counts: &[u64]) -> View {
     let filters_view = filter_bar(page, filters);
     let histogram = svg::histogram(bucket_counts);
+    let hist_spec = histogram_chart_spec(page, bucket_counts);
     let footer = match &page.next_cursor {
         Some(cursor) => {
             let url = format!("/requests?cursor={}{}", cursor, filter_query(filters));
@@ -281,7 +312,7 @@ pub(crate) fn render(page: &HistoryPage, filters: &RequestFilters, bucket_counts
                 span(class="fe-panel__meta") { "last 60m · per minute" }
             }
             div(class="fe-panel__body") {
-                div(class="fe-chart") { (histogram) }
+                UPlotChart(spec=hist_spec, fallback=histogram)
             }
         }
         section(class="fe-panel") {

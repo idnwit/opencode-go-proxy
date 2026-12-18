@@ -68,9 +68,9 @@ Abstract: Durable metric storage must scale with time windows and active metric 
 
 ## Migration plan
 
-- **Phase 1:** Normative spec (`07-timeseries-metrics.md`), pure time-series math/types skeleton, and storage port + adapter stubs. Existing `usage_records` / `usage_rollups` runtime behavior remains unchanged.
-- **Phase 2:** Implement durable multi-dialect SQL and in-memory time-series backends, periodic compaction/pruning task, and contract tests.
-- **Phase 3:** Switch proxy rollup ingestion, quota enforcement queries, and console charts (`uPlot`) onto the time-series store, then deprecate `usage_records` and `usage_rollups`.
+- **Phase 1 (done):** Normative contract (`07-timeseries-metrics.md`), pure metric/bucket math, and storage port stubs. Existing `usage_rollups` behavior stays unchanged.
+- **Phase 2 (done):** Multi-dialect SQL and in-memory time-series backends, 5-minute background compaction loop, and contract tests.
+- **Phase 3 (active):** Dual-write `POST /proxy/usage/rollup` into the time-series store and hydrate progressive-enhancement `uPlot` charts with SVG fallback. `usage_rollups` stays the read and quota source until a dedicated deprecation change removes it.
 
 ## Invariants
 

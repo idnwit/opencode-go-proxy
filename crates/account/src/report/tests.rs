@@ -4,7 +4,8 @@ use ocp_internal_api::{
     ProtocolWire, UsageRecordWire, UsageRollupEntryWire, UsageRollupRequest, UsageStatusWire,
 };
 use ocp_kernel_accounts::UserId;
-use ocp_storage_contract::{UsageGroup, UsageQuery, UsageStore};
+use ocp_kernel_timeseries::{Aggregation, LabelMatcher, MetricName, RangeQuery, Resolution};
+use ocp_storage_contract::{DEFAULT_PROVIDER, TimeSeriesStore, UsageGroup, UsageQuery, UsageStore};
 use ocp_storage_inmem::InMemoryStorage;
 
 use super::{ReportDedupe, report, rollup};
@@ -139,9 +140,9 @@ async fn rollup_persists_deltas_and_dedupes_by_batch_id() {
     .with_extended_metrics(1, 1, 120, 4, 800, 600, 40, 3);
 
     let request = UsageRollupRequest::new("batch-1".to_owned(), vec![entry]);
-    rollup(&storage, &request).await.unwrap();
+    rollup(&storage, 1_700_050_000, &request).await.unwrap();
     // Duplicate batch_id is an idempotent no-op.
-    rollup(&storage, &request).await.unwrap();
+    rollup(&storage, 1_700_050_001, &request).await.unwrap();
 
     // 2023-11-15T00:00:00Z .. 2023-11-16T00:00:00Z
     let from_ms = 1_700_006_400_000;
@@ -174,4 +175,191 @@ async fn rollup_persists_deltas_and_dedupes_by_batch_id() {
     assert_eq!(row.gen_ms_sum(), 600, "case=gen-ms");
     assert_eq!(row.gen_output_tokens(), 40, "case=gen-output");
     assert_eq!(row.cost_known_requests(), 3, "case=cost-known");
+}
+
+#[tokio::test]
+async fn rollup_dual_writes_timeseries_metrics_and_is_idempotent() {
+    let storage = InMemoryStorage::new();
+    let entry = UsageRollupEntryWire::new(
+        "2023-11-15".to_owned(),
+        "user-1".to_owned(),
+        "key-1".to_owned(),
+        Some("model-a".to_owned()),
+        ProtocolWire::Messages,
+        5,
+        4,
+        100,
+        50,
+        10,
+        20,
+        5,
+        500,
+        2,
+    )
+    .with_provider("zen")
+    .with_extended_metrics(1, 1, 120, 4, 800, 600, 40, 3);
+
+    let batch_1 = UsageRollupRequest::new("ts-batch-1".to_owned(), vec![entry.clone()]);
+    rollup(&storage, 1_700_050_000, &batch_1).await.unwrap();
+    // Replay of the same batch_id must not double count in TimeSeriesStore.
+    rollup(&storage, 1_700_050_010, &batch_1).await.unwrap();
+
+    // 2023-11-15T00:00:00Z .. 2023-11-16T00:00:00Z
+    let from_s = 1_700_006_400;
+    let to_s = 1_700_092_800;
+
+    let req_query = RangeQuery::new(
+        MetricName::new("ocp_requests_total").unwrap(),
+        Vec::new(),
+        from_s,
+        to_s,
+        Some(Resolution::Minute),
+        Vec::new(),
+        Aggregation::Sum,
+    )
+    .unwrap();
+    let req_streams = storage.query_range(&req_query).await.unwrap();
+    assert_eq!(req_streams.len(), 3, "case=three-request-statuses");
+    for (status, expected) in [("completed", 3.0), ("incomplete", 1.0), ("failed", 1.0)] {
+        let stream = req_streams
+            .iter()
+            .find(|s| s.labels.get("status") == Some(status))
+            .unwrap_or_else(|| panic!("missing status stream {status}"));
+        assert_eq!(stream.labels.get("user_id"), Some("user-1"));
+        assert_eq!(stream.labels.get("downstream_key_id"), Some("key-1"));
+        assert_eq!(stream.labels.get("provider"), Some("zen"));
+        assert_eq!(stream.labels.get("model"), Some("model-a"));
+        assert_eq!(stream.labels.get("protocol"), Some("messages"));
+        assert_eq!(stream.points.len(), 1);
+        assert_eq!(stream.points[0].timestamp_unix_s, from_s);
+        assert_eq!(stream.points[0].value, expected, "case=req-{status}");
+    }
+
+    let tok_query = RangeQuery::new(
+        MetricName::new("ocp_tokens_total").unwrap(),
+        Vec::new(),
+        from_s,
+        to_s,
+        Some(Resolution::Minute),
+        Vec::new(),
+        Aggregation::Sum,
+    )
+    .unwrap();
+    let tok_streams = storage.query_range(&tok_query).await.unwrap();
+    assert_eq!(tok_streams.len(), 5, "case=five-token-kinds");
+    for (kind, expected) in [
+        ("input", 100.0),
+        ("output", 50.0),
+        ("reasoning", 10.0),
+        ("cache_read", 20.0),
+        ("cache_write", 5.0),
+    ] {
+        let stream = tok_streams
+            .iter()
+            .find(|s| s.labels.get("token_kind") == Some(kind))
+            .unwrap_or_else(|| panic!("missing token_kind stream {kind}"));
+        assert_eq!(stream.labels.get("user_id"), Some("user-1"));
+        assert_eq!(stream.labels.get("provider"), Some("zen"));
+        assert_eq!(stream.labels.get("model"), Some("model-a"));
+        assert_eq!(stream.points.len(), 1);
+        assert_eq!(stream.points[0].value, expected, "case=tok-{kind}");
+    }
+
+    let cost_query = RangeQuery::new(
+        MetricName::new("ocp_cost_micro_usd_total").unwrap(),
+        Vec::new(),
+        from_s,
+        to_s,
+        Some(Resolution::Minute),
+        Vec::new(),
+        Aggregation::Sum,
+    )
+    .unwrap();
+    let cost_streams = storage.query_range(&cost_query).await.unwrap();
+    assert_eq!(cost_streams.len(), 1, "case=one-cost-stream");
+    assert_eq!(cost_streams[0].labels.get("user_id"), Some("user-1"));
+    assert_eq!(cost_streams[0].labels.get("provider"), Some("zen"));
+    assert_eq!(cost_streams[0].labels.get("model"), Some("model-a"));
+    assert_eq!(cost_streams[0].points[0].value, 500.0, "case=cost-value");
+
+    // A second distinct batch_id accumulates onto the same series & day bucket.
+    let batch_2 = UsageRollupRequest::new("ts-batch-2".to_owned(), vec![entry]);
+    rollup(&storage, 1_700_050_020, &batch_2).await.unwrap();
+
+    let cost_after = storage.query_range(&cost_query).await.unwrap();
+    assert_eq!(
+        cost_after[0].points[0].value, 1000.0,
+        "case=distinct-batch-accumulates"
+    );
+}
+
+#[tokio::test]
+async fn rollup_timeseries_skips_zeroes_falls_back_on_bad_day_and_sanitizes_labels() {
+    let storage = InMemoryStorage::new();
+    let noisy_user = format!("u-\n{}", "a".repeat(140));
+    let entry = UsageRollupEntryWire::new(
+        "not-a-date".to_owned(),
+        noisy_user,
+        "key-1".to_owned(),
+        None,
+        ProtocolWire::ChatCompletions,
+        2,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    )
+    .with_provider("");
+
+    let now_unix_s = 1_700_050_000;
+    let expected_bucket_s = (now_unix_s / 60) * 60;
+    let request = UsageRollupRequest::new("ts-batch-sanitize".to_owned(), vec![entry]);
+    rollup(&storage, now_unix_s, &request).await.unwrap();
+
+    let req_query = RangeQuery::new(
+        MetricName::new("ocp_requests_total").unwrap(),
+        vec![LabelMatcher::Eq(
+            "protocol".to_owned(),
+            "chat-completions".to_owned(),
+        )],
+        expected_bucket_s,
+        expected_bucket_s + 60,
+        Some(Resolution::Minute),
+        Vec::new(),
+        Aggregation::Sum,
+    )
+    .unwrap();
+    let req_streams = storage.query_range(&req_query).await.unwrap();
+    assert_eq!(req_streams.len(), 1, "case=only-completed-nonzero");
+    let labels = &req_streams[0].labels;
+    let user_label = labels.get("user_id").unwrap();
+    assert_eq!(user_label.len(), 128, "case=truncated-to-128");
+    assert!(
+        !user_label.chars().any(char::is_control),
+        "case=control-stripped"
+    );
+    assert_eq!(labels.get("provider"), Some(DEFAULT_PROVIDER));
+    assert_eq!(labels.get("model"), Some("unknown"));
+    assert_eq!(labels.get("status"), Some("completed"));
+    assert_eq!(req_streams[0].points[0].timestamp_unix_s, expected_bucket_s);
+    assert_eq!(req_streams[0].points[0].value, 2.0);
+
+    for metric in ["ocp_tokens_total", "ocp_cost_micro_usd_total"] {
+        let q = RangeQuery::new(
+            MetricName::new(metric).unwrap(),
+            Vec::new(),
+            expected_bucket_s,
+            expected_bucket_s + 60,
+            Some(Resolution::Minute),
+            Vec::new(),
+            Aggregation::Sum,
+        )
+        .unwrap();
+        let streams = storage.query_range(&q).await.unwrap();
+        assert!(streams.is_empty(), "case=zero-skipped-{metric}");
+    }
 }
