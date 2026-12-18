@@ -8,7 +8,7 @@ dev/test composition.
 
 The composition root selects these v1 adapters:
 
-- `SqliteStorage` for the combined console service's durable persistence; `OCP_ACCOUNT_DB_PATH` selects the file, default `ocp-account.sqlite`.
+- `SqlStorage` for the combined console service's durable persistence; `OCP_DATABASE_URL` selects the database URI (`sqlite:`, `postgres://`, `postgresql://`, `mysql://`), default `sqlite:ocp-account.sqlite` (`OCP_ACCOUNT_DB_PATH` remains a backward-compatible SQLite file path fallback).
 - `InMemoryStorage` for single-process dev/test composition; state resets on restart.
 - `OpenCodeGoClient` for the upstream provider.
 - `ClerkClient` or `DevAuth` for console identity.
@@ -36,7 +36,8 @@ Secret values never appear in `Debug` output or error messages.
 | `OCP_CONSOLE_BIND` | no | `127.0.0.1:8081` | combined console listener |
 | `OCP_PUBLIC_BASE_URL` | no | `http://127.0.0.1:8081` | public console origin for redirects |
 | `OCP_SERVICE_TOKEN_PROXY` | yes | — | static bearer token guarding `/proxy/*` (at least 32 characters) |
-| `OCP_ACCOUNT_DB_PATH` | no | `ocp-account.sqlite` | SQLite file; empty or directory paths fail validation |
+| `OCP_DATABASE_URL` | no | `sqlite:ocp-account.sqlite` | database URI (`sqlite:`, `postgres://`, `postgresql://`, `mysql://`) |
+| `OCP_ACCOUNT_DB_PATH` | no | `ocp-account.sqlite` | backward-compatible SQLite file fallback when `OCP_DATABASE_URL` is unset |
 | `OCP_UPSTREAM_KEYS` | no | — | comma-separated boot-seeding keys, positional `boot-key-N` |
 | `OCP_CLERK_FRONTEND_API` / `OCP_CLERK_BACKEND_API` / `OCP_CLERK_SECRET_KEY` / `OCP_CLERK_SIGN_IN_URL` | Clerk mode | — | all four required together |
 | `OCP_BOOTSTRAP_ADMIN_EMAILS` | Clerk mode | dev email in dev mode | comma-separated bootstrap admin emails |

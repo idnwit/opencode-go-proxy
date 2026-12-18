@@ -14,7 +14,7 @@ use ocp_app::{AppError, ConsoleBinConfig, build_console};
 use ocp_kernel_accounts::{Member, Role, UserId};
 use ocp_kernel_keypool::{DisableReason, KeyId};
 use ocp_storage_contract::{AccountStore, KeyPoolStore};
-use ocp_storage_sqlite::SqliteStorage;
+use ocp_storage_sql::SqlStorage;
 
 const SERVICE_TOKEN_PROXY: &str = "persist-proxy-token-32-characters-min!";
 const DEV_EMAIL: &str = "dev@example.com";
@@ -79,7 +79,7 @@ fn config_for(db_path: &str) -> ConsoleBinConfig {
 }
 
 async fn stored_keys(db_path: &str) -> Vec<(String, String, bool, Option<DisableReason>)> {
-    let storage = SqliteStorage::open(db_path)
+    let storage = SqlStorage::open(&format!("sqlite:{db_path}"))
         .await
         .expect("inspect storage opens");
     storage

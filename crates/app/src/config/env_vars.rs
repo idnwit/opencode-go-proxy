@@ -41,7 +41,11 @@ pub const ENV_METER_POLL_INTERVAL_SECS: &str = "OCP_METER_POLL_INTERVAL_SECS";
 pub const ENV_USAGE_ROLLUP_INTERVAL_SECS: &str = "OCP_USAGE_ROLLUP_INTERVAL_SECS";
 /// Default usage rollup flush interval in seconds.
 pub const DEFAULT_USAGE_ROLLUP_INTERVAL_SECS: u64 = 60;
-/// SQLite database path owned by the console service.
+/// Database URI owned by the console service (`sqlite:`, `postgres://`, `postgresql://`, `mysql://`).
+pub const ENV_DATABASE_URL: &str = "OCP_DATABASE_URL";
+/// Default console-service database URI.
+pub const DEFAULT_DATABASE_URL: &str = "sqlite:ocp-account.sqlite";
+/// Backward-compatible SQLite database path fallback owned by the console service.
 pub const ENV_ACCOUNT_DB_PATH: &str = "OCP_ACCOUNT_DB_PATH";
 /// Default console-service SQLite database path.
 pub const DEFAULT_ACCOUNT_DB_PATH: &str = "ocp-account.sqlite";

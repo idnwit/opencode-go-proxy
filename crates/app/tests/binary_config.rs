@@ -1,12 +1,12 @@
 //! Service-binary configuration validation for the minimized two-service env.
 
 use ocp_app::{
-    AppError, ConsoleBinConfig, DEFAULT_ACCOUNT_DB_PATH, DEFAULT_CONSOLE_BIND,
-    DEFAULT_CONSOLE_SERVICE_URL, DEFAULT_EDGE_BIND, ENV_ACCOUNT_DB_PATH,
-    ENV_BOOTSTRAP_ADMIN_EMAILS, ENV_CLERK_BACKEND_API, ENV_CLERK_FRONTEND_API,
-    ENV_CLERK_SECRET_KEY, ENV_CLERK_SIGN_IN_URL, ENV_CONSOLE_BIND, ENV_CONSOLE_SERVICE_URL,
-    ENV_DEV_AUTH_EMAIL, ENV_EDGE_BIND, ENV_METER_POLL_INTERVAL_SECS, ENV_POOL_SYNC_INTERVAL_SECS,
-    ENV_PUBLIC_BASE_URL, ENV_SERVICE_TOKEN_PROXY, ENV_UPSTREAM_KEYS, ProxyBinConfig,
+    AppError, ConsoleBinConfig, DEFAULT_CONSOLE_BIND, DEFAULT_CONSOLE_SERVICE_URL,
+    DEFAULT_DATABASE_URL, DEFAULT_EDGE_BIND, ENV_ACCOUNT_DB_PATH, ENV_BOOTSTRAP_ADMIN_EMAILS,
+    ENV_CLERK_BACKEND_API, ENV_CLERK_FRONTEND_API, ENV_CLERK_SECRET_KEY, ENV_CLERK_SIGN_IN_URL,
+    ENV_CONSOLE_BIND, ENV_CONSOLE_SERVICE_URL, ENV_DATABASE_URL, ENV_DEV_AUTH_EMAIL, ENV_EDGE_BIND,
+    ENV_METER_POLL_INTERVAL_SECS, ENV_POOL_SYNC_INTERVAL_SECS, ENV_PUBLIC_BASE_URL,
+    ENV_SERVICE_TOKEN_PROXY, ENV_UPSTREAM_KEYS, ProxyBinConfig,
 };
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -40,9 +40,17 @@ fn console_dev_base() -> Vec<(&'static str, &'static str)> {
 fn console_minimal_dev_config_uses_defaults() {
     let config = parse_console(&console_dev_base()).expect("minimal dev config loads");
     assert_eq!(config.bind(), DEFAULT_CONSOLE_BIND, "case=default-bind");
-    assert_eq!(config.db_path(), DEFAULT_ACCOUNT_DB_PATH, "case=default-db");
+    assert_eq!(
+        config.database_url(),
+        DEFAULT_DATABASE_URL,
+        "case=default-db"
+    );
     assert_eq!(config.bind(), "127.0.0.1:8081", "case=exact-bind");
-    assert_eq!(config.db_path(), "ocp-account.sqlite", "case=exact-db");
+    assert_eq!(
+        config.database_url(),
+        "sqlite:ocp-account.sqlite",
+        "case=exact-db"
+    );
 }
 
 #[test]
@@ -57,7 +65,53 @@ fn console_custom_bind_db_and_demo_email_load() {
     ];
     let config = parse_console(&entries).expect("custom config loads");
     assert_eq!(config.bind(), "127.0.0.1:19081", "case=bind");
-    assert_eq!(config.db_path(), "/tmp/custom-console.sqlite", "case=db");
+    assert_eq!(
+        config.database_url(),
+        "sqlite:/tmp/custom-console.sqlite",
+        "case=db-fallback"
+    );
+}
+
+#[test]
+fn console_database_url_supports_sqlite_postgres_mysql_and_redacts_debug() {
+    for (url, case) in [
+        ("sqlite::memory:", "sqlite-mem"),
+        ("sqlite:///data/account.sqlite", "sqlite-abs"),
+        (
+            "postgres://admin:supersecret@db.internal:5432/ocp",
+            "postgres",
+        ),
+        (
+            "postgresql://admin:supersecret@db.internal:5432/ocp",
+            "postgresql",
+        ),
+        ("mysql://admin:supersecret@db.internal:3306/ocp", "mysql"),
+    ] {
+        let entries = console_dev_base()
+            .into_iter()
+            .chain([(ENV_DATABASE_URL, url)])
+            .collect::<Vec<_>>();
+        let config = parse_console(&entries).expect("database url loads");
+        assert_eq!(config.database_url(), url, "case={case}");
+        let debug_text = format!("{config:?}");
+        assert!(
+            !debug_text.contains("supersecret"),
+            "debug must redact password: {debug_text}"
+        );
+    }
+}
+
+#[test]
+fn console_database_url_overrides_legacy_db_path() {
+    let entries = console_dev_base()
+        .into_iter()
+        .chain([
+            (ENV_ACCOUNT_DB_PATH, "/tmp/ignored.sqlite"),
+            (ENV_DATABASE_URL, "postgres://user:pass@localhost/ocp"),
+        ])
+        .collect::<Vec<_>>();
+    let config = parse_console(&entries).expect("database url takes precedence");
+    assert_eq!(config.database_url(), "postgres://user:pass@localhost/ocp");
 }
 
 #[test]
@@ -91,7 +145,7 @@ fn console_requires_proxy_service_token_without_legacy_fallback() {
 }
 
 #[test]
-fn console_db_path_rejects_empty_and_directory() {
+fn console_db_config_rejects_empty_directory_and_bad_schemes() {
     let directory = std::env::temp_dir();
     let directory_text = directory.to_str().expect("temp dir is UTF-8");
     for (value, case) in [
@@ -109,6 +163,29 @@ fn console_db_path_rejects_empty_and_directory() {
         )
         .expect_err("invalid db path");
         assert_eq!(error.detail(), "invalid account db path", "case={case}");
+    }
+
+    let sqlite_dir_url = format!("sqlite:{directory_text}");
+    for (value, case) in [
+        ("", "url-empty"),
+        ("   ", "url-whitespace"),
+        ("http://example.com/db", "url-http"),
+        ("dynamodb://table", "url-dynamodb"),
+        ("sqlite:", "url-sqlite-empty"),
+        ("postgres://", "url-postgres-empty"),
+        ("mysql://", "url-mysql-empty"),
+        (sqlite_dir_url.as_str(), "url-sqlite-dir"),
+    ] {
+        let entries = console_dev_base();
+        let error = parse_console(
+            &entries
+                .iter()
+                .copied()
+                .chain([(ENV_DATABASE_URL, value)])
+                .collect::<Vec<_>>(),
+        )
+        .expect_err("invalid database url");
+        assert_eq!(error.detail(), "invalid database url", "case={case}");
     }
 }
 

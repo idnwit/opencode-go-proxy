@@ -146,9 +146,9 @@ reason = "The single-process dev/test composition keeps the in-memory storage ad
 
 [[link]]
 from = "app"
-to = "storage/sqlite"
+to = "storage/sql"
 kinds = ["uses"]
-reason = "The console-service binary selects the durable SQLite storage adapter"
+reason = "The console-service binary selects the durable SQL storage adapter"
 
 [[link]]
 from = "app"

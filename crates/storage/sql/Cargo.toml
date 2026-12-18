@@ -1,0 +1,31 @@
+[package]
+name = "ocp-storage-sql"
+publish = false
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = ["sqlite", "mysql", "postgresql"]
+sqlite = ["toasty/sqlite", "dep:toasty-driver-sqlite"]
+mysql = ["toasty/mysql", "dep:openssl"]
+postgresql = ["toasty/postgresql"]
+
+[dependencies]
+ocp-kernel-accounts = { path = "../../../crates/kernel/accounts" }
+ocp-kernel-keypool = { path = "../../../crates/kernel/keypool" }
+ocp-kernel-metering = { path = "../../../crates/kernel/metering" }
+ocp-kernel-quota = { path = "../../../crates/kernel/quota" }
+ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
+ocp-storage-contract = { path = "../../../crates/storage/contract" }
+toasty = { version = "=0.7.0", default-features = false }
+toasty-driver-sqlite = { version = "=0.7.0", optional = true }
+tokio = { version = "1.41", features = ["fs"] }
+
+[dev-dependencies]
+tokio = { version = "1.41", features = ["macros", "rt-multi-thread"] }
+
+# `toasty-driver-mysql` 0.7.0 enables `mysql_async/native-tls-tls`, which pulls in `openssl-sys`.
+# Vendor OpenSSL on musl targets so `release.yml` (`x86_64-unknown-linux-musl`) links statically.
+[target.'cfg(target_env = "musl")'.dependencies]
+openssl = { version = "0.10", features = ["vendored"], optional = true }

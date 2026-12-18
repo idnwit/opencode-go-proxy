@@ -13,11 +13,11 @@ use ocp_kernel_metering::{
     Attribution, RequestTiming, UsageRecord, UsageRecordId, UsageStatus, record_from_observation,
 };
 use ocp_pipeline_core::{ObservedCost, ObservedTokens, ProtocolFamily, UsageObservation};
-use ocp_storage_sqlite::SqliteStorage;
+use ocp_storage_sql::SqlStorage;
 
 /// Creates a fresh in-memory SQLite adapter.
-pub async fn storage() -> SqliteStorage {
-    SqliteStorage::in_memory()
+pub async fn storage() -> SqlStorage {
+    SqlStorage::in_memory()
         .await
         .expect("in-memory sqlite schema builds")
 }

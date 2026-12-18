@@ -1,6 +1,6 @@
 //! Composition root of the combined console-service binary.
 //!
-//! The console service owns the htmx UI, the account core, durable SQLite
+//! The console service owns the htmx UI, the account core, durable SQL
 //! storage, and the proxy-facing `/proxy/*` API on one listener
 //! (`docs/architecture/03-two-binary.md`). UI handlers call account core use
 //! cases in process through [`LocalConsole`]; no internal console HTTP API or
@@ -19,12 +19,12 @@ use ocp_console_usecases::{LiveRequest, LiveRequestLog};
 use ocp_console_web::{WebConfig, console_router as build_console_router};
 use ocp_internal_api::ServiceToken;
 use ocp_kernel_accounts::UserId;
-use ocp_storage_sqlite::SqliteStorage;
+use ocp_storage_sql::SqlStorage;
 
 use crate::AppError;
 use crate::config::{
     ConsoleAuth, collect, copy_clerk_config, copy_dev_config, copy_web_config, parse_console_auth,
-    parse_db_path, parse_optional_upstream_keys, parse_service_token,
+    parse_database_url, parse_optional_upstream_keys, parse_service_token,
 };
 use crate::env::optional;
 use crate::local_ops::LocalConsole;
@@ -34,7 +34,7 @@ use crate::system::{now_unix_seconds, secure_random_bytes};
 /// Wired console-service pieces before serving.
 pub struct ConsoleServices {
     router: Router,
-    storage: SqliteStorage,
+    storage: SqlStorage,
     bind: String,
 }
 
@@ -48,7 +48,7 @@ impl ConsoleServices {
     ///
     /// Exposed for composition tests that seed members and inspect persisted
     /// state; the binary itself never touches it past boot seeding.
-    pub fn storage(&self) -> &SqliteStorage {
+    pub fn storage(&self) -> &SqlStorage {
         &self.storage
     }
 
@@ -62,16 +62,17 @@ impl ConsoleServices {
 pub struct ConsoleBinConfig {
     web: WebConfig,
     auth: ConsoleAuth,
-    db_path: String,
+    database_url: String,
     proxy_token: ServiceToken,
     upstream_keys: Vec<String>,
 }
 
 impl fmt::Debug for ConsoleBinConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted = ocp_storage_sql::redact_database_url(&self.database_url);
         f.debug_struct("ConsoleBinConfig")
             .field("bind", &self.web.bind())
-            .field("db_path", &self.db_path)
+            .field("database_url", &redacted)
             .finish_non_exhaustive()
     }
 }
@@ -104,13 +105,13 @@ impl ConsoleBinConfig {
         let base_web = WebConfig::new(bind, public_base)
             .map_err(|_| AppError::Config("invalid console configuration"))?;
         let proxy_token = parse_service_token(&vars)?;
-        let db_path = parse_db_path(&vars)?;
+        let database_url = parse_database_url(&vars)?;
         let upstream_keys = parse_optional_upstream_keys(&vars)?;
         let (web, auth) = parse_console_auth(&vars, base_web)?;
         Ok(Self {
             web,
             auth,
-            db_path,
+            database_url,
             proxy_token,
             upstream_keys,
         })
@@ -128,15 +129,15 @@ impl ConsoleBinConfig {
         self.web.bind()
     }
 
-    /// Returns the selected SQLite database path.
-    pub fn db_path(&self) -> &str {
-        &self.db_path
+    /// Returns the selected database URI.
+    pub fn database_url(&self) -> &str {
+        &self.database_url
     }
 }
 
 /// Builds the combined console-service composition without serving it.
 pub async fn build_console(config: &ConsoleBinConfig) -> Result<ConsoleServices, AppError> {
-    let storage = SqliteStorage::open(&config.db_path)
+    let storage = SqlStorage::open(&config.database_url)
         .await
         .map_err(|_| AppError::Adapter("account storage initialization failed"))?;
     seed_boot_keys(&config.upstream_keys, &storage).await?;

@@ -4,7 +4,7 @@ use ocp_kernel_keypool::{DisableReason, KeyId};
 use ocp_storage_contract::{KeyPoolStore, StorageError, StoredUpstreamKey, UpstreamKeySecret};
 use toasty::Transaction;
 
-use crate::{SqliteStorage, codec, error::map_error, models::UpstreamKeyRow};
+use crate::{SqlStorage, codec, error::map_error, models::UpstreamKeyRow};
 
 fn key_from_row(row: UpstreamKeyRow) -> Result<StoredUpstreamKey, StorageError> {
     let cause = codec::decode_disable_cause(row.enabled, row.disable_cause.as_deref())?;
@@ -87,7 +87,7 @@ async fn write_key(tx: &mut Transaction<'_>, key: &StoredUpstreamKey) -> Result<
     Ok(())
 }
 
-impl KeyPoolStore for SqliteStorage {
+impl KeyPoolStore for SqlStorage {
     async fn list_upstream_keys(&self) -> Result<Vec<StoredUpstreamKey>, StorageError> {
         let mut db = self.db();
         let mut rows = UpstreamKeyRow::all()
@@ -247,12 +247,12 @@ impl KeyPoolStore for SqliteStorage {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use super::*;
     use ocp_storage_contract::StorageError;
 
-    async fn corrupt(storage: &SqliteStorage, sql: &str) {
+    async fn corrupt(storage: &SqlStorage, sql: &str) {
         let mut db = storage.db();
         toasty::sql::query(sql)
             .exec(&mut db)
@@ -262,7 +262,7 @@ mod tests {
 
     #[tokio::test]
     async fn corrupt_disable_cause_fails_closed_as_unavailable() {
-        let storage = SqliteStorage::in_memory().await.expect("schema");
+        let storage = SqlStorage::in_memory().await.expect("schema");
         let key = StoredUpstreamKey::new(
             KeyId::new("alpha"),
             UpstreamKeySecret::new("secret-alpha".to_owned()),
@@ -281,7 +281,7 @@ mod tests {
             "case=enabled-with-cause"
         );
 
-        let storage = SqliteStorage::in_memory().await.expect("schema");
+        let storage = SqlStorage::in_memory().await.expect("schema");
         let disabled = StoredUpstreamKey::new(
             KeyId::new("beta"),
             UpstreamKeySecret::new("secret-beta".to_owned()),

@@ -8,7 +8,7 @@ use ocp_storage_contract::{
 };
 
 use crate::{
-    SqliteStorage,
+    SqlStorage,
     aggregate::{aggregate, utc_day_key},
     codec,
     error::map_error,
@@ -44,7 +44,7 @@ fn usage_from_row(row: UsageRow) -> Result<UsageRecord, StorageError> {
     ))
 }
 
-impl UsageStore for SqliteStorage {
+impl UsageStore for SqlStorage {
     async fn append_usage(&self, record: UsageRecord) -> Result<(), StorageError> {
         let attribution = record.attribution();
         let mut db = self.db();

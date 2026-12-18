@@ -35,7 +35,7 @@ USER root
 RUN mkdir -p /data && chown 10001:10001 /data
 USER ocp
 ENV OCP_CONSOLE_BIND=0.0.0.0:8081
-ENV OCP_ACCOUNT_DB_PATH=/data/account.sqlite
+ENV OCP_DATABASE_URL=sqlite:///data/account.sqlite
 VOLUME ["/data"]
 COPY --from=builder /app/bin /usr/local/bin/opencode-go-console
 ENTRYPOINT ["opencode-go-console"]
