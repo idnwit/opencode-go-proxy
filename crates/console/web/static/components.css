@@ -338,6 +338,9 @@ body.fe-root { margin: 0; }
 .fe-legend i { width: 12px; height: 2px; border-radius: 1px; background: var(--series-1); }
 .fe-legend i.s2 { background: var(--series-2); } .fe-legend i.s3 { background: var(--series-3); } .fe-legend i.s4 { background: var(--series-4); }
 .fe-legend i.box { height: 8px; width: 8px; border-radius: var(--radius-sm); }
+.fe-uplot__mount { width: 100%; min-width: 0; }
+.fe-uplot.is-mounted .fe-uplot__fallback { display: none; }
+.fe-uplot .u-legend { font: 400 11px/16px var(--font-mono); color: var(--ink-muted); }
 
 /* ---------- Spark (inline sparkline) ---------- */
 .fe-spark { display: inline-block; vertical-align: middle; width: 80px; height: 20px; overflow: visible; }

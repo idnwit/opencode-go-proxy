@@ -12,8 +12,9 @@ use sycamore::prelude::*;
 /// This is trusted static script text; it is the only raw inner HTML injected
 /// into a template, because script content must not be HTML-escaped.
 pub(crate) const GLOBAL_SCRIPT: &str = r#"
-document.addEventListener('DOMContentLoaded', () => promoteModals());
-document.addEventListener('htmx:afterSwap', () => promoteModals());
+document.addEventListener('DOMContentLoaded', () => { promoteModals(); initFeCharts(); });
+document.addEventListener('htmx:afterSwap', () => { promoteModals(); initFeCharts(); });
+if (document.readyState !== 'loading') { promoteModals(); initFeCharts(); }
 function promoteModals() {
   document.querySelectorAll('dialog.fe-dialog[open]:not([data-shown]), dialog.fe-drawer[open]:not([data-shown])').forEach((dialog) => {
     if (dialog.classList.contains('static-demo')) return;
@@ -55,6 +56,88 @@ document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
   document.querySelector('dialog[open]')?.close();
 });
+function initFeCharts() {
+  if (!window.uPlot) return;
+  const palette = ['#3987e5', '#199e70', '#9085e9', '#d55181', '#ee8a45'];
+  document.querySelectorAll('.fe-uplot[data-fe-chart]').forEach((el) => {
+    if (el.dataset.feMounted) return;
+    const mount = el.querySelector('.fe-uplot__mount');
+    if (!mount) return;
+    let spec;
+    try { spec = JSON.parse(el.dataset.feChart); } catch (_) { return; }
+    if (!spec || !Array.isArray(spec.timestamps) || spec.timestamps.length === 0) return;
+    if (!Array.isArray(spec.series) || spec.series.length === 0) return;
+    const labels = Array.isArray(spec.labels) ? spec.labels : [];
+    const colors = Array.isArray(spec.colors) ? spec.colors : [];
+    const isStacked = spec.kind === 'stacked-bars';
+    const isBars = spec.kind === 'bars' || isStacked;
+    const barPaths = isBars && uPlot.paths && uPlot.paths.bars ? uPlot.paths.bars({ size: [0.6, 100] }) : undefined;
+    let yArrays = spec.series;
+    let yIndices = spec.series.map((_, i) => i);
+    if (isStacked && spec.series.length > 1) {
+      const len = spec.timestamps.length;
+      const acc = new Array(len).fill(0);
+      const cum = spec.series.map((arr) => {
+        const out = new Array(len);
+        for (let i = 0; i < len; i += 1) {
+          const v = arr && arr[i] != null ? Number(arr[i]) : 0;
+          acc[i] += Number.isFinite(v) ? v : 0;
+          out[i] = acc[i];
+        }
+        return out;
+      });
+      yArrays = cum.reverse();
+      yIndices = yIndices.reverse();
+    }
+    const data = [spec.timestamps, ...yArrays];
+    const series = [{}];
+    yIndices.forEach((origIdx) => {
+      const color = colors[origIdx] || palette[origIdx % palette.length];
+      const origArr = spec.series[origIdx] || [];
+      const cfg = {
+        label: labels[origIdx] || ('Series ' + (origIdx + 1)),
+        stroke: color,
+        width: isStacked ? 0 : (isBars ? 1 : 2),
+        points: { show: false },
+      };
+      if (isBars) {
+        cfg.fill = isStacked ? color : (color.startsWith('#') && color.length === 7 ? color + '66' : color);
+        if (barPaths) cfg.paths = barPaths;
+      }
+      if (isStacked) {
+        cfg.value = (_, __, ___, idx) => (idx == null || origArr[idx] == null ? '--' : origArr[idx]);
+      }
+      series.push(cfg);
+    });
+    const width = Math.max(Math.floor(mount.clientWidth || el.clientWidth || 600), 200);
+    const opts = {
+      width,
+      height: 180,
+      series,
+      scales: isBars
+        ? { x: { time: true }, y: { range: (_, __, max) => [0, max > 0 ? max : 1] } }
+        : { x: { time: true }, y: { auto: true } },
+      axes: [
+        { stroke: '#858c97', grid: { stroke: 'rgba(255,255,255,0.06)', width: 1 }, ticks: { stroke: 'rgba(255,255,255,0.06)' } },
+        { stroke: '#858c97', grid: { stroke: 'rgba(255,255,255,0.06)', width: 1 }, ticks: { stroke: 'rgba(255,255,255,0.06)' } },
+      ],
+    };
+    const syncKey = spec.sync || el.dataset.feSync;
+    if (syncKey) opts.cursor = { sync: { key: syncKey } };
+    try {
+      const plot = new uPlot(opts, data, mount);
+      el.classList.add('is-mounted');
+      el.dataset.feMounted = '1';
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver((entries) => {
+          const w = Math.floor(entries[0].contentRect.width);
+          if (w > 0) plot.setSize({ width: w, height: 180 });
+        });
+        ro.observe(mount);
+      }
+    } catch (_) {}
+  });
+}
 "#;
 
 /// Navigation target identifiers.
@@ -156,7 +239,9 @@ pub(crate) fn DocumentShell(props: DocumentShellProps) -> View {
                 link(rel="stylesheet", href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap")
                 link(rel="stylesheet", href="/static/tokens.css")
                 link(rel="stylesheet", href="/static/components.css")
+                link(rel="stylesheet", href="https://unpkg.com/uplot@1.6.31/dist/uPlot.min.css")
                 script(src="https://unpkg.com/htmx.org@2.0.4", integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+", crossorigin="anonymous")
+                script(src="https://unpkg.com/uplot@1.6.31/dist/uPlot.iife.min.js")
             }
             body(class="fe-root") {
                 div(class="fe-app") {

@@ -3,7 +3,9 @@
 use ocp_console_usecases::DashboardView;
 use sycamore::prelude::*;
 
-use crate::components::{PeriodPills, RankList, RequestTable, StatCard};
+use crate::components::{
+    ChartKind, ChartSpec, PeriodPills, RankList, RequestTable, StatCard, UPlotChart, uplot_palette,
+};
 use crate::fmt;
 use crate::svg;
 
@@ -176,6 +178,51 @@ fn dashboard_header() -> View {
     }
 }
 
+fn dashboard_chart_spec(
+    days: &[ocp_console_usecases::DaySeriesRow],
+    model_names: &[String],
+) -> ChartSpec {
+    let mut labels = model_names.to_vec();
+    for day in days {
+        for (model, _) in &day.series {
+            if !labels.contains(model) {
+                labels.push(model.clone());
+            }
+        }
+    }
+    let palette = uplot_palette();
+    let colors: Vec<String> = (0..labels.len())
+        .map(|idx| palette[idx % palette.len()].to_owned())
+        .collect();
+    let timestamps: Vec<i64> = days
+        .iter()
+        .map(|day| i64::try_from(day.day_start_ms / 1_000).unwrap_or(0))
+        .collect();
+    let series: Vec<Vec<Option<f64>>> = labels
+        .iter()
+        .map(|label| {
+            days.iter()
+                .map(|day| {
+                    let value = day
+                        .series
+                        .iter()
+                        .find(|(model, _)| model == label)
+                        .map_or(0, |(_, v)| *v);
+                    Some(value as f64)
+                })
+                .collect()
+        })
+        .collect();
+    ChartSpec {
+        kind: ChartKind::StackedBars,
+        sync: None,
+        labels,
+        colors,
+        timestamps,
+        series,
+    }
+}
+
 fn chart_section(view: &DashboardView) -> View {
     let model_names: Vec<String> = view.models.iter().map(|row| row.model.clone()).collect();
     let chart = svg::stacked_bars(
@@ -183,6 +230,7 @@ fn chart_section(view: &DashboardView) -> View {
         &model_names,
         "Token usage over the selected period",
     );
+    let spec = dashboard_chart_spec(&view.days, &model_names);
     view! {
         section(class="fe-panel") {
             div(class="fe-panel__head") {
@@ -190,7 +238,7 @@ fn chart_section(view: &DashboardView) -> View {
                 span(class="fe-panel__meta") { "tokens · data may lag up to 60 seconds" }
             }
             div(class="fe-panel__body") {
-                div(class="fe-chart") { (chart) }
+                UPlotChart(spec=spec, fallback=chart)
             }
         }
     }

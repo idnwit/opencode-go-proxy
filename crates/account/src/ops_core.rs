@@ -8,7 +8,7 @@ use ocp_internal_api::{
     PoolSyncRequest, PoolSyncResponse, UsageReportRequest, UsageReportResponse, UsageRollupRequest,
     UsageRollupResponse, ValidateRequest, ValidateResponse,
 };
-use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
+use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, TimeSeriesStore, UsageStore};
 
 use crate::core::{AccountCore, report_record, sync_round, validate_now};
 use crate::error::AccountError;
@@ -16,7 +16,15 @@ use crate::ops::AccountOperations;
 
 impl<S> AccountOperations for AccountCore<S>
 where
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Clone + Send + Sync + 'static,
+    S: AccountStore
+        + UsageStore
+        + QuotaStore
+        + KeyPoolStore
+        + TimeSeriesStore
+        + Clone
+        + Send
+        + Sync
+        + 'static,
 {
     async fn validate(&self, request: ValidateRequest) -> Result<ValidateResponse, AccountError> {
         validate_now(self, &request).await

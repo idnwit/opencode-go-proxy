@@ -12,7 +12,7 @@ use ocp_internal_api::{
     UsageRollupResponse, ValidateRequest, ValidateResponse,
 };
 use ocp_kernel_accounts::UserId;
-use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
+use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, TimeSeriesStore, UsageStore};
 
 use crate::error::AccountError;
 use crate::null_upstream::NullUpstream;
@@ -96,14 +96,6 @@ where
         &self.ring_buffer
     }
 
-    /// Ingests one pre-aggregated usage rollup batch idempotently.
-    pub async fn rollup(
-        &self,
-        request: UsageRollupRequest,
-    ) -> Result<UsageRollupResponse, AccountError> {
-        report::rollup(&self.storage, &request).await
-    }
-
     /// Sets the bootstrap admin emails consulted at member provisioning.
     ///
     /// Role resolution is server-side even though the identity verifier
@@ -123,6 +115,27 @@ where
             usecases.set_live_requests(log);
         }
         self
+    }
+}
+
+impl<S> AccountCore<S>
+where
+    S: AccountStore
+        + UsageStore
+        + QuotaStore
+        + KeyPoolStore
+        + TimeSeriesStore
+        + Clone
+        + Send
+        + Sync
+        + 'static,
+{
+    /// Ingests one pre-aggregated usage rollup batch idempotently.
+    pub async fn rollup(
+        &self,
+        request: UsageRollupRequest,
+    ) -> Result<UsageRollupResponse, AccountError> {
+        report::rollup(&self.storage, (self.clock)(), &request).await
     }
 }
 
