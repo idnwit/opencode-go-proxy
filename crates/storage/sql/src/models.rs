@@ -147,3 +147,47 @@ pub(crate) struct UsageRollupBatchRow {
     pub(crate) batch_id: String,
     pub(crate) delta_count: u64,
 }
+
+#[derive(Model)]
+#[table = "ts_series"]
+pub(crate) struct TsSeriesRow {
+    #[key]
+    #[column(type = varchar(64))]
+    pub(crate) series_id: String,
+    #[index]
+    #[column(type = varchar(128))]
+    pub(crate) metric: String,
+    #[column(type = text)]
+    pub(crate) canonical_key: String,
+    #[column(type = text)]
+    pub(crate) labels_encoded: String,
+}
+
+#[derive(Model)]
+#[table = "ts_samples"]
+#[key(resolution, bucket_ts, series_id)]
+pub(crate) struct TsSampleRow {
+    #[column(type = varchar(8))]
+    pub(crate) resolution: String,
+    pub(crate) bucket_ts: u64,
+    #[index]
+    #[column(type = varchar(64))]
+    pub(crate) series_id: String,
+    #[column(type = varchar(16))]
+    pub(crate) kind: String,
+    pub(crate) count: u64,
+    pub(crate) counter_value: u64,
+    #[column(type = text)]
+    pub(crate) payload: String,
+}
+
+#[derive(Model)]
+#[table = "ts_batches"]
+pub(crate) struct TsBatchRow {
+    #[key]
+    #[column(type = varchar(128))]
+    pub(crate) batch_id: String,
+    #[index]
+    pub(crate) ingested_at_unix_s: u64,
+    pub(crate) point_count: u64,
+}

@@ -130,7 +130,27 @@ const USAGE_ROLLUPS_COLUMNS: [ColumnSpec; 22] = [
 
 const USAGE_ROLLUP_BATCHES_COLUMNS: [ColumnSpec; 2] = [nn("batch_id"), nn("delta_count")];
 
-const TABLE_SPECS: [TableSpec; 9] = [
+const TS_SERIES_COLUMNS: [ColumnSpec; 4] = [
+    nn("series_id"),
+    nn("metric"),
+    nn("canonical_key"),
+    nn("labels_encoded"),
+];
+
+const TS_SAMPLES_COLUMNS: [ColumnSpec; 7] = [
+    nn("resolution"),
+    nn("bucket_ts"),
+    nn("series_id"),
+    nn("kind"),
+    nn("count"),
+    nn("counter_value"),
+    nn("payload"),
+];
+
+const TS_BATCHES_COLUMNS: [ColumnSpec; 3] =
+    [nn("batch_id"), nn("ingested_at_unix_s"), nn("point_count")];
+
+const TABLE_SPECS: [TableSpec; 12] = [
     TableSpec {
         name: "members",
         columns: &MEMBERS_COLUMNS,
@@ -189,6 +209,24 @@ const TABLE_SPECS: [TableSpec; 9] = [
     TableSpec {
         name: "usage_rollup_batches",
         columns: &USAGE_ROLLUP_BATCHES_COLUMNS,
+        primary_key: &["batch_id"],
+        unique: &[],
+    },
+    TableSpec {
+        name: "ts_series",
+        columns: &TS_SERIES_COLUMNS,
+        primary_key: &["series_id"],
+        unique: &[],
+    },
+    TableSpec {
+        name: "ts_samples",
+        columns: &TS_SAMPLES_COLUMNS,
+        primary_key: &["resolution", "bucket_ts", "series_id"],
+        unique: &[],
+    },
+    TableSpec {
+        name: "ts_batches",
+        columns: &TS_BATCHES_COLUMNS,
         primary_key: &["batch_id"],
         unique: &[],
     },
