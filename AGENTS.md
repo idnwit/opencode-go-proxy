@@ -25,14 +25,18 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit 
 
 ## Sources of truth
 
+Follow the six-layer top-down hierarchy and upper-layer decision rule in [.rules/decisions.md](.rules/decisions.md):
+
+0. Core principles (`P1..P4` in `.rules/decisions.md`, priority `P1 > P2 > P3 > P4`).
 1. `docs/specs/`: behavior and interoperability contracts.
 2. `docs/architecture/`: how this repo implements those contracts in Rust.
 3. `README.md`: product scope and roadmap.
 
-Conflict between them? Stop and ask. Do not pick one silently.
+Conflict between them, or neither decides? Stop on the blocked work and propose an upper-layer change. Do not pick one silently.
 
 ## Rules (read all)
 
+- [.rules/decisions.md](.rules/decisions.md) — six-layer design flow, upper-layer decision rule, agent vs human approval, two gates, traceability.
 - [.rules/response-style.md](.rules/response-style.md) — how to reply in chat: terse, payload exact.
 - [.rules/docs-style.md](.rules/docs-style.md) — how to write docs and specs.
 - [.rules/spec-organization.md](.rules/spec-organization.md) — spec size, layering, references, reading order.
@@ -43,14 +47,25 @@ Conflict between them? Stop and ask. Do not pick one silently.
 - [.rules/verification.md](.rules/verification.md) — deterministic cores, invariants, RED before GREEN.
 - [.rules/review.md](.rules/review.md) — fresh-context review gates.
 
+## Before writing code
+
+1. Read the relevant principles, specs, architecture docs, and RFCs.
+2. Work from a scoped task (add `// roadmap: <ID>, rfc: <ID>` at the top of created/edited modules when a roadmap ID exists).
+3. When choosing between two directions: follow the spec, then principles in priority order, citing the ID (for example `<- S2`).
+4. If neither answers, or the task contradicts an upper layer: STOP and propose an upper-layer change; do not patch in code.
+5. Do not silently change principles, specs, architecture, `brickie.toml` rules, add dependencies, loosen guardrails, or weaken tests; propose and wait for approval.
+6. Run `fmt`, `clippy`, `brickie`, and `test`. Done only when gates pass; if a gate fails, report the error instead of loosening rules or tests.
+
 ## Verification (before every PR)
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+brickie check --measure --format short
 cargo test --workspace --all-features --locked
 ```
 
+Note: `.brickie/` currently holds pre-existing stale state tracked separately; report `brickie` failures verbatim and never loosen rules or weaken tests to pass.
 Later, as the workspace and dependencies land: `cargo deny check`, `cargo machete`, provider contract tests, and deterministic streaming tests.
 
 ## Agent notes

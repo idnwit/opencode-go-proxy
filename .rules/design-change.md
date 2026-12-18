@@ -1,6 +1,6 @@
 # Design change process
 
-Design means operator-facing or client-facing behavior: API shape, configuration, error semantics, streaming behavior, observability, and compatibility guarantees.
+Design means operator-facing or client-facing behavior: API shape, configuration, error semantics, streaming behavior, observability, and compatibility guarantees. See `decisions.md` for the proposal format, decision escalation, and two-gate workflow.
 
 ## Any design change
 

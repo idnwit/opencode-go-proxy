@@ -88,8 +88,10 @@ A module that outgrows its responsibility splits by capability or mechanism rath
 Design philosophy: [BRICKIE.md](../BRICKIE.md).
 
 - Use brickie when the workspace becomes a multi-crate graph.
+- Default growth is horizontal: adding a feature adds a sibling module or adapter without changing the core; needing core edits signals an architectural or principle gap.
+- Gate command: `brickie check --measure --format short`. Never loosen `brickie.toml` rules or guardrails to pass a check — report the error code and propose a fix.
 - A topology change needs a design note and owner approval before code.
 - Implement bottom-up: contracts, core engines, adapters, binary.
 - Do not hand-edit an established brickie graph outside the documented workflow.
 
-TBD: brickie version and CI gate for this repo.
+TBD: brickie version and CI gate for this repo; reconcile pre-existing stale `.brickie/` entries.
