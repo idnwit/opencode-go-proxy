@@ -139,6 +139,7 @@ fn map_live_entry(wire: &UsageRecordWire) -> LiveRequestEntry {
         first_byte_ms: wire.first_byte_ms(),
         total_ms: wire.total_ms(),
         request_body: wire.request_body().map(str::to_owned),
+        response_body: wire.response_body().map(str::to_owned),
     }
 }
 

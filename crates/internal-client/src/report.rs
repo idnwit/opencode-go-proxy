@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ocp_edge_forward::UsageSink;
+use ocp_edge_forward::{TracePayload, UsageSink};
 use ocp_internal_api::{
     ProtocolWire, UsageRecordWire, UsageReportRequest, UsageRollupEntryWire, UsageRollupRequest,
     UsageStatusWire,
@@ -90,7 +90,7 @@ pub fn remote_usage_sink_with_rollup(
     client: InternalClient,
     accumulator: Arc<UsageRollupAccumulator>,
 ) -> UsageSink {
-    Arc::new(move |record, request_body| {
+    Arc::new(move |record, trace| {
         accumulator.record(&record);
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             tracing::warn!("usage record dropped: no tokio runtime at finalization");
@@ -98,19 +98,17 @@ pub fn remote_usage_sink_with_rollup(
         };
         let client = client.clone();
         handle.spawn(async move {
-            deliver_with_retry(client, record, request_body).await;
+            deliver_with_retry(client, record, trace).await;
         });
     })
 }
 
 /// Delivers one record with bounded retry; exhaustion drops it with a
 /// warning log per the accepted loss window of the spec.
-async fn deliver_with_retry(
-    client: InternalClient,
-    record: UsageRecord,
-    request_body: Option<String>,
-) {
-    let wire = to_wire(&record).with_request_body(request_body);
+async fn deliver_with_retry(client: InternalClient, record: UsageRecord, trace: TracePayload) {
+    let wire = to_wire(&record)
+        .with_request_body(trace.request_body)
+        .with_response_body(trace.response_body);
     let request = UsageReportRequest::new(wire);
     for attempt in 1..=REPORT_MAX_ATTEMPTS {
         match client.report(&request).await {
@@ -556,12 +554,20 @@ mod tests {
         assert_eq!(wire.billing_source(), None, "case=billing-absent");
         assert_eq!(wire.allowance(), None, "case=allowance-absent");
         assert_eq!(wire.request_body(), None, "case=request-body-absent");
+        assert_eq!(wire.response_body(), None, "case=response-body-absent");
 
-        let traced = wire.with_request_body(Some("{\"model\":\"gpt-test\"}".to_owned()));
+        let traced = wire
+            .with_request_body(Some("{\"model\":\"gpt-test\"}".to_owned()))
+            .with_response_body(Some("{\"id\":\"resp-1\"}".to_owned()));
         assert_eq!(
             traced.request_body(),
             Some("{\"model\":\"gpt-test\"}"),
             "case=request-body-present"
+        );
+        assert_eq!(
+            traced.response_body(),
+            Some("{\"id\":\"resp-1\"}"),
+            "case=response-body-present"
         );
     }
 

@@ -984,6 +984,7 @@ dependencies = [
  "ocp-storage-inmem",
  "ocp-upstream-contract",
  "serde",
+ "serde_json",
  "sycamore",
  "tokio",
  "tower",

@@ -18,7 +18,7 @@ pub use exchange::ForwardExchange;
 pub use material::{KeyMaterialPort, MaterialMode, SharedKeyMaterial, StorageKeyMaterial};
 pub use service::{ClockFn, Forwarder, IdGenFn};
 pub use sync::{ReconcileOp, reconcile_ops, runtime_report};
-pub use usage::{UsageSink, spawn_usage_sink};
+pub use usage::{TracePayload, UsageSink, spawn_usage_sink};
 pub use validate::{LocalValidate, ValidateMode, ValidatePort, Validated};
 
 /// Maximum bytes held by the non-streaming metering shadow buffer. Larger

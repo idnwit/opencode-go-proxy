@@ -346,6 +346,7 @@ fn live_request(
         first_byte_ms: Some(10),
         total_ms: 100,
         request_body: None,
+        response_body: None,
     }
 }
 

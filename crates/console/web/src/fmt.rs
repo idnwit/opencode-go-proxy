@@ -153,6 +153,152 @@ pub fn in_out(input: Option<u64>, output: Option<u64>) -> String {
     )
 }
 
+/// Returns whether a captured response body represents an upstream error payload.
+pub fn response_has_error(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('{')
+        && let Ok(serde_json::Value::Object(map)) =
+            serde_json::from_str::<serde_json::Value>(trimmed)
+    {
+        return map.get("error").is_some_and(|v| !v.is_null());
+    }
+    trimmed
+        .lines()
+        .any(|line| line.trim() == "event: error" || line.trim().starts_with("event:error"))
+}
+
+/// Auto-detects and pretty-prints a captured request or response trace payload.
+///
+/// Returns `(formatted, kind_label)` where `kind_label` is `"JSON"`, `"SSE"`,
+/// `"XML"`, or `"TEXT"`.
+pub fn trace_payload(raw: &str) -> (String, &'static str) {
+    let trimmed = raw.trim();
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        let formatted = serde_json::to_string_pretty(&value).unwrap_or_else(|_| raw.to_owned());
+        return (formatted, "JSON");
+    }
+    if raw
+        .lines()
+        .any(|line| line.trim_start().starts_with("data:"))
+    {
+        return (format_sse(raw), "SSE");
+    }
+    if trimmed.starts_with('<') && trimmed.ends_with('>') {
+        return (format_xml(trimmed), "XML");
+    }
+    (raw.to_owned(), "TEXT")
+}
+
+fn format_sse(raw: &str) -> String {
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let line = line.trim_end_matches('\r');
+        let trimmed_start = line.trim_start();
+        if let Some(rest) = trimmed_start.strip_prefix("data:") {
+            let payload = rest.trim();
+            if payload == "[DONE]" || payload.is_empty() {
+                out.push(line.to_owned());
+            } else if let Ok(value) = serde_json::from_str::<serde_json::Value>(payload)
+                && let Ok(pretty) = serde_json::to_string_pretty(&value)
+            {
+                out.push(format!("data: {pretty}"));
+            } else {
+                out.push(line.to_owned());
+            }
+        } else {
+            out.push(line.to_owned());
+        }
+    }
+    out.join("\n")
+}
+
+enum XmlToken {
+    Tag(String),
+    Text(String),
+}
+
+fn tokenize_xml(input: &str) -> Vec<XmlToken> {
+    let mut tokens = Vec::new();
+    let mut rest = input;
+    while !rest.is_empty() {
+        if rest.starts_with('<') {
+            let end = if rest.starts_with("<!--") {
+                rest.find("-->").map(|i| i + 3).unwrap_or(rest.len())
+            } else if rest.starts_with("<![CDATA[") {
+                rest.find("]]>").map(|i| i + 3).unwrap_or(rest.len())
+            } else {
+                let mut quote: Option<char> = None;
+                let mut found = rest.len();
+                for (idx, ch) in rest.char_indices().skip(1) {
+                    match quote {
+                        Some(q) if ch == q => quote = None,
+                        None if ch == '"' || ch == '\'' => quote = Some(ch),
+                        None if ch == '>' => {
+                            found = idx + 1;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                found
+            };
+            tokens.push(XmlToken::Tag(rest[..end].to_owned()));
+            rest = &rest[end..];
+        } else {
+            let next_tag = rest.find('<').unwrap_or(rest.len());
+            let text = rest[..next_tag].trim();
+            if !text.is_empty() {
+                tokens.push(XmlToken::Text(text.to_owned()));
+            }
+            rest = &rest[next_tag..];
+        }
+    }
+    tokens
+}
+
+fn is_opening_xml_tag(tag: &str) -> bool {
+    !tag.starts_with("</")
+        && !tag.starts_with("<?")
+        && !tag.starts_with("<!")
+        && !tag.ends_with("/>")
+}
+
+fn format_xml(trimmed: &str) -> String {
+    let tokens = tokenize_xml(trimmed);
+    let mut lines = Vec::new();
+    let mut indent: usize = 0;
+    let mut i = 0;
+    while i < tokens.len() {
+        if let (XmlToken::Tag(open), Some(XmlToken::Text(text)), Some(XmlToken::Tag(close))) =
+            (&tokens[i], tokens.get(i + 1), tokens.get(i + 2))
+            && is_opening_xml_tag(open)
+            && close.starts_with("</")
+        {
+            lines.push(format!("{}{open}{text}{close}", "  ".repeat(indent)));
+            i += 3;
+            continue;
+        }
+        match &tokens[i] {
+            XmlToken::Tag(tag) => {
+                if tag.starts_with("</") {
+                    indent = indent.saturating_sub(1);
+                    lines.push(format!("{}{tag}", "  ".repeat(indent)));
+                } else if tag.starts_with("<?") || tag.starts_with("<!") || tag.ends_with("/>") {
+                    lines.push(format!("{}{tag}", "  ".repeat(indent)));
+                } else {
+                    lines.push(format!("{}{tag}", "  ".repeat(indent)));
+                    indent += 1;
+                }
+            }
+            XmlToken::Text(text) => {
+                lines.push(format!("{}{text}", "  ".repeat(indent)));
+            }
+        }
+        i += 1;
+    }
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,5 +377,36 @@ mod tests {
             time_of_day(1_708_560_000_000 + 3_600_000 * 14 + 60_000 * 32 + 8_000),
             "14:32:08"
         );
+    }
+
+    #[test]
+    fn trace_payload_formats_json_sse_xml_and_text() {
+        let (json_out, json_kind) = trace_payload(r#"  {"model":"kimi-k3","stream":true}  "#);
+        assert_eq!(json_kind, "JSON");
+        assert_eq!(
+            json_out,
+            "{\n  \"model\": \"kimi-k3\",\n  \"stream\": true\n}"
+        );
+
+        let sse_raw =
+            "event: message_start\nid: 1\ndata: {\"type\":\"ping\",\"ok\":true}\n\ndata: [DONE]\n";
+        let (sse_out, sse_kind) = trace_payload(sse_raw);
+        assert_eq!(sse_kind, "SSE");
+        assert_eq!(
+            sse_out,
+            "event: message_start\nid: 1\ndata: {\n  \"ok\": true,\n  \"type\": \"ping\"\n}\n\ndata: [DONE]"
+        );
+
+        let xml_raw = "<?xml version=\"1.0\"?><root><item id=\"1\"><name>foo</name><empty/></item><!-- note --></root>";
+        let (xml_out, xml_kind) = trace_payload(xml_raw);
+        assert_eq!(xml_kind, "XML");
+        assert_eq!(
+            xml_out,
+            "<?xml version=\"1.0\"?>\n<root>\n  <item id=\"1\">\n    <name>foo</name>\n    <empty/>\n  </item>\n  <!-- note -->\n</root>"
+        );
+
+        let (text_out, text_kind) = trace_payload("plain text response");
+        assert_eq!(text_kind, "TEXT");
+        assert_eq!(text_out, "plain text response");
     }
 }

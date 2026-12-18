@@ -50,6 +50,8 @@ pub struct LiveRequest {
     pub total_ms: u64,
     /// Captured request body when tracing is enabled.
     pub request_body: Option<String>,
+    /// Captured response body when tracing is enabled.
+    pub response_body: Option<String>,
 }
 
 /// Port for reading recent live requests from an in-memory ring buffer.

@@ -124,12 +124,14 @@ where
         facts: UsageFacts,
     ) -> ForwardExchange<U::Exchange> {
         let sse = is_sse(&head);
+        let capture_response = facts.request_body.is_some();
         let downstream_head = InferenceResponseHead::new(head.status(), downstream_headers(&head));
         ForwardExchange::new(
             downstream_head,
             exchange,
             first_chunk,
             sse,
+            capture_response,
             facts,
             Arc::clone(&self.clock),
             Arc::clone(&self.ids),
@@ -165,6 +167,7 @@ where
                 finalize(
                     &facts,
                     None,
+                    None,
                     UsageStatus::Failed,
                     &self.clock,
                     &self.ids,
@@ -189,9 +192,14 @@ where
     ) -> ForwardExchange<U::Exchange> {
         let status = crate::attempt::synthesized_failure_status(kind);
         let body = crate::attempt::synthesized_failure_body(kind);
+        let response_body = facts
+            .request_body
+            .is_some()
+            .then(|| String::from_utf8_lossy(&body).into_owned());
         finalize(
             &facts,
             None,
+            response_body,
             UsageStatus::Failed,
             &self.clock,
             &self.ids,

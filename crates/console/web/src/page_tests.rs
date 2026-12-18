@@ -578,6 +578,7 @@ fn live_request(id: &str, user: &str, model: &str) -> ocp_console_usecases::Live
         first_byte_ms: Some(120),
         total_ms: 1_120,
         request_body: None,
+        response_body: None,
     }
 }
 
@@ -1706,7 +1707,15 @@ async fn request_drawer_renders_traced_body_and_phase1_metrics() {
     let (router, _storage, live) = harness_with_live(VerdictKind::Member);
     let mut entry = live_request("req-trace-1", "user-1", "kimi-k3");
     entry.request_body = Some(r#"{"prompt":"hello-trace"}"#.to_owned());
-    live.0.lock().expect("live lock").push(entry);
+    entry.response_body =
+        Some("event: message_start\ndata: {\"reply\":\"hi-trace\"}\n\ndata: [DONE]\n".to_owned());
+    let mut xml_entry = live_request("req-trace-xml", "user-1", "kimi-k3");
+    xml_entry.request_body = Some("<root><msg>hello-xml</msg></root>".to_owned());
+    {
+        let mut guard = live.0.lock().expect("live lock");
+        guard.push(entry);
+        guard.push(xml_entry);
+    }
 
     let list = router
         .clone()
@@ -1724,15 +1733,28 @@ async fn request_drawer_renders_traced_body_and_phase1_metrics() {
     );
 
     let drawer = router
+        .clone()
         .oneshot(authed("/requests/req-trace-1"))
         .await
         .expect("drawer");
     assert_eq!(drawer.status(), StatusCode::OK, "case=drawer ok");
     let body = body_string(drawer).await;
     for (needle, case) in [
-        ("Request body (trace)", "trace heading"),
-        (r#"<pre class="fe-code">"#, "code block"),
-        ("hello-trace", "traced body"),
+        ("Open full-screen trace", "trace button"),
+        (
+            r#"data-open-dialog="trace-fullscreen-dialog""#,
+            "open dialog attr",
+        ),
+        (r#"id="trace-fullscreen-dialog""#, "fullscreen dialog id"),
+        ("fe-dialog fe-dialog--fullscreen", "fullscreen dialog class"),
+        ("fe-trace-split", "split pane"),
+        ("fe-trace-pane", "trace pane"),
+        (r#"<pre class="fe-trace-pre">"#, "trace pre"),
+        (">JSON<", "json format badge"),
+        (">SSE<", "sse format badge"),
+        ("hello-trace", "traced request body"),
+        ("hi-trace", "traced response body"),
+        ("data: [DONE]", "sse done marker"),
         ("opencode-go", "provider"),
         ("subscription", "billing source"),
         ("250.0 tok/s", "tps metric"),
@@ -1741,5 +1763,19 @@ async fn request_drawer_renders_traced_body_and_phase1_metrics() {
         ("cache write tokens", "cache write label"),
     ] {
         assert!(body.contains(needle), "case={case}: {body}");
+    }
+
+    let xml_drawer = router
+        .oneshot(authed("/requests/req-trace-xml"))
+        .await
+        .expect("xml drawer");
+    assert_eq!(xml_drawer.status(), StatusCode::OK, "case=xml drawer ok");
+    let xml_body = body_string(xml_drawer).await;
+    for (needle, case) in [
+        (">XML<", "xml format badge"),
+        ("hello-xml", "traced xml body"),
+        ("No response body captured", "empty response placeholder"),
+    ] {
+        assert!(xml_body.contains(needle), "case={case}: {xml_body}");
     }
 }

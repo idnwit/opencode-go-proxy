@@ -24,7 +24,7 @@ Served by the console service under `/proxy/`; it is the only service-to-service
 | Endpoint | Direction | Purpose |
 |---|---|---|
 | `POST /proxy/auth/validate` | proxy → console service | validate a downstream key, return principal, quota verdict, and `trace_enabled` |
-| `POST /proxy/usage/report` | proxy → console service | submit one live request event (with optional traced `request_body`) for the console's in-memory 1000-entry buffer |
+| `POST /proxy/usage/report` | proxy → console service | submit one live request event (with optional traced `request_body` and `response_body`) for the console's in-memory 1000-entry buffer |
 | `POST /proxy/usage/rollup` | proxy → console service | submit a 60-second batch of pre-aggregated `(utc_day, user_id, downstream_key_id, model, protocol)` stats deltas |
 | `POST /proxy/pool/sync` | bidirectional | proxy reports runtime pool status and meters; receives authoritative key set |
 

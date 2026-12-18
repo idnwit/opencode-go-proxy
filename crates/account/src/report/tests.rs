@@ -27,6 +27,7 @@ fn wire_record(id: &str) -> UsageRecordWire {
     .with_tokens(Some(10), Some(5), Some(2), Some(3), Some(1))
     .with_cost_micro_usd(Some(7))
     .with_request_body(Some(r#"{"prompt":"hi"}"#.to_owned()))
+    .with_response_body(Some(r#"{"id":"resp-1"}"#.to_owned()))
 }
 
 #[tokio::test]
@@ -48,6 +49,11 @@ async fn new_record_pushes_to_ring_buffer_without_storage_write() {
         entry.request_body.as_deref(),
         Some(r#"{"prompt":"hi"}"#),
         "case=request-body"
+    );
+    assert_eq!(
+        entry.response_body.as_deref(),
+        Some(r#"{"id":"resp-1"}"#),
+        "case=response-body"
     );
     assert_eq!(ring.get("ur-1").as_ref(), Some(entry), "case=get-by-id");
     assert_eq!(

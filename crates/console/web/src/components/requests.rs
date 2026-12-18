@@ -10,8 +10,12 @@ use super::primitives::{EmptyState, PillTone, StatusPill};
 
 /// Status pill for a usage record status (`status pill` catalog component).
 #[component(inline_props)]
-pub(crate) fn RequestStatusPill(status: UsageStatus) -> View {
+pub(crate) fn RequestStatusPill(
+    status: UsageStatus,
+    #[prop(default = false)] error_body: bool,
+) -> View {
     let (tone, label) = match status {
+        UsageStatus::Completed if error_body => (PillTone::Err, "error"),
         UsageStatus::Completed => (PillTone::Ok, "200"),
         UsageStatus::Incomplete => (PillTone::Warn, "incomplete"),
         UsageStatus::Failed => (PillTone::Err, "500"),
@@ -34,7 +38,11 @@ pub(crate) fn RequestRowView(props: RequestRowViewProps) -> View {
     let hx_get = format!("/requests/{}", row.id);
     let time = fmt::time_of_day(row.timestamp_ms);
     let status = row.status;
-    let status_pill = view! { RequestStatusPill(status=status) };
+    let error_body = row
+        .response_body
+        .as_deref()
+        .is_some_and(fmt::response_has_error);
+    let status_pill = view! { RequestStatusPill(status=status, error_body=error_body) };
     let model = row.model.unwrap_or_else(|| "—".to_owned());
     let latency = fmt::latency(row.latency_ms);
     let ttft = row
@@ -150,6 +158,7 @@ mod tests {
             token_name: Some("laptop".to_owned()),
             session_id: "sess-1".to_owned(),
             request_body: None,
+            response_body: None,
         }
     }
 

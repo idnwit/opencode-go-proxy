@@ -405,7 +405,11 @@ fn drawer_metrics(row: &RequestRow) -> View {
 
 fn drawer_body(row: &RequestRow) -> View {
     let status = row.status;
-    let status_pill = view! { RequestStatusPill(status=status) };
+    let error_body = row
+        .response_body
+        .as_deref()
+        .is_some_and(fmt::response_has_error);
+    let status_pill = view! { RequestStatusPill(status=status, error_body=error_body) };
     let date = fmt::date_ms(row.timestamp_ms);
     let id_row = drawer_id_row(&row.id);
     let model = row.model.clone().unwrap_or_else(|| "—".to_owned());
@@ -413,17 +417,21 @@ fn drawer_body(row: &RequestRow) -> View {
     let token_name = row.token_name.clone().unwrap_or_else(|| "—".to_owned());
     let protocol = protocol_label(row);
     let metrics = drawer_metrics(row);
-    let trace_section = match &row.request_body {
-        Some(body) => {
-            let body = body.clone();
-            view! {
-                div(class="fe-stack") {
-                    div(class="fe-label-text") { "Request body (trace)" }
-                    pre(class="fe-code") { (body) }
+    let trace_section = if row.request_body.is_some() || row.response_body.is_some() {
+        view! {
+            div(class="fe-stack") {
+                div(class="fe-label-text") { "Trace" }
+                div(class="fe-row") {
+                    button(
+                        class="fe-btn fe-btn--primary fe-btn--sm",
+                        r#type="button",
+                        "data-open-dialog"="trace-fullscreen-dialog"
+                    ) { "Open full-screen trace" }
                 }
             }
         }
-        None => View::new(),
+    } else {
+        View::new()
     };
     view! {
         div(class="fe-drawer__body") {
@@ -445,9 +453,108 @@ fn drawer_body(row: &RequestRow) -> View {
     }
 }
 
+fn trace_pane(
+    title: &'static str,
+    body: Option<&str>,
+    empty_msg: &'static str,
+    copy_label: &'static str,
+) -> View {
+    match body {
+        Some(raw) => {
+            let (formatted, kind) = fmt::trace_payload(raw);
+            let copy_text = formatted.clone();
+            view! {
+                div(class="fe-trace-pane") {
+                    div(class="fe-trace-pane__head") {
+                        div(class="fe-row") {
+                            span(class="fe-label-text") { (title) }
+                            span(class="fe-badge") { (kind) }
+                        }
+                        button(
+                            class="fe-copy",
+                            r#type="button",
+                            "data-copy"=copy_text,
+                            "aria-label"=copy_label
+                        ) { "Copy" }
+                    }
+                    pre(class="fe-trace-pre") { (formatted) }
+                }
+            }
+        }
+        None => view! {
+            div(class="fe-trace-pane") {
+                div(class="fe-trace-pane__head") {
+                    span(class="fe-label-text") { (title) }
+                }
+                pre(class="fe-trace-pre fe-muted") { (empty_msg) }
+            }
+        },
+    }
+}
+
+fn trace_fullscreen_modal(row: &RequestRow) -> View {
+    if row.request_body.is_none() && row.response_body.is_none() {
+        return View::new();
+    }
+    let error_body = row
+        .response_body
+        .as_deref()
+        .is_some_and(fmt::response_has_error);
+    let status_pill = view! { RequestStatusPill(status=row.status, error_body=error_body) };
+    let model = row.model.clone().unwrap_or_else(|| "—".to_owned());
+    let provider = row.provider.clone();
+    let protocol = protocol_label(row);
+    let latency = fmt::latency(row.latency_ms);
+    let close_attrs = bare_marker("data-close-dialog");
+    let req_pane = trace_pane(
+        "Request",
+        row.request_body.as_deref(),
+        "No request body captured",
+        "Copy request body",
+    );
+    let resp_pane = trace_pane(
+        "Response",
+        row.response_body.as_deref(),
+        "No response body captured",
+        "Copy response body",
+    );
+    view! {
+        dialog(
+            id="trace-fullscreen-dialog",
+            class="fe-dialog fe-dialog--fullscreen",
+            "aria-modal"="true",
+            "aria-labelledby"="trace-fullscreen-title"
+        ) {
+            header(class="fe-dialog__head") {
+                div(class="fe-row") {
+                    h2(class="fe-dialog__title", id="trace-fullscreen-title") { "Trace" }
+                    (status_pill)
+                    span(class="fe-mono fe-muted") { (model) }
+                    span(class="fe-mono fe-muted") { (provider) }
+                    span(class="fe-mono fe-muted") { (protocol) }
+                    span(class="fe-mono fe-muted") { (latency) }
+                }
+                button(
+                    class="fe-close",
+                    r#type="button",
+                    "aria-label"="Close trace",
+                    ..close_attrs
+                ) { "×" }
+            }
+            div(class="fe-dialog__body") {
+                div(class="fe-trace-split") {
+                    (req_pane)
+                    (resp_pane)
+                }
+            }
+        }
+    }
+}
+
 fn drawer_view(row: &RequestRow) -> View {
     let header = drawer_header();
     let body = drawer_body(row);
+    let trace_modal = trace_fullscreen_modal(row);
     let open_attrs = bare_marker("open");
     view! {
         dialog(
@@ -462,6 +569,7 @@ fn drawer_view(row: &RequestRow) -> View {
                 span(class="fe-help") { "Prompt and completion content is never stored." }
             }
         }
+        (trace_modal)
     }
 }
 
