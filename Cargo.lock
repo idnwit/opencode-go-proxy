@@ -1376,6 +1376,7 @@ dependencies = [
  "ocp-storage-contract",
  "reqwest",
  "serde",
+ "serde_json",
  "tokio",
 ]
 

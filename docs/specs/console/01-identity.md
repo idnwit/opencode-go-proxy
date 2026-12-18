@@ -23,8 +23,9 @@ sequenceDiagram
 
 1. Sign-in and sign-up happen entirely on Clerk-hosted pages; the console only redirects.
 2. The session cookie `__session` is a short-lived JWT (about 60 seconds).
-3. When the token is expired or absent but Clerk client cookies exist, the console returns `307` to the Clerk handshake endpoint `<fapi>/v1/client/handshake` with the current URL as `redirect_url`; the handshake sets a fresh cookie and redirects back. Source: Clerk handshake documentation, verified 2026-12-15.
-4. Multi-session account switching is out of scope.
+3. When a request carries a `__clerk_db_jwt` query parameter (Clerk development-instance redirect) or active Clerk client cookies (`__client_uat` non-zero, `__session`, or `__clerk_db_jwt` without `__client_uat=0`) with no valid `__session`, the console returns `307` with `Cache-Control: no-store` to `<fapi>/v1/client/handshake` passing `redirect_url` (stripped of Clerk handshake parameters), `suffixed_cookies=false`, and `__clerk_db_jwt` when present.
+4. When Clerk returns `__clerk_handshake` (query parameter or cookie), the console verifies its RS256 signature against cached JWKS (rejecting non-session JWT header `cat` values other than `cl_B7d4PD111AAA`), emits its sanitized Clerk `Set-Cookie` directives with `Cache-Control: no-store`, and redirects `303` to the cleaned return URL when a non-empty `__session` cookie was issued (or `/sign-in` otherwise).
+5. Multi-session account switching is out of scope.
 
 ## Session verification
 

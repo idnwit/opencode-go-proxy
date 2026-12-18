@@ -100,6 +100,106 @@ pub(crate) async fn verify_token(
     }
 }
 
+/// Session-token category tag in Clerk's JOSE header (`cat`).
+const JWT_CATEGORY_SESSION_TOKEN: &str = "cl_B7d4PD111AAA";
+
+#[derive(Deserialize)]
+struct JwtHeaderCat {
+    cat: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct HandshakeClaims {
+    handshake: Vec<String>,
+}
+
+/// Verifies a Clerk `__clerk_handshake` RS256 JWT against cached JWKS and
+/// returns its sanitized Clerk `Set-Cookie` directives.
+pub(crate) async fn verify_handshake_token(
+    cache: &JwksCache,
+    token: &str,
+) -> Result<Vec<String>, ocp_console_usecases::ConsoleError> {
+    use ocp_console_usecases::ConsoleError;
+
+    let header = jsonwebtoken::decode_header(token).map_err(|_| ConsoleError::Unauthenticated)?;
+    if header.alg != Algorithm::RS256 {
+        return Err(ConsoleError::Unauthenticated);
+    }
+    let Some(kid) = header.kid else {
+        return Err(ConsoleError::Unauthenticated);
+    };
+    if !valid_handshake_header_category(token) {
+        return Err(ConsoleError::Unauthenticated);
+    }
+    let Some(jwk) = cache.key_for(&kid).await else {
+        return Err(ConsoleError::Unauthenticated);
+    };
+    let key = DecodingKey::from_rsa_components(&jwk.n, &jwk.e)
+        .map_err(|_| ConsoleError::Unauthenticated)?;
+    let mut validation = Validation::new(Algorithm::RS256);
+    validation.validate_exp = false;
+    validation.validate_nbf = false;
+    validation.required_spec_claims = std::collections::HashSet::new();
+    let data = jsonwebtoken::decode::<HandshakeClaims>(token, &key, &validation)
+        .map_err(|_| ConsoleError::Unauthenticated)?;
+
+    Ok(data
+        .claims
+        .handshake
+        .into_iter()
+        .filter(|directive| {
+            !directive.contains(['\r', '\n']) && is_clerk_cookie_directive(directive)
+        })
+        .collect())
+}
+
+fn valid_handshake_header_category(token: &str) -> bool {
+    let Some(encoded_header) = token.split('.').next() else {
+        return false;
+    };
+    let Some(bytes) = decode_base64url(encoded_header) else {
+        return false;
+    };
+    let Ok(parsed) = serde_json::from_slice::<JwtHeaderCat>(&bytes) else {
+        return false;
+    };
+    match parsed.cat {
+        None => true,
+        Some(cat) => cat == JWT_CATEGORY_SESSION_TOKEN,
+    }
+}
+
+fn decode_base64url(input: &str) -> Option<Vec<u8>> {
+    let mut standard = String::with_capacity(input.len() + 3);
+    for ch in input.chars() {
+        match ch {
+            '-' => standard.push('+'),
+            '_' => standard.push('/'),
+            other => standard.push(other),
+        }
+    }
+    while !standard.len().is_multiple_of(4) {
+        standard.push('=');
+    }
+    crate::key::decode_base64(&standard)
+}
+
+fn is_clerk_cookie_directive(directive: &str) -> bool {
+    [
+        "__session=",
+        "__session_",
+        "__client_uat=",
+        "__client_uat_",
+        "__clerk_db_jwt=",
+        "__clerk_db_jwt_",
+        "__refresh=",
+        "__refresh_",
+        "__clerk_handshake=",
+    ]
+    .iter()
+    .any(|prefix| directive.starts_with(prefix))
+}
+
 /// `docs/specs/console/01-identity.md` verification rule 3: required claims
 /// are `sub`, `sid`, and `exp` — a token without expiry is invalid. The
 /// `iss` claim must match the configured frontend API origin exactly after

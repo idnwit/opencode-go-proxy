@@ -386,3 +386,74 @@ async fn admin_trace_routes_require_admin() {
         );
     }
 }
+
+#[tokio::test]
+async fn dev_browser_query_triggers_handshake_redirect() {
+    let router = harness(VerdictKind::Member);
+    let response = router
+        .oneshot(get("/?__clerk_db_jwt=tok"))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(
+        response
+            .headers()
+            .get("cache-control")
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    let location = response
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    assert!(location.contains("__clerk_db_jwt=tok"));
+    assert!(location.contains("suffixed_cookies=false"));
+    assert!(
+        location.contains("redirect_url=http%3A%2F%2Flocalhost%3A3000%2F&"),
+        "case=dev browser stripped from redirect_url"
+    );
+}
+
+#[tokio::test]
+async fn signed_out_client_uat_zero_does_not_handshake_loop() {
+    let router = harness(VerdictKind::Member);
+    let request = Request::builder()
+        .uri("/")
+        .header("cookie", "__client_uat=0; __clerk_db_jwt=tok")
+        .body(axum::body::Body::empty())
+        .expect("request");
+    let response = router.oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        response
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok()),
+        Some("/sign-in")
+    );
+}
+
+#[tokio::test]
+async fn handshake_callback_sets_session_cookie_and_cleans_url() {
+    let router = harness(VerdictKind::Member);
+    let response = router
+        .oneshot(get("/?__clerk_handshake=valid"))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        response
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok()),
+        Some("http://localhost:3000/")
+    );
+    assert_eq!(
+        response
+            .headers()
+            .get("set-cookie")
+            .and_then(|v| v.to_str().ok()),
+        Some("__session=abc; Path=/")
+    );
+}

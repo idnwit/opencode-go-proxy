@@ -12,7 +12,10 @@ mod verify;
 use std::fmt;
 
 pub use devauth::{DevAuth, DevAuthConfig, DevAuthConfigError};
-pub use handshake::{HandshakeDecision, decide_handshake, handshake_url};
+pub use handshake::{
+    HandshakeDecision, decide_handshake, decide_handshake_with_dev_browser, handshake_url,
+    handshake_url_with_dev_browser, strip_clerk_query_params,
+};
 pub use jwks::JwksCache;
 pub use key::{
     ClerkKeyEnv, PublishableKey, PublishableKeyError, derive_sign_in_url, parse_secret_key_env,
@@ -219,6 +222,13 @@ impl ocp_console_usecases::SessionVerifier for ClerkClient {
             verify::VerifyOutcome::Expired => Ok(SessionVerdict::Expired),
             verify::VerifyOutcome::Invalid => Ok(SessionVerdict::Invalid),
         }
+    }
+
+    async fn resolve_handshake(
+        &self,
+        token: &str,
+    ) -> Result<Vec<String>, ocp_console_usecases::ConsoleError> {
+        verify::verify_handshake_token(&self.jwks, token).await
     }
 }
 
