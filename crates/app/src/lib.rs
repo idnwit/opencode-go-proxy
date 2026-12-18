@@ -16,6 +16,7 @@ mod serve;
 mod shared_storage;
 mod shared_upstream;
 mod system;
+mod ts_compact;
 mod validate;
 
 pub use compose::{AppServices, build};

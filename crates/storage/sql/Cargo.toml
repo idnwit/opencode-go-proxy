@@ -19,6 +19,7 @@ ocp-kernel-quota = { path = "../../../crates/kernel/quota" }
 ocp-kernel-timeseries = { path = "../../../crates/kernel/timeseries" }
 ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
 ocp-storage-contract = { path = "../../../crates/storage/contract" }
+sha2 = "0.10"
 toasty = { version = "=0.7.0", default-features = false }
 toasty-driver-sqlite = { version = "=0.7.0", optional = true }
 tokio = { version = "1.41", features = ["fs"] }

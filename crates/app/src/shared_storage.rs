@@ -13,9 +13,12 @@ use ocp_kernel_accounts::{
 use ocp_kernel_keypool::KeyId;
 use ocp_kernel_metering::UsageRecord;
 use ocp_kernel_quota::QuotaPolicy;
+use ocp_kernel_timeseries::{
+    CompactionReport, IngestPoint, RangeQuery, RetentionPolicy, TimeSeriesStream,
+};
 use ocp_storage_contract::{
-    AccountStore, KeyPoolStore, QuotaStore, StorageError, StoredUpstreamKey, UsageAggregate,
-    UsageQuery, UsageRollupDelta, UsageStore,
+    AccountStore, KeyPoolStore, QuotaStore, StorageError, StoredUpstreamKey, TimeSeriesStore,
+    UsageAggregate, UsageQuery, UsageRollupDelta, UsageStore,
 };
 use ocp_storage_inmem::InMemoryStorage;
 
@@ -238,5 +241,31 @@ impl KeyPoolStore for SharedStorage {
 
     async fn delete_upstream_key(&self, id: &KeyId) -> Result<(), StorageError> {
         self.inner.delete_upstream_key(id).await
+    }
+}
+
+impl TimeSeriesStore for SharedStorage {
+    async fn ingest_batch(
+        &self,
+        batch_id: &str,
+        now_unix_s: u64,
+        points: &[IngestPoint],
+    ) -> Result<bool, StorageError> {
+        self.inner.ingest_batch(batch_id, now_unix_s, points).await
+    }
+
+    async fn query_range(&self, query: &RangeQuery) -> Result<Vec<TimeSeriesStream>, StorageError> {
+        self.inner.query_range(query).await
+    }
+
+    async fn compact_and_prune(
+        &self,
+        now_unix_s: u64,
+        policy: &RetentionPolicy,
+        batch_ttl_s: u64,
+    ) -> Result<CompactionReport, StorageError> {
+        self.inner
+            .compact_and_prune(now_unix_s, policy, batch_ttl_s)
+            .await
     }
 }

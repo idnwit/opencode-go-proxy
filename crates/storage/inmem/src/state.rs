@@ -6,6 +6,7 @@ use ocp_kernel_accounts::{DownstreamKeyId, DownstreamToken, Member, Team, TeamId
 use ocp_kernel_keypool::KeyId;
 use ocp_kernel_metering::UsageRecord;
 use ocp_kernel_quota::QuotaPolicy;
+use ocp_kernel_timeseries::{Resolution, SampleValue, SeriesKey};
 use ocp_storage_contract::StoredUpstreamKey;
 
 /// Maximum retained usage records; oldest records are evicted beyond this
@@ -63,6 +64,12 @@ pub(crate) struct State {
     /// creation time so listings round-trip the stored record honestly.
     pub(crate) memberships: BTreeMap<(TeamId, UserId), u64>,
     pub(crate) upstream_keys: BTreeMap<KeyId, StoredUpstreamKey>,
+    /// Canonical series metadata keyed by `SeriesKey::canonical_key()`.
+    pub(crate) ts_series: BTreeMap<String, SeriesKey>,
+    /// Bucketed metric samples keyed by `(resolution, aligned_bucket_ts_unix_s, canonical_key)`.
+    pub(crate) ts_samples: BTreeMap<(Resolution, u64, String), SampleValue>,
+    /// Applied time-series ingest batch ids mapped to their ingestion timestamp.
+    pub(crate) ts_batches: BTreeMap<String, u64>,
 }
 
 impl State {
@@ -79,6 +86,9 @@ impl State {
             teams: BTreeMap::new(),
             memberships: BTreeMap::new(),
             upstream_keys: BTreeMap::new(),
+            ts_series: BTreeMap::new(),
+            ts_samples: BTreeMap::new(),
+            ts_batches: BTreeMap::new(),
         }
     }
 }
