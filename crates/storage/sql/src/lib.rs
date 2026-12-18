@@ -11,6 +11,8 @@ mod quota;
 mod schema;
 mod setup;
 mod storage;
+mod uri;
 mod usage;
 
-pub use storage::SqliteStorage;
+pub use storage::SqlStorage;
+pub use uri::{DatabaseDialect, parse_dialect, redact_database_url, sqlite_file_path};

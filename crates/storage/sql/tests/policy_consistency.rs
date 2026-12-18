@@ -1,6 +1,7 @@
 //! Cross-store consistency tests: private policies have exactly one source
 //! of truth (the QuotaStore port), so member reads and policy reads never
 //! disagree.
+#![cfg(feature = "sqlite")]
 
 mod util;
 

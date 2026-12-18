@@ -1,5 +1,6 @@
 //! UsageStore aggregation tests: grouping, filtering, and the request-count
 //! contract of docs/specs/core/05-admin-api.md.
+#![cfg(feature = "sqlite")]
 
 mod util;
 

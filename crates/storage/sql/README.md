@@ -1,18 +1,18 @@
-# SQLite storage
+# SQL storage
 
-Durable SQLite adapter for accounts, usage, quota, and upstream keys.
+Durable SQL adapter for accounts, usage, quota, and upstream keys using Toasty (`sqlite`, `postgres`, `mysql`).
 
 ## Quick start
 
-Create or reopen a file-backed database with [`SqliteStorage::open`].
-Use [`SqliteStorage::in_memory`] for tests.
+Open a database by URI with [`SqlStorage::open`].
+Use [`SqlStorage::in_memory`] for SQLite in-memory tests.
 
 ```rust
 use ocp_storage_contract::{AccountStore, StorageError};
-use ocp_storage_sqlite::SqliteStorage;
+use ocp_storage_sql::SqlStorage;
 
 async fn run() -> Result<(), StorageError> {
-    let storage = SqliteStorage::open("ocp.sqlite").await?;
+    let storage = SqlStorage::open("sqlite:ocp.sqlite").await?;
     let _ = storage.list_members().await?;
     Ok(())
 }
@@ -20,12 +20,13 @@ async fn run() -> Result<(), StorageError> {
 
 ## Design
 
-The adapter uses toasty 0.7 with one pooled SQLite connection.
-Multi-step writes run inside one SQLite transaction.
-An absent path creates a fresh file; a fresh file creates the schema.
-Existing files validate tables, columns, nullability, primary keys, and unique constraints before use.
+The adapter uses toasty 0.7 with URI-based backend selection (`sqlite:`, `postgres://`, `postgresql://`, `mysql://`).
+SQLite uses one pooled connection; PostgreSQL and MySQL use Toasty's connection pool.
+Multi-step writes run inside one transaction.
+An absent SQLite file path creates a fresh file; a fresh schema creates all tables.
+Existing databases validate tables, columns, nullability, primary keys, and unique constraints before use.
 Partial, foreign, malformed, or constraint-missing databases fail closed with `StorageError::Unavailable`.
-Fresh files use mode `0600` on Unix. Existing files must already deny group and other permission bits; open fails closed when they do not. Run `chmod 600 <path>` on an existing database before reopening.
+Fresh SQLite files use mode `0600` on Unix. Existing SQLite files must already deny group and other permission bits; open fails closed when they do not. Run `chmod 600 <path>` on an existing database before reopening.
 TBD: how should schema evolution beyond the initial schema be applied? Toasty 0.7 migrations are not applied automatically.
 TBD: what usage retention policy applies? Appended records are kept without eviction.
 Token hashes persist as lowercase hex; only digests are stored.

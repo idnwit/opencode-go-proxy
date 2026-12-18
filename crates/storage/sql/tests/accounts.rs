@@ -1,4 +1,5 @@
-//! AccountStore contract tests for the SQLite adapter.
+//! AccountStore contract tests for the SQL adapter.
+#![cfg(feature = "sqlite")]
 
 mod util;
 

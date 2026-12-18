@@ -1,4 +1,5 @@
 //! KeyPoolStore contract tests: upstream key records and enablement.
+#![cfg(feature = "sqlite")]
 
 mod util;
 

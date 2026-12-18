@@ -1,4 +1,5 @@
 //! UsageStore member-read tests: ordering, round-trip, conflicts, concurrency.
+#![cfg(feature = "sqlite")]
 
 mod util;
 
@@ -9,7 +10,7 @@ use ocp_kernel_keypool::{KeyId, SessionId};
 use ocp_kernel_metering::{Attribution, MicroUsd, UsageRecord, UsageRecordId, UsageStatus};
 use ocp_pipeline_core::ProtocolFamily;
 use ocp_storage_contract::{StorageError, UsageGroup, UsageQuery, UsageStore};
-use ocp_storage_sqlite::SqliteStorage;
+use ocp_storage_sql::SqlStorage;
 use util::record;
 
 #[tokio::test]
@@ -208,7 +209,7 @@ async fn duplicate_record_id_conflicts_atomically() {
 #[tokio::test]
 async fn concurrent_appends_are_all_counted() {
     let storage = Arc::new(
-        SqliteStorage::in_memory()
+        SqlStorage::in_memory()
             .await
             .expect("in-memory sqlite schema builds"),
     );

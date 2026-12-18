@@ -1,61 +1,135 @@
+#[cfg(feature = "sqlite")]
 use std::path::Path;
 
+#[cfg(feature = "sqlite")]
 use tokio::io::AsyncReadExt;
 
 use ocp_storage_contract::StorageError;
+#[cfg(feature = "sqlite")]
 use toasty::Db;
+#[cfg(feature = "sqlite")]
 use toasty_driver_sqlite::Sqlite;
 
 use crate::{
-    SqliteStorage,
+    SqlStorage,
     error::map_error,
     models::{
         MemberRow, MembershipRow, PrivatePolicyRow, TeamRow, TokenRow, UpstreamKeyRow,
         UsageRollupBatchRow, UsageRollupRow, UsageRow,
     },
     schema::{self, SchemaState},
+    uri::{self, DatabaseDialect, DatabaseTarget},
 };
 
-async fn build(driver: Sqlite) -> Result<Db, StorageError> {
-    toasty::Db::builder()
-        .models(toasty::models!(
-            MemberRow,
-            TokenRow,
-            PrivatePolicyRow,
-            TeamRow,
-            MembershipRow,
-            UsageRow,
-            UpstreamKeyRow,
-            UsageRollupRow,
-            UsageRollupBatchRow
-        ))
+fn model_builder() -> toasty::db::Builder {
+    let mut builder = toasty::Db::builder();
+    builder.models(toasty::models!(
+        MemberRow,
+        TokenRow,
+        PrivatePolicyRow,
+        TeamRow,
+        MembershipRow,
+        UsageRow,
+        UpstreamKeyRow,
+        UsageRollupRow,
+        UsageRollupBatchRow
+    ));
+    builder
+}
+
+#[cfg(feature = "sqlite")]
+async fn build_sqlite(driver: Sqlite) -> Result<Db, StorageError> {
+    model_builder()
         .max_pool_size(1)
         .build(driver)
         .await
         .map_err(map_error)
 }
 
-pub(crate) async fn open_memory() -> Result<SqliteStorage, StorageError> {
-    let db = build(Sqlite::in_memory()).await?;
-    db.push_schema().await.map_err(map_error)?;
-    Ok(SqliteStorage { db })
-}
-
-pub(crate) async fn open_file(path: &Path) -> Result<SqliteStorage, StorageError> {
-    if check_existing_file(path).await? {
-        create_private_file(path).await?;
-    }
-    let mut db = build(Sqlite::open(path)).await?;
-    migrate_existing_schema(&mut db).await?;
-    match schema::preflight(&mut db).await? {
-        SchemaState::Ready => Ok(SqliteStorage { db }),
-        SchemaState::Fresh => {
-            db.push_schema().await.map_err(map_error)?;
-            Ok(SqliteStorage { db })
+pub(crate) async fn open_uri(uri: &str) -> Result<SqlStorage, StorageError> {
+    match uri::parse_target(uri)? {
+        DatabaseTarget::SqliteMemory => {
+            #[cfg(feature = "sqlite")]
+            {
+                open_memory().await
+            }
+            #[cfg(not(feature = "sqlite"))]
+            {
+                Err(StorageError::Unavailable)
+            }
+        }
+        DatabaseTarget::SqliteFile(path) => {
+            #[cfg(feature = "sqlite")]
+            {
+                open_sqlite_file(&path).await
+            }
+            #[cfg(not(feature = "sqlite"))]
+            {
+                let _ = path;
+                Err(StorageError::Unavailable)
+            }
+        }
+        DatabaseTarget::Postgres(url) => {
+            #[cfg(feature = "postgresql")]
+            {
+                open_remote(&url, DatabaseDialect::Postgres).await
+            }
+            #[cfg(not(feature = "postgresql"))]
+            {
+                let _ = url;
+                Err(StorageError::Unavailable)
+            }
+        }
+        DatabaseTarget::Mysql(url) => {
+            #[cfg(feature = "mysql")]
+            {
+                open_remote(&url, DatabaseDialect::Mysql).await
+            }
+            #[cfg(not(feature = "mysql"))]
+            {
+                let _ = url;
+                Err(StorageError::Unavailable)
+            }
         }
     }
 }
 
+#[cfg(feature = "sqlite")]
+pub(crate) async fn open_memory() -> Result<SqlStorage, StorageError> {
+    let db = build_sqlite(Sqlite::in_memory()).await?;
+    db.push_schema().await.map_err(map_error)?;
+    Ok(SqlStorage { db })
+}
+
+#[cfg(feature = "sqlite")]
+pub(crate) async fn open_sqlite_file(path: &Path) -> Result<SqlStorage, StorageError> {
+    if check_existing_file(path).await? {
+        create_private_file(path).await?;
+    }
+    let mut db = build_sqlite(Sqlite::open(path)).await?;
+    migrate_existing_schema(&mut db).await?;
+    match schema::preflight(&mut db, DatabaseDialect::Sqlite).await? {
+        SchemaState::Ready => Ok(SqlStorage { db }),
+        SchemaState::Fresh => {
+            db.push_schema().await.map_err(map_error)?;
+            Ok(SqlStorage { db })
+        }
+    }
+}
+
+#[cfg(any(feature = "postgresql", feature = "mysql"))]
+async fn open_remote(url: &str, dialect: DatabaseDialect) -> Result<SqlStorage, StorageError> {
+    let mut db = model_builder().connect(url).await.map_err(map_error)?;
+    match schema::preflight(&mut db, dialect).await? {
+        SchemaState::Ready => Ok(SqlStorage { db }),
+        SchemaState::Fresh => {
+            db.push_schema().await.map_err(map_error)?;
+            Ok(SqlStorage { db })
+        }
+    }
+}
+
+#[cfg(feature = "sqlite")]
 async fn migrate_existing_schema(db: &mut Db) -> Result<(), StorageError> {
     ensure_bool_column(db, "upstream_keys", "free_models_enabled", true).await?;
     ensure_bool_column(db, "upstream_keys", "trace_enabled", false).await?;
@@ -65,6 +139,7 @@ async fn migrate_existing_schema(db: &mut Db) -> Result<(), StorageError> {
     Ok(())
 }
 
+#[cfg(feature = "sqlite")]
 async fn ensure_bool_column(
     db: &mut Db,
     table: &str,
@@ -96,6 +171,7 @@ async fn ensure_bool_column(
     Ok(())
 }
 
+#[cfg(feature = "sqlite")]
 async fn ensure_rollup_tables(db: &mut Db) -> Result<(), StorageError> {
     let rows = toasty::sql::query("PRAGMA table_info(\"usage_records\")")
         .exec(db)
@@ -155,6 +231,7 @@ async fn ensure_rollup_tables(db: &mut Db) -> Result<(), StorageError> {
     Ok(())
 }
 
+#[cfg(feature = "sqlite")]
 async fn migrate_usage_rollups_columns(db: &mut Db) -> Result<(), StorageError> {
     let info_rows = toasty::sql::query("PRAGMA table_info(\"usage_rollups\")")
         .exec(db)
@@ -294,6 +371,7 @@ async fn migrate_usage_rollups_columns(db: &mut Db) -> Result<(), StorageError> 
 /// with mode 0600 on Unix. Existing files must already deny group and other
 /// permission bits, fail closed otherwise, and keep their permissions.
 /// Non-files fail closed.
+#[cfg(feature = "sqlite")]
 async fn check_existing_file(path: &Path) -> Result<bool, StorageError> {
     match tokio::fs::metadata(path).await {
         Ok(metadata) => {
@@ -321,7 +399,7 @@ async fn check_existing_file(path: &Path) -> Result<bool, StorageError> {
     Ok(false)
 }
 
-#[cfg(unix)]
+#[cfg(all(feature = "sqlite", unix))]
 fn ensure_private_permissions(metadata: &std::fs::Metadata) -> Result<(), StorageError> {
     use std::os::unix::fs::PermissionsExt;
     if metadata.permissions().mode() & 0o077 != 0 {
@@ -330,11 +408,12 @@ fn ensure_private_permissions(metadata: &std::fs::Metadata) -> Result<(), Storag
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(all(feature = "sqlite", not(unix)))]
 fn ensure_private_permissions(_metadata: &std::fs::Metadata) -> Result<(), StorageError> {
     Ok(())
 }
 
+#[cfg(feature = "sqlite")]
 async fn create_private_file(path: &Path) -> Result<(), StorageError> {
     let mut options = tokio::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -348,7 +427,7 @@ async fn create_private_file(path: &Path) -> Result<(), StorageError> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use super::*;
     use std::path::PathBuf;
@@ -390,7 +469,7 @@ mod tests {
     }
 
     async fn fresh_db(temp: &TempDb) {
-        open_file(temp.path()).await.expect("fresh schema");
+        open_sqlite_file(temp.path()).await.expect("fresh schema");
     }
 
     async fn raw_exec(temp: &TempDb, sql: &str) {
@@ -404,7 +483,9 @@ mod tests {
                 .open(temp.path())
                 .expect("private raw test file");
         }
-        let mut db = build(Sqlite::open(temp.path())).await.expect("raw open");
+        let mut db = build_sqlite(Sqlite::open(temp.path()))
+            .await
+            .expect("raw open");
         toasty::sql::query(sql)
             .exec(&mut db)
             .await
@@ -412,7 +493,7 @@ mod tests {
     }
 
     async fn assert_unavailable(temp: &TempDb, case: &str) {
-        let result = open_file(temp.path()).await;
+        let result = open_sqlite_file(temp.path()).await;
         assert!(
             matches!(result, Err(StorageError::Unavailable)),
             "case={case}"
@@ -500,7 +581,7 @@ mod tests {
         )
         .await;
 
-        let storage = open_file(temp.path())
+        let storage = open_sqlite_file(temp.path())
             .await
             .expect("migrates legacy upstream_keys");
         let keys = storage.list_upstream_keys().await.expect("list");
@@ -512,7 +593,9 @@ mod tests {
         );
 
         // Re-opening after migration is idempotent.
-        let reopened = open_file(temp.path()).await.expect("idempotent reopen");
+        let reopened = open_sqlite_file(temp.path())
+            .await
+            .expect("idempotent reopen");
         let keys = reopened.list_upstream_keys().await.expect("list reopened");
         assert_eq!(keys.len(), 1);
         assert!(keys[0].free_models_enabled(), "case=reopen-still-true");
@@ -567,7 +650,7 @@ mod tests {
         )
         .await;
 
-        let storage = open_file(temp.path())
+        let storage = open_sqlite_file(temp.path())
             .await
             .expect("migrates legacy schema");
         let member = storage
@@ -578,7 +661,9 @@ mod tests {
         assert!(!member.trace_enabled());
 
         // Reopen is idempotent.
-        open_file(temp.path()).await.expect("idempotent reopen");
+        open_sqlite_file(temp.path())
+            .await
+            .expect("idempotent reopen");
     }
 
     #[tokio::test]
@@ -621,7 +706,7 @@ mod tests {
         )
         .await;
 
-        let storage = open_file(temp.path())
+        let storage = open_sqlite_file(temp.path())
             .await
             .expect("migrates legacy usage_rollups");
         let rows = storage
@@ -638,6 +723,8 @@ mod tests {
         assert_eq!(rows[0].first_byte_count(), 0);
 
         // Reopen is idempotent.
-        open_file(temp.path()).await.expect("idempotent reopen");
+        open_sqlite_file(temp.path())
+            .await
+            .expect("idempotent reopen");
     }
 }

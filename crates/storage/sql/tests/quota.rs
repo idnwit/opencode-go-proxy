@@ -1,4 +1,5 @@
 //! QuotaStore contract tests: private policies, teams, memberships.
+#![cfg(feature = "sqlite")]
 
 mod util;
 

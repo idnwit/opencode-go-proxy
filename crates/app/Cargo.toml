@@ -21,7 +21,7 @@ ocp-kernel-quota = { path = "../../crates/kernel/quota" }
 ocp-pipeline-transforms = { path = "../../crates/pipeline/transforms" }
 ocp-storage-contract = { path = "../../crates/storage/contract" }
 ocp-storage-inmem = { path = "../../crates/storage/inmem" }
-ocp-storage-sqlite = { path = "../../crates/storage/sqlite" }
+ocp-storage-sql = { path = "../../crates/storage/sql" }
 ocp-upstream-contract = { path = "../../crates/upstream/contract" }
 ocp-upstream-opencode-go = { path = "../../crates/upstream/opencode-go" }
 axum = "0.8.1"

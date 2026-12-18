@@ -36,6 +36,7 @@ pub(crate) struct TokenRow {
 pub(crate) struct PrivatePolicyRow {
     #[key]
     pub(crate) user_id: String,
+    #[column(type = text)]
     pub(crate) policy: String,
 }
 
@@ -46,6 +47,7 @@ pub(crate) struct TeamRow {
     pub(crate) id: String,
     #[unique]
     pub(crate) name: String,
+    #[column(type = text)]
     pub(crate) policy: String,
     pub(crate) created_at_unix: u64,
 }
@@ -92,12 +94,14 @@ pub(crate) struct UpstreamKeyRow {
     #[key]
     pub(crate) id: String,
     #[unique]
+    #[column(type = varchar(255))]
     pub(crate) secret: String,
     pub(crate) enabled: bool,
     pub(crate) free_models_enabled: bool,
     pub(crate) trace_enabled: bool,
     pub(crate) created_at_unix: u64,
     pub(crate) last_enabled_at_unix: u64,
+    #[column(type = text)]
     pub(crate) disable_cause: Option<String>,
 }
 
@@ -105,12 +109,18 @@ pub(crate) struct UpstreamKeyRow {
 #[table = "usage_rollups"]
 #[key(utc_day, user_id, downstream_key_id, provider, model, protocol)]
 pub(crate) struct UsageRollupRow {
+    #[column(type = varchar(16))]
     pub(crate) utc_day: String,
     #[index]
+    #[column(type = varchar(128))]
     pub(crate) user_id: String,
+    #[column(type = varchar(128))]
     pub(crate) downstream_key_id: String,
+    #[column(type = varchar(64))]
     pub(crate) provider: String,
+    #[column(type = varchar(191))]
     pub(crate) model: String,
+    #[column(type = varchar(64))]
     pub(crate) protocol: String,
     pub(crate) requests: u64,
     pub(crate) incomplete_requests: u64,

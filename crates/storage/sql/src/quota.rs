@@ -3,7 +3,7 @@ use ocp_kernel_quota::QuotaPolicy;
 use ocp_storage_contract::{QuotaStore, StorageError};
 
 use crate::{
-    SqliteStorage, codec,
+    SqlStorage, codec,
     error::map_error,
     models::{MembershipRow, PrivatePolicyRow, TeamRow},
 };
@@ -52,7 +52,7 @@ fn membership_from_row(row: MembershipRow) -> TeamMembership {
     )
 }
 
-impl QuotaStore for SqliteStorage {
+impl QuotaStore for SqlStorage {
     async fn private_policy(&self, user: &UserId) -> Result<Option<QuotaPolicy>, StorageError> {
         let mut db = self.db();
         let row = PrivatePolicyRow::filter_by_user_id(user.as_str())
@@ -285,7 +285,7 @@ impl QuotaStore for SqliteStorage {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use super::*;
     use ocp_kernel_accounts::Team;
@@ -293,7 +293,7 @@ mod tests {
 
     #[tokio::test]
     async fn corrupt_team_row_fails_closed_as_unavailable() {
-        let storage = SqliteStorage::in_memory().await.expect("schema");
+        let storage = SqlStorage::in_memory().await.expect("schema");
         let team = Team::new(
             TeamId::new("red"),
             "Red Team".to_owned(),

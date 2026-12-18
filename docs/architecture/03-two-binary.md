@@ -60,8 +60,8 @@ flowchart LR
 
 ## Durable storage realized
 
-1. The console-service binary composes `crates/storage/sqlite` through `SqliteStorage`.
-2. `OCP_ACCOUNT_DB_PATH` selects the database file; the default is `ocp-account.sqlite`. The Docker image uses `/data/account.sqlite` on volume `/data`.
+1. The console-service binary composes `crates/storage/sql` through `SqlStorage` (supporting SQLite, PostgreSQL, and MySQL via Toasty).
+2. `OCP_DATABASE_URL` selects the database URI (`sqlite:`, `postgres://`, `postgresql://`, `mysql://`); the default is `sqlite:ocp-account.sqlite` (`OCP_ACCOUNT_DB_PATH` remains a backward-compatible SQLite file fallback). The Docker image uses `sqlite:///data/account.sqlite` on volume `/data`.
 3. Storage-level unique record ids make duplicate usage reports idempotent across restarts and concurrent deliveries.
 4. Single-process dev/test composition keeps `storage/inmem`; the console service is durable.
 5. TBD: which retention policy should apply to persisted usage records?

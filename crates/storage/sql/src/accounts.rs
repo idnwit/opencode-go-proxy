@@ -6,7 +6,7 @@ use ocp_kernel_accounts::{
 use ocp_storage_contract::{AccountStore, StorageError};
 
 use crate::{
-    SqliteStorage, codec,
+    SqlStorage, codec,
     error::map_error,
     models::{MemberRow, PrivatePolicyRow, TokenRow},
 };
@@ -43,7 +43,7 @@ fn token_from_row(row: TokenRow) -> Result<DownstreamToken, StorageError> {
     .with_trace_enabled(row.trace_enabled))
 }
 
-impl AccountStore for SqliteStorage {
+impl AccountStore for SqlStorage {
     async fn find_token(
         &self,
         hash: &TokenHash,
@@ -332,7 +332,7 @@ impl AccountStore for SqliteStorage {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use super::*;
     use ocp_kernel_accounts::{PlaintextToken, Role, hash_token};
@@ -365,7 +365,7 @@ mod tests {
         )
     }
 
-    async fn corrupt(storage: &SqliteStorage, sql: &str) {
+    async fn corrupt(storage: &SqlStorage, sql: &str) {
         let mut db = storage.db();
         toasty::sql::query(sql)
             .exec(&mut db)
@@ -375,7 +375,7 @@ mod tests {
 
     #[tokio::test]
     async fn corrupt_member_row_fails_closed_as_unavailable() {
-        let storage = SqliteStorage::in_memory().await.expect("schema");
+        let storage = SqlStorage::in_memory().await.expect("schema");
         storage
             .upsert_member(&fixture_member())
             .await
@@ -399,7 +399,7 @@ mod tests {
 
     #[tokio::test]
     async fn corrupt_token_row_fails_closed_as_unavailable() {
-        let storage = SqliteStorage::in_memory().await.expect("schema");
+        let storage = SqlStorage::in_memory().await.expect("schema");
         let owner = UserId::new("alice");
         storage
             .upsert_member(&fixture_member())

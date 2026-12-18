@@ -1,4 +1,5 @@
 //! File-backed persistence tests: fresh schema creation, reopen, and cleanup.
+#![cfg(feature = "sqlite")]
 
 mod util;
 
@@ -18,8 +19,12 @@ use ocp_storage_contract::{
     AccountStore, KeyPoolStore, QuotaStore, StorageError, StoredUpstreamKey, UpstreamKeySecret,
     UsageGroup, UsageQuery, UsageStore,
 };
-use ocp_storage_sqlite::SqliteStorage;
+use ocp_storage_sql::SqlStorage;
 use util::secret;
+
+async fn open_path(path: &Path) -> Result<SqlStorage, StorageError> {
+    SqlStorage::open(&format!("sqlite:{}", path.display())).await
+}
 
 struct TempDb {
     path: PathBuf,
@@ -249,7 +254,7 @@ async fn reopen_preserves_all_data_and_enablement() {
     let user = UserId::new("alice");
     let member_fixture = persisted_member();
     let (token_fixture, hash) = persisted_token();
-    let storage = SqliteStorage::open(temp.path())
+    let storage = open_path(temp.path())
         .await
         .expect("fresh file opens and creates schema");
     storage
@@ -298,7 +303,7 @@ async fn reopen_preserves_all_data_and_enablement() {
         .expect("latch invalid credential");
     drop(storage);
 
-    let storage = SqliteStorage::open(temp.path())
+    let storage = open_path(temp.path())
         .await
         .expect("existing schema reopens without failing");
     let member = storage
@@ -425,7 +430,7 @@ async fn invalid_database_file_maps_to_unavailable() {
         std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o600))
             .expect("private invalid file");
     }
-    let result = SqliteStorage::open(temp.path()).await;
+    let result = open_path(temp.path()).await;
     assert!(
         matches!(result, Err(StorageError::Unavailable)),
         "case=invalid_database_file"
@@ -435,7 +440,7 @@ async fn invalid_database_file_maps_to_unavailable() {
 #[tokio::test]
 async fn fresh_file_starts_empty() {
     let temp = TempDb::new("empty");
-    let storage = SqliteStorage::open(temp.path()).await.expect("fresh open");
+    let storage = open_path(temp.path()).await.expect("fresh open");
     assert!(
         storage
             .list_members()
@@ -479,7 +484,7 @@ async fn missing_parent_directory_maps_to_unavailable() {
     let mut path = std::env::temp_dir();
     path.push(unique_name("missing"));
     path.push("db.sqlite");
-    let result = SqliteStorage::open(path).await;
+    let result = open_path(&path).await;
     assert!(
         matches!(result, Err(StorageError::Unavailable)),
         "case=missing_parent_directory"
@@ -502,9 +507,7 @@ async fn downstream_token_plaintext_never_appears_in_database_file() {
         2_000,
         None,
     );
-    let storage = SqliteStorage::open(temp.path())
-        .await
-        .expect("fresh file opens");
+    let storage = open_path(temp.path()).await.expect("fresh file opens");
     storage
         .upsert_member(&persisted_member())
         .await
@@ -549,9 +552,7 @@ async fn fresh_database_file_is_private_on_unix() {
     use std::os::unix::fs::PermissionsExt;
 
     let temp = TempDb::new("perms");
-    let storage = SqliteStorage::open(temp.path())
-        .await
-        .expect("fresh file opens");
+    let storage = open_path(temp.path()).await.expect("fresh file opens");
     drop(storage);
     let metadata = std::fs::metadata(temp.path()).expect("metadata");
     let mode = metadata.permissions().mode() & 0o777;
@@ -568,7 +569,7 @@ async fn existing_file_with_group_or_other_permissions_fails_closed_on_unix() {
         std::fs::write(temp.path(), b"").expect("create empty file");
         std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(mode))
             .expect("chmod");
-        let result = SqliteStorage::open(temp.path()).await;
+        let result = open_path(temp.path()).await;
         assert!(
             matches!(result, Err(StorageError::Unavailable)),
             "case=empty-file-mode-{mode:o}"
@@ -576,13 +577,11 @@ async fn existing_file_with_group_or_other_permissions_fails_closed_on_unix() {
     }
 
     let temp = TempDb::new("perm-nonempty");
-    let storage = SqliteStorage::open(temp.path())
-        .await
-        .expect("fresh file opens");
+    let storage = open_path(temp.path()).await.expect("fresh file opens");
     drop(storage);
     std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o644))
         .expect("chmod broad");
-    let result = SqliteStorage::open(temp.path()).await;
+    let result = open_path(temp.path()).await;
     assert!(
         matches!(result, Err(StorageError::Unavailable)),
         "case=nonempty-file-mode-0644"
@@ -598,7 +597,7 @@ async fn existing_private_empty_file_is_accepted_on_unix() {
     std::fs::write(temp.path(), b"").expect("create empty file");
     std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o600))
         .expect("chmod private");
-    let storage = SqliteStorage::open(temp.path())
+    let storage = open_path(temp.path())
         .await
         .expect("private empty file accepted");
     assert!(

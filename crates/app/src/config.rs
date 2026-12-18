@@ -290,22 +290,29 @@ pub(crate) fn parse_service_token(
     ServiceToken::new(raw).map_err(|_| AppError::Config("service token too short"))
 }
 
-/// Parses the console service SQLite database path.
-pub(crate) fn parse_db_path(vars: &HashMap<String, String>) -> Result<String, AppError> {
-    let db_path = match vars.get(ENV_ACCOUNT_DB_PATH) {
-        Some(raw) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                return Err(AppError::Config("invalid account db path"));
-            }
-            trimmed.to_owned()
+/// Parses the console service database URI (`OCP_DATABASE_URL`), falling back
+/// to `OCP_ACCOUNT_DB_PATH` for backward-compatible SQLite file paths.
+pub(crate) fn parse_database_url(vars: &HashMap<String, String>) -> Result<String, AppError> {
+    if let Some(raw) = vars.get(ENV_DATABASE_URL) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(AppError::Config("invalid database url"));
         }
-        None => DEFAULT_ACCOUNT_DB_PATH.to_owned(),
-    };
-    if Path::new(&db_path).is_dir() {
-        return Err(AppError::Config("invalid account db path"));
+        ocp_storage_sql::parse_dialect(trimmed)
+            .map_err(|_| AppError::Config("invalid database url"))?;
+        if ocp_storage_sql::sqlite_file_path(trimmed).is_some_and(|path| path.is_dir()) {
+            return Err(AppError::Config("invalid database url"));
+        }
+        return Ok(trimmed.to_owned());
     }
-    Ok(db_path)
+    if let Some(raw) = vars.get(ENV_ACCOUNT_DB_PATH) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || Path::new(trimmed).is_dir() {
+            return Err(AppError::Config("invalid account db path"));
+        }
+        return Ok(format!("sqlite:{trimmed}"));
+    }
+    Ok(DEFAULT_DATABASE_URL.to_owned())
 }
 
 /// Parses optional boot-seeding upstream keys.

@@ -53,7 +53,8 @@ Prebuilt binaries (`opencode-go-{proxy,console}-v*-x86_64-unknown-linux-musl.tar
 |---|---|---|
 | `OCP_SERVICE_TOKEN_PROXY` | **required** (≥32 chars) | Bearer token authorizing `/proxy/*` |
 | `OCP_UPSTREAM_KEYS` | optional | Comma-separated upstream keys (`boot-key-N` boot seeding) |
-| `OCP_ACCOUNT_DB_PATH` | `ocp-account.sqlite` (`/data/account.sqlite` in Docker) | SQLite path (mode `0600`) |
+| `OCP_DATABASE_URL` | `sqlite:ocp-account.sqlite` (`sqlite:///data/account.sqlite` in Docker) | Database URI (`sqlite:`, `postgres://`, `postgresql://`, `mysql://`) |
+| `OCP_ACCOUNT_DB_PATH` | fallback when `OCP_DATABASE_URL` unset | Legacy SQLite file path (mode `0600`) |
 | `OCP_CONSOLE_BIND` | `127.0.0.1:8081` | Listen address |
 | `OCP_PUBLIC_BASE_URL` | `http://127.0.0.1:8081` | Public console origin |
 | `OCP_BOOTSTRAP_ADMIN_EMAILS` | Clerk mode | Comma-separated initial admin emails |
