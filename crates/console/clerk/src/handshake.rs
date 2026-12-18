@@ -16,13 +16,11 @@ pub enum HandshakeDecision {
     SignIn,
 }
 
-/// Builds the Clerk handshake URL for one return destination.
-///
-/// The `redirect_url` is percent-encoded minimally: query characters that
-/// would break embedding are escaped, everything else passes through.
-pub fn handshake_url(frontend_api: &str, redirect_url: &str) -> String {
-    let mut encoded = String::with_capacity(redirect_url.len() + 8);
-    for byte in redirect_url.bytes() {
+/// Percent-encodes one query component, escaping characters outside the
+/// unreserved set (`A-Z`, `a-z`, `0-9`, `-`, `_`, `.`, `~`).
+pub(crate) fn encode_query_component(input: &str) -> String {
+    let mut encoded = String::with_capacity(input.len() + 8);
+    for byte in input.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 encoded.push(byte as char);
@@ -30,10 +28,18 @@ pub fn handshake_url(frontend_api: &str, redirect_url: &str) -> String {
             other => encoded.push_str(&format!("%{other:02X}")),
         }
     }
+    encoded
+}
+
+/// Builds the Clerk handshake URL for one return destination.
+///
+/// The `redirect_url` is percent-encoded minimally: query characters that
+/// would break embedding are escaped, everything else passes through.
+pub fn handshake_url(frontend_api: &str, redirect_url: &str) -> String {
     format!(
         "{}/v1/client/handshake?redirect_url={}",
         frontend_api.trim_end_matches('/'),
-        encoded
+        encode_query_component(redirect_url)
     )
 }
 

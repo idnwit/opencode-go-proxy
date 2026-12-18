@@ -4,6 +4,7 @@ mod devauth;
 mod directory;
 mod handshake;
 mod jwks;
+mod key;
 #[cfg(test)]
 mod tests;
 mod verify;
@@ -13,6 +14,9 @@ use std::fmt;
 pub use devauth::{DevAuth, DevAuthConfig, DevAuthConfigError};
 pub use handshake::{HandshakeDecision, decide_handshake, handshake_url};
 pub use jwks::JwksCache;
+pub use key::{
+    ClerkKeyEnv, PublishableKey, PublishableKeyError, derive_sign_in_url, parse_secret_key_env,
+};
 pub use verify::{Claims, VerifyOutcome};
 
 use ocp_console_usecases::{ConsoleIdentity, SessionVerdict};

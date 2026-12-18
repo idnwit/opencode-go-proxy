@@ -14,9 +14,12 @@ Configuration is environment-only:
 - `OCP_DATABASE_URL` — database URI (`sqlite:`, `postgres://`, `postgresql://`, `mysql://`), default `sqlite:ocp-account.sqlite`; the container image uses `sqlite:///data/account.sqlite`
 - `OCP_ACCOUNT_DB_PATH` — backward-compatible SQLite file path fallback when `OCP_DATABASE_URL` is unset
 - `OCP_UPSTREAM_KEYS` — optional boot-seeding keys, positional `boot-key-N`, atomic and non-destructive
-- Clerk: `OCP_CLERK_FRONTEND_API`, `OCP_CLERK_BACKEND_API`,
-  `OCP_CLERK_SECRET_KEY`, `OCP_CLERK_SIGN_IN_URL`,
-  `OCP_BOOTSTRAP_ADMIN_EMAILS` (all required together)
+- Clerk: `OCP_CLERK_PUBLISHABLE_KEY`, `OCP_CLERK_SECRET_KEY`, and
+  `OCP_BOOTSTRAP_ADMIN_EMAILS` required; `OCP_CLERK_FRONTEND_API` (defaults to
+  `https://<host>` decoded from the publishable key), `OCP_CLERK_BACKEND_API`
+  (defaults to `https://api.clerk.com/v1`), and `OCP_CLERK_SIGN_IN_URL`
+  (derived from standard `clerk.<domain>` or `<slug>.clerk.accounts.dev` hosts)
+  are optional overrides
 - Dev mode: `OCP_DEV_AUTH_EMAIL`; `OCP_BOOTSTRAP_ADMIN_EMAILS` defaults to
   the dev email when unset, and combining dev mode with any Clerk variable is
   a config error. Dev mode logs a loud startup warning and never activates silently.
