@@ -30,7 +30,7 @@ Abstract: Members see their own usage dashboard and request history. Admins see 
 1. Rows are individual usage records, newest first.
 2. Filters: model, status, token, date range; filter state persists in the URL. The filter bar labels its date inputs, omits empty parameters from pushed URLs, offers a clear-filters action, and distinguishes "no requests yet" from "no matches for these filters". Filtering does not depend on keyboard-only controls.
 3. Row selection opens the read-only detail drawer and is keyboard accessible (Enter/Space); the drawer is reachable on every page that renders request history and fits narrow viewports.
-4. History contains metadata only by default; when admin trace mode is enabled for a member, downstream token, or upstream key, the in-memory detail drawer also shows the captured full `request_body` (never stored on disk).
+4. History contains metadata only by default; when admin trace mode is enabled for a member, downstream token, or upstream key, the in-memory detail drawer also shows the captured full `request_body` and `response_body` (never stored on disk).
 5. Retention: the console keeps only the **1000 most recent requests** in an in-memory ring buffer; older requests evict automatically and the buffer clears on restart. Durable stats come from SQLite rollups flushed every 60 seconds.
 
 ## Admin views

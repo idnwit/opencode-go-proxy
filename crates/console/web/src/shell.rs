@@ -38,6 +38,11 @@ document.addEventListener('click', async (event) => {
     copyButton.textContent = 'copied';
     setTimeout(() => { copyButton.removeAttribute('data-state'); copyButton.textContent = old; }, 1200);
   }
+  const openDialog = event.target.closest('[data-open-dialog]');
+  if (openDialog) {
+    const dialog = document.getElementById(openDialog.getAttribute('data-open-dialog'));
+    if (dialog && !dialog.open) dialog.showModal();
+  }
   const dialogClose = event.target.closest('[data-close-dialog], [data-close-drawer]');
   if (dialogClose) {
     const dialog = dialogClose.closest('dialog');

@@ -74,6 +74,8 @@ pub struct UsageRecordWire {
     first_byte_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     request_body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    response_body: Option<String>,
 }
 
 impl UsageRecordWire {
@@ -115,6 +117,7 @@ impl UsageRecordWire {
             allowance: None,
             first_byte_ms: None,
             request_body: None,
+            response_body: None,
         }
     }
 
@@ -174,6 +177,12 @@ impl UsageRecordWire {
     /// Attaches the captured request body when trace mode is enabled.
     pub fn with_request_body(mut self, body: Option<String>) -> Self {
         self.request_body = body;
+        self
+    }
+
+    /// Attaches the captured response body when trace mode is enabled.
+    pub fn with_response_body(mut self, body: Option<String>) -> Self {
+        self.response_body = body;
         self
     }
 
@@ -260,6 +269,10 @@ impl UsageRecordWire {
     /// Returns the captured request body when trace mode is enabled.
     pub fn request_body(&self) -> Option<&str> {
         self.request_body.as_deref()
+    }
+    /// Returns the captured response body when trace mode is enabled.
+    pub fn response_body(&self) -> Option<&str> {
+        self.response_body.as_deref()
     }
 }
 
@@ -609,6 +622,7 @@ mod tests {
             "cost_micro_usd",
             "first_byte_ms",
             "request_body",
+            "response_body",
         ] {
             assert!(!json.contains(field), "case={field} json={json}");
         }
@@ -653,8 +667,11 @@ mod tests {
 
     #[test]
     fn usage_record_request_body_round_trip() {
-        let record = sample_record().with_request_body(Some(r#"{"model":"gpt-5"}"#.to_owned()));
+        let record = sample_record()
+            .with_request_body(Some(r#"{"model":"gpt-5"}"#.to_owned()))
+            .with_response_body(Some(r#"{"id":"resp-1"}"#.to_owned()));
         assert_eq!(record.request_body(), Some(r#"{"model":"gpt-5"}"#));
+        assert_eq!(record.response_body(), Some(r#"{"id":"resp-1"}"#));
         let json = serde_json::to_string(&record).unwrap();
         let back: UsageRecordWire = serde_json::from_str(&json).unwrap();
         assert_eq!(back, record);

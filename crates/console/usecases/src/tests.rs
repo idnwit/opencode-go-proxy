@@ -354,6 +354,7 @@ async fn dashboard_token_shares_join_token_names() {
         first_byte_ms: Some(100),
         total_ms: 1_100,
         request_body: None,
+        response_body: None,
     });
     let dashboard = service
         .member_dashboard(&identity, Period::Hours24)

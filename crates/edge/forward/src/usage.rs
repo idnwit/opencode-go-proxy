@@ -22,11 +22,21 @@ use ocp_pipeline_core::{ObservedCost, ObservedTokens, ProtocolFamily, UsageObser
 
 use crate::{ClockFn, IdGenFn};
 
+/// Optional traced request and response bodies captured in memory when trace
+/// mode is enabled.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TracePayload {
+    /// Captured request body when tracing is enabled.
+    pub request_body: Option<String>,
+    /// Captured response body when tracing is enabled.
+    pub response_body: Option<String>,
+}
+
 /// Fire-and-forget usage-record sink injected by the composition root.
 ///
 /// [`spawn_usage_sink`] covers the standard spawn-onto-the-current-runtime
 /// implementation over any storage adapter.
-pub type UsageSink = Arc<dyn Fn(UsageRecord, Option<String>) + Send + Sync>;
+pub type UsageSink = Arc<dyn Fn(UsageRecord, TracePayload) + Send + Sync>;
 
 /// Builds the standard usage sink that spawns each append on the current
 /// tokio runtime. The storage handle is borrowed and cloned per record.
@@ -35,7 +45,7 @@ where
     S: UsageStore + Send + Sync + 'static,
 {
     let storage = Arc::clone(storage);
-    Arc::new(move |record, _request_body| {
+    Arc::new(move |record, _trace| {
         let storage = Arc::clone(&storage);
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
@@ -152,12 +162,19 @@ fn effective_observation(
 pub(crate) fn finalize(
     facts: &UsageFacts,
     observation: Option<&UsageObservation>,
+    response_body: Option<String>,
     status: UsageStatus,
     clock: &ClockFn,
     ids: &IdGenFn,
     sink: &UsageSink,
 ) {
     if let Some(record) = build_record(facts, observation, status, clock, ids) {
-        sink(record, facts.request_body.clone());
+        sink(
+            record,
+            TracePayload {
+                request_body: facts.request_body.clone(),
+                response_body,
+            },
+        );
     }
 }

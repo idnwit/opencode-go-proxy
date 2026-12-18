@@ -206,6 +206,7 @@ impl AccountRingBufferAdapter {
             first_byte_ms: entry.first_byte_ms,
             total_ms: entry.total_ms,
             request_body: entry.request_body,
+            response_body: entry.response_body,
         }
     }
 }

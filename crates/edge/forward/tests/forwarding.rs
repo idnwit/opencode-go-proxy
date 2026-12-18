@@ -468,13 +468,14 @@ async fn include_usage_injected_for_chat_completions() {
 
 #[tokio::test]
 async fn trace_capture_follows_upstream_key_sync_flag() {
+    use ocp_edge_forward::TracePayload;
     use ocp_internal_api::{AuthoritativeKeyWire, KeyMaterial};
     use std::sync::Mutex;
 
-    let captured: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured: Arc<Mutex<Vec<TracePayload>>> = Arc::new(Mutex::new(Vec::new()));
     let captured_sink = Arc::clone(&captured);
-    let sink: ocp_edge_forward::UsageSink = Arc::new(move |_record, body| {
-        captured_sink.lock().expect("lock").push(body);
+    let sink: ocp_edge_forward::UsageSink = Arc::new(move |_record, trace| {
+        captured_sink.lock().expect("lock").push(trace);
     });
 
     let storage = seed_storage(Some(1_000_000)).await;
@@ -503,14 +504,14 @@ async fn trace_capture_follows_upstream_key_sync_flag() {
         sink,
     );
 
-    // 1. Default: trace disabled everywhere -> None.
+    // 1. Default: trace disabled everywhere -> None for both request and response bodies.
     let mut ex1 = service
         .open(make_request(&chat_body(), Some("trace-off")))
         .await
         .expect("opens");
     drain(&mut ex1).await;
 
-    // 2. Sync upstream key with trace_enabled = true -> Some(request_body).
+    // 2. Sync upstream key with trace_enabled = true -> Some(request_body) and Some(response_body).
     service.apply_pool_sync(
         &[AuthoritativeKeyWire::new(
             "key-a".to_owned(),
@@ -529,10 +530,22 @@ async fn trace_capture_follows_upstream_key_sync_flag() {
 
     let seen = captured.lock().expect("lock");
     assert_eq!(seen.len(), 2);
-    assert_eq!(seen[0], None, "case=trace-disabled-captures-none");
     assert_eq!(
-        seen[1].as_deref(),
+        seen[0],
+        TracePayload {
+            request_body: None,
+            response_body: None,
+        },
+        "case=trace-disabled-captures-none"
+    );
+    assert_eq!(
+        seen[1].request_body.as_deref(),
         Some(std::str::from_utf8(&chat_body()).expect("utf8")),
-        "case=upstream-key-trace-enabled-captures-body"
+        "case=upstream-key-trace-enabled-captures-request-body"
+    );
+    assert_eq!(
+        seen[1].response_body.as_deref(),
+        Some(std::str::from_utf8(&nonstream_response()).expect("utf8")),
+        "case=upstream-key-trace-enabled-captures-response-body"
     );
 }

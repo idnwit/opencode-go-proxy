@@ -54,6 +54,8 @@ pub struct RequestRow {
     pub session_id: String,
     /// Captured request body when tracing is enabled.
     pub request_body: Option<String>,
+    /// Captured response body when tracing is enabled.
+    pub response_body: Option<String>,
 }
 
 impl RequestRow {
@@ -86,6 +88,7 @@ impl RequestRow {
             token_name,
             session_id: entry.session_id.clone(),
             request_body: entry.request_body.clone(),
+            response_body: entry.response_body.clone(),
         }
     }
 
@@ -231,6 +234,7 @@ mod tests {
             token_name: None,
             session_id: "ses".to_owned(),
             request_body: None,
+            response_body: None,
         }
     }
 
@@ -295,5 +299,36 @@ mod tests {
         };
         let (page, _) = paginate(rows, &filters, None, 10);
         assert_eq!(page.len(), 1, "case=date filter");
+    }
+
+    #[test]
+    fn request_row_from_live_preserves_trace_bodies() {
+        let entry = LiveRequest {
+            id: "req-trace".to_owned(),
+            timestamp_unix_ms: 100,
+            user_id: ocp_kernel_accounts::UserId::new("u1"),
+            downstream_key_id: ocp_kernel_accounts::DownstreamKeyId::new("k1"),
+            upstream_key_id: ocp_kernel_keypool::KeyId::new("uk1"),
+            session_id: "ses".to_owned(),
+            provider: "opencode-go".to_owned(),
+            protocol: ProtocolFamily::AnthropicMessages,
+            model: Some("kimi-k3".to_owned()),
+            input_tokens: Some(10),
+            output_tokens: Some(20),
+            reasoning_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            cost_micro_usd: None,
+            billing_source: None,
+            allowance: None,
+            status: UsageStatus::Completed,
+            first_byte_ms: Some(10),
+            total_ms: 100,
+            request_body: Some(r#"{"prompt":"hi"}"#.to_owned()),
+            response_body: Some(r#"{"id":"resp-1"}"#.to_owned()),
+        };
+        let row = RequestRow::from_live(&entry, Some("laptop".to_owned()));
+        assert_eq!(row.request_body.as_deref(), Some(r#"{"prompt":"hi"}"#));
+        assert_eq!(row.response_body.as_deref(), Some(r#"{"id":"resp-1"}"#));
     }
 }

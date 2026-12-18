@@ -10,7 +10,7 @@ use axum::response::IntoResponse;
 use axum::routing::{Router, post};
 use axum::{Json, body::Bytes};
 use ocp_edge_api::ErrorCode;
-use ocp_edge_forward::ValidatePort;
+use ocp_edge_forward::{TracePayload, ValidatePort};
 use ocp_internal_api::{
     PoolSyncRequest, PoolSyncResponse, QuotaVerdict, ServiceToken, UsageRollupRequest,
     ValidateResponse,
@@ -39,6 +39,7 @@ struct Observations {
     report_posts: usize,
     report_ids: Vec<String>,
     report_bodies: Vec<Option<String>>,
+    report_response_bodies: Vec<Option<String>>,
     rollup_requests: Vec<UsageRollupRequest>,
     sync_posts: usize,
 }
@@ -100,6 +101,8 @@ async fn handle_report(State(state): State<FakeAccount>, body: Bytes) -> impl In
         }
         obs.report_bodies
             .push(json["record"]["request_body"].as_str().map(str::to_owned));
+        obs.report_response_bodies
+            .push(json["record"]["response_body"].as_str().map(str::to_owned));
     }
     if *failures > 0 {
         *failures -= 1;
@@ -344,7 +347,7 @@ async fn report_retries_until_success() {
     *service.report_failures_left.lock().expect("failures") = 2;
     let base = spawn(service.clone()).await;
     let sink = remote_usage_sink(client(&base));
-    sink(sample_record(), None);
+    sink(sample_record(), TracePayload::default());
     // The sink is fire-and-forget; give the retry loop time to deliver.
     tokio::time::sleep(std::time::Duration::from_millis(900)).await;
     let obs = service.observations.lock().expect("obs");
@@ -362,7 +365,7 @@ async fn report_exhaustion_drops_without_panicking() {
     *service.report_failures_left.lock().expect("failures") = 99;
     let base = spawn(service.clone()).await;
     let sink = remote_usage_sink(client(&base));
-    sink(sample_record(), None);
+    sink(sample_record(), TracePayload::default());
     tokio::time::sleep(std::time::Duration::from_millis(900)).await;
     let obs = service.observations.lock().expect("obs");
     assert_eq!(
@@ -429,7 +432,13 @@ async fn remote_usage_sink_with_rollup_sends_trace_and_accumulates() {
     let acc = Arc::new(UsageRollupAccumulator::new());
     let sink = remote_usage_sink_with_rollup(c.clone(), Arc::clone(&acc));
 
-    sink(sample_record(), Some("{\"model\":\"gpt-test\"}".to_owned()));
+    sink(
+        sample_record(),
+        TracePayload {
+            request_body: Some("{\"model\":\"gpt-test\"}".to_owned()),
+            response_body: Some("{\"id\":\"resp-1\"}".to_owned()),
+        },
+    );
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
     let batch = acc.drain_batch("batch-1".to_owned()).expect("rollup batch");
@@ -441,6 +450,11 @@ async fn remote_usage_sink_with_rollup_sends_trace_and_accumulates() {
         obs.report_bodies,
         vec![Some("{\"model\":\"gpt-test\"}".to_owned())],
         "case=trace-body-sent"
+    );
+    assert_eq!(
+        obs.report_response_bodies,
+        vec![Some("{\"id\":\"resp-1\"}".to_owned())],
+        "case=trace-response-body-sent"
     );
     assert_eq!(obs.rollup_requests.len(), 1, "case=rollup-posted");
     assert_eq!(obs.rollup_requests[0].batch_id(), "batch-1");

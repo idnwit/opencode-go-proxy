@@ -42,6 +42,7 @@ struct Live<E> {
     upstream: E,
     first_chunk: Option<Vec<u8>>,
     shadow: MeterShadow,
+    response_capture: Option<Vec<u8>>,
 }
 
 impl<E> ForwardExchange<E>
@@ -58,18 +59,21 @@ where
         upstream: E,
         first_chunk: Option<Vec<u8>>,
         is_sse: bool,
+        capture_response: bool,
         facts: UsageFacts,
         clock: ClockFn,
         ids: IdGenFn,
         sink: UsageSink,
     ) -> Self {
         let shadow = MeterShadow::new(is_sse, facts.protocol, facts.request_model.as_deref());
+        let response_capture = capture_response.then(Vec::new);
         Self {
             head,
             live: Some(Live {
                 upstream,
                 first_chunk,
                 shadow,
+                response_capture,
             }),
             preloaded: None,
             facts,
@@ -118,16 +122,44 @@ where
             return;
         };
         live.shadow.finish();
+        let observation = live.shadow.observation();
+        let response_body = live
+            .response_capture
+            .take()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let effective_status = if status == UsageStatus::Completed
+            && (self.head.status() >= 400
+                || (observation.is_none()
+                    && response_body.as_deref().is_some_and(response_carries_error)))
+        {
+            UsageStatus::Failed
+        } else {
+            status
+        };
         finalize(
             &self.facts,
-            live.shadow.observation(),
-            status,
+            observation,
+            response_body,
+            effective_status,
             &self.clock,
             &self.ids,
             &self.sink,
         );
         drop(live);
     }
+}
+
+fn response_carries_error(body: &str) -> bool {
+    let trimmed = body.trim();
+    if trimmed.starts_with('{')
+        && let Ok(serde_json::Value::Object(map)) =
+            serde_json::from_str::<serde_json::Value>(trimmed)
+    {
+        return map.get("error").is_some_and(|v| !v.is_null());
+    }
+    trimmed
+        .lines()
+        .any(|line| line.trim() == "event: error" || line.trim().starts_with("event:error"))
 }
 
 impl<E> InferenceExchange for ForwardExchange<E>
@@ -169,6 +201,9 @@ where
         }
         if let Some(live) = self.live.as_mut() {
             live.shadow.accept(&chunk);
+            if let Some(buf) = live.response_capture.as_mut() {
+                buf.extend_from_slice(&chunk);
+            }
         }
         Ok(Some(chunk))
     }
@@ -178,9 +213,14 @@ where
             // Trailing shadow bytes complete before the incomplete record is
             // built: usage observed up to cancellation is never lost.
             live.shadow.finish();
+            let response_body = live
+                .response_capture
+                .take()
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
             finalize(
                 &self.facts,
                 live.shadow.observation(),
+                response_body,
                 UsageStatus::Incomplete,
                 &self.clock,
                 &self.ids,

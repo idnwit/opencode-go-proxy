@@ -152,6 +152,7 @@ async fn report_populates_ring_buffer_and_deduplicates() {
             "input_tokens": 60,
             "output_tokens": 0,
             "request_body": "{\"model\":\"model-a\"}",
+            "response_body": "{\"id\":\"resp-live-1\"}",
         }
     });
     let request = authed(post("/proxy/usage/report", record.clone()), TOKEN);
@@ -171,6 +172,11 @@ async fn report_populates_ring_buffer_and_deduplicates() {
         recent[0].request_body.as_deref(),
         Some("{\"model\":\"model-a\"}"),
         "case=request-body"
+    );
+    assert_eq!(
+        recent[0].response_body.as_deref(),
+        Some("{\"id\":\"resp-live-1\"}"),
+        "case=response-body"
     );
 }
 
