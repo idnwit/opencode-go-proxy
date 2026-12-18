@@ -1,0 +1,6 @@
+[package]
+name = "ocp-kernel-timeseries"
+publish = false
+readme = "README.md"
+version.workspace = true
+edition.workspace = true

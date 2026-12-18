@@ -1523,6 +1523,10 @@ name = "ocp-kernel-quota"
 version = "0.2.0"
 
 [[package]]
+name = "ocp-kernel-timeseries"
+version = "0.2.0"
+
+[[package]]
 name = "ocp-pipeline-core"
 version = "0.2.0"
 
@@ -1549,6 +1553,7 @@ dependencies = [
  "ocp-kernel-keypool",
  "ocp-kernel-metering",
  "ocp-kernel-quota",
+ "ocp-kernel-timeseries",
  "ocp-pipeline-core",
 ]
 
@@ -1560,6 +1565,7 @@ dependencies = [
  "ocp-kernel-keypool",
  "ocp-kernel-metering",
  "ocp-kernel-quota",
+ "ocp-kernel-timeseries",
  "ocp-pipeline-core",
  "ocp-storage-contract",
 ]
@@ -1572,6 +1578,7 @@ dependencies = [
  "ocp-kernel-keypool",
  "ocp-kernel-metering",
  "ocp-kernel-quota",
+ "ocp-kernel-timeseries",
  "ocp-pipeline-core",
  "ocp-storage-contract",
  "openssl",

@@ -1,4 +1,4 @@
-exports = ["keypool", "metering", "quota", "accounts"]
+exports = ["keypool", "metering", "quota", "accounts", "timeseries"]
 [[brick]]
 name = "keypool"
 members = ["path:keypool/"]
@@ -24,6 +24,13 @@ name = "accounts"
 members = ["path:accounts/"]
 tags = ["kit"]
 desc = "Member, downstream-token, team, and role invariants"
+independent = true
+
+[[brick]]
+name = "timeseries"
+members = ["path:timeseries/"]
+tags = ["kit"]
+desc = "Pure Prometheus-style time-series types, bucketing, compaction math, and query contracts"
 independent = true
 
 [[rule]]

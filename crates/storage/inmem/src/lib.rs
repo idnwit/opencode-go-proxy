@@ -5,6 +5,7 @@ mod keypool;
 mod quota;
 mod rebuild;
 mod state;
+mod timeseries;
 mod usage;
 
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};

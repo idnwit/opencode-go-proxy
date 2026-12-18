@@ -1,9 +1,9 @@
-exports = ["contract", "inmem", "sqlite"]
+exports = ["contract", "inmem", "sql"]
 [[brick]]
 name = "contract"
 members = ["path:contract/"]
 tags = ["contract"]
-desc = "Hexagonal storage ports for accounts, usage, quota, and upstream keys"
+desc = "Hexagonal storage ports for accounts, usage, quota, upstream keys, and time-series metrics"
 independent = true
 
 [[brick]]
@@ -13,7 +13,7 @@ tags = ["adapter"]
 desc = "In-memory storage adapter for bootstrap and contract tests"
 
 [[brick]]
-name = "sqlite"
-members = ["path:sqlite/"]
+name = "sql"
+members = ["path:sql/"]
 tags = ["adapter"]
-desc = "Durable SQLite storage adapter for accounts, usage, quota, and upstream keys"
+desc = "Durable SQL storage adapter (SQLite, PostgreSQL, MySQL) for accounts, usage, quota, upstream keys, and time-series metrics"

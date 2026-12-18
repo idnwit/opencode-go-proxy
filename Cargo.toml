@@ -14,6 +14,7 @@ members = [
     "crates/kernel/keypool",
     "crates/kernel/metering",
     "crates/kernel/quota",
+    "crates/kernel/timeseries",
     "crates/pipeline/core",
     "crates/pipeline/frames",
     "crates/pipeline/transforms",
