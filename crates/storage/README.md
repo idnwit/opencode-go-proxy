@@ -4,6 +4,6 @@ Persistence subsystem. The contract is the hexagonal port; adapters are replacea
 
 | Child | Responsibility |
 |---|---|
-| `contract` | account, usage, quota, and upstream-key storage ports |
+| `contract` | account, usage, quota, upstream-key, and time-series storage ports |
 | `inmem` | in-memory adapter for bootstrap and contract tests |
-| `sqlite` | durable SQLite adapter for the console service's accounts, usage, quota, and upstream keys |
+| `sql` | durable SQL adapter (SQLite, PostgreSQL, MySQL) for the console service's persistence |

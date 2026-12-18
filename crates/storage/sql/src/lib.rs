@@ -11,6 +11,7 @@ mod quota;
 mod schema;
 mod setup;
 mod storage;
+mod timeseries;
 mod uri;
 mod usage;
 

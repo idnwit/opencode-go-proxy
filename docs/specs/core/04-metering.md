@@ -73,4 +73,4 @@ Abstract: Every inference response is metered by parsing token and cost data out
 
 ## Open questions
 
-- TBD: Should metering emit metrics (Prometheus-style) in addition to records?
+- Prometheus-style time-series metrics (`counter`, `gauge`, `histogram`, multi-resolution compaction) are specified in `07-timeseries-metrics.md` (Phase 1 spec + skeleton; runtime cutover follows in Phases 2–3).
