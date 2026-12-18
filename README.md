@@ -58,7 +58,10 @@ Prebuilt binaries (`opencode-go-{proxy,console}-v*-x86_64-unknown-linux-musl.tar
 | `OCP_CONSOLE_BIND` | `127.0.0.1:8081` | Listen address |
 | `OCP_PUBLIC_BASE_URL` | `http://127.0.0.1:8081` | Public console origin |
 | `OCP_BOOTSTRAP_ADMIN_EMAILS` | Clerk mode | Comma-separated initial admin emails |
-| `OCP_CLERK_{FRONTEND_API,BACKEND_API,SECRET_KEY,SIGN_IN_URL}` | Clerk mode | All four required together |
+| `OCP_CLERK_{PUBLISHABLE_KEY,SECRET_KEY}` | Clerk mode | Required pair (`pk_test_`/`sk_test_` or `pk_live_`/`sk_live_`) |
+| `OCP_CLERK_FRONTEND_API` | optional override | Overrides Frontend API origin decoded from publishable key |
+| `OCP_CLERK_BACKEND_API` | `https://api.clerk.com/v1` | Optional Clerk Backend API override |
+| `OCP_CLERK_SIGN_IN_URL` | derived from standard FAPI | Optional Account Portal sign-in URL override |
 | `OCP_DEV_AUTH_EMAIL` | dev only | Bypass Clerk as this email (never use in production) |
 
 ### `opencode-go-proxy`

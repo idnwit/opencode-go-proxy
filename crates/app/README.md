@@ -39,7 +39,10 @@ Secret values never appear in `Debug` output or error messages.
 | `OCP_DATABASE_URL` | no | `sqlite:ocp-account.sqlite` | database URI (`sqlite:`, `postgres://`, `postgresql://`, `mysql://`) |
 | `OCP_ACCOUNT_DB_PATH` | no | `ocp-account.sqlite` | backward-compatible SQLite file fallback when `OCP_DATABASE_URL` is unset |
 | `OCP_UPSTREAM_KEYS` | no | — | comma-separated boot-seeding keys, positional `boot-key-N` |
-| `OCP_CLERK_FRONTEND_API` / `OCP_CLERK_BACKEND_API` / `OCP_CLERK_SECRET_KEY` / `OCP_CLERK_SIGN_IN_URL` | Clerk mode | — | all four required together |
+| `OCP_CLERK_PUBLISHABLE_KEY` / `OCP_CLERK_SECRET_KEY` | Clerk mode | — | required matching pair (`pk_test_`/`sk_test_` or `pk_live_`/`sk_live_`) |
+| `OCP_CLERK_FRONTEND_API` | optional | decoded from publishable key | Frontend API origin override |
+| `OCP_CLERK_BACKEND_API` | optional | `https://api.clerk.com/v1` | Backend API base URL override |
+| `OCP_CLERK_SIGN_IN_URL` | optional | derived from standard FAPI | Account Portal sign-in URL override (required for non-standard FAPI hosts) |
 | `OCP_BOOTSTRAP_ADMIN_EMAILS` | Clerk mode | dev email in dev mode | comma-separated bootstrap admin emails |
 | `OCP_DEV_AUTH_EMAIL` | dev only | — | dev-mode sign-in email; conflicts with any Clerk variable |
 

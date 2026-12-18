@@ -8,7 +8,10 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
-use ocp_console_clerk::{ClerkConfig, ClerkSecret, DevAuthConfig};
+use ocp_console_clerk::{
+    ClerkConfig, ClerkSecret, DevAuthConfig, PublishableKey, derive_sign_in_url,
+    parse_secret_key_env,
+};
 use ocp_console_web::WebConfig;
 use ocp_edge_http::HttpConfig;
 use ocp_internal_api::ServiceToken;
@@ -176,7 +179,8 @@ where
 /// `docs/specs/console/01-identity.md` dev-mode rules 2 and 3: dev auth never
 /// activates silently and never combines with real Clerk config. In dev mode
 /// an unset bootstrap admin list defaults to the dev email; Clerk mode
-/// requires the full four-variable set plus at least one bootstrap admin.
+/// requires `OCP_CLERK_PUBLISHABLE_KEY` (or `OCP_CLERK_FRONTEND_API`),
+/// `OCP_CLERK_SECRET_KEY`, and at least one bootstrap admin.
 pub(crate) fn parse_console_auth(
     vars: &HashMap<String, String>,
     base_web: WebConfig,
@@ -186,6 +190,7 @@ pub(crate) fn parse_console_auth(
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
     let clerk_present = [
+        ENV_CLERK_PUBLISHABLE_KEY,
         ENV_CLERK_FRONTEND_API,
         ENV_CLERK_BACKEND_API,
         ENV_CLERK_SECRET_KEY,
@@ -223,20 +228,56 @@ fn parse_dev_auth(
     Ok((base_web.with_dev_auth(), ConsoleAuth::Dev(dev)))
 }
 
+fn trimmed_optional(vars: &HashMap<String, String>, key: &str) -> Option<String> {
+    vars.get(key)
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
 fn parse_clerk_auth(
     vars: &HashMap<String, String>,
     base_web: WebConfig,
 ) -> Result<(WebConfig, ConsoleAuth), AppError> {
-    let frontend_api = required(vars, ENV_CLERK_FRONTEND_API, "missing clerk frontend api")?;
-    let backend_api = required(vars, ENV_CLERK_BACKEND_API, "missing clerk backend api")?;
+    let publishable_key_raw = trimmed_optional(vars, ENV_CLERK_PUBLISHABLE_KEY);
+    let frontend_api_override = trimmed_optional(vars, ENV_CLERK_FRONTEND_API);
+
+    let publishable_key = match publishable_key_raw {
+        Some(raw) => Some(
+            PublishableKey::parse(&raw)
+                .map_err(|_| AppError::Config("invalid clerk publishable key"))?,
+        ),
+        None => None,
+    };
+
+    let frontend_api = match (frontend_api_override, publishable_key.as_ref()) {
+        (Some(override_url), _) => override_url,
+        (None, Some(pk)) => pk.frontend_api_url(),
+        (None, None) => return Err(AppError::Config("missing clerk publishable key")),
+    };
+
     let clerk_secret = required(vars, ENV_CLERK_SECRET_KEY, "missing clerk secret")?;
-    let sign_in_url = required(vars, ENV_CLERK_SIGN_IN_URL, "missing clerk sign-in url")?;
+    let secret_env =
+        parse_secret_key_env(&clerk_secret).ok_or(AppError::Config("invalid clerk secret"))?;
+    if let Some(pk) = publishable_key.as_ref()
+        && pk.env() != secret_env
+    {
+        return Err(AppError::Config("clerk key environment mismatch"));
+    }
+
+    let backend_api = optional(vars, ENV_CLERK_BACKEND_API, DEFAULT_CLERK_BACKEND_API);
     if !valid_service_url(&frontend_api) || !valid_service_url(&backend_api) {
         return Err(AppError::Config("invalid clerk api url"));
     }
+
+    let sign_in_url = match trimmed_optional(vars, ENV_CLERK_SIGN_IN_URL) {
+        Some(url) => url,
+        None => derive_sign_in_url(&frontend_api, base_web.public_base_url())
+            .ok_or(AppError::Config("missing clerk sign-in url"))?,
+    };
     if !valid_sign_in_url(&sign_in_url) {
         return Err(AppError::Config("invalid clerk sign-in url"));
     }
+
     let admins = required_list(
         vars,
         ENV_BOOTSTRAP_ADMIN_EMAILS,

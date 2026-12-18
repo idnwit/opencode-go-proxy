@@ -3,10 +3,10 @@
 use ocp_app::{
     AppError, ConsoleBinConfig, DEFAULT_CONSOLE_BIND, DEFAULT_CONSOLE_SERVICE_URL,
     DEFAULT_DATABASE_URL, DEFAULT_EDGE_BIND, ENV_ACCOUNT_DB_PATH, ENV_BOOTSTRAP_ADMIN_EMAILS,
-    ENV_CLERK_BACKEND_API, ENV_CLERK_FRONTEND_API, ENV_CLERK_SECRET_KEY, ENV_CLERK_SIGN_IN_URL,
-    ENV_CONSOLE_BIND, ENV_CONSOLE_SERVICE_URL, ENV_DATABASE_URL, ENV_DEV_AUTH_EMAIL, ENV_EDGE_BIND,
-    ENV_METER_POLL_INTERVAL_SECS, ENV_POOL_SYNC_INTERVAL_SECS, ENV_PUBLIC_BASE_URL,
-    ENV_SERVICE_TOKEN_PROXY, ENV_UPSTREAM_KEYS, ProxyBinConfig,
+    ENV_CLERK_BACKEND_API, ENV_CLERK_FRONTEND_API, ENV_CLERK_PUBLISHABLE_KEY, ENV_CLERK_SECRET_KEY,
+    ENV_CLERK_SIGN_IN_URL, ENV_CONSOLE_BIND, ENV_CONSOLE_SERVICE_URL, ENV_DATABASE_URL,
+    ENV_DEV_AUTH_EMAIL, ENV_EDGE_BIND, ENV_METER_POLL_INTERVAL_SECS, ENV_POOL_SYNC_INTERVAL_SECS,
+    ENV_PUBLIC_BASE_URL, ENV_SERVICE_TOKEN_PROXY, ENV_UPSTREAM_KEYS, ProxyBinConfig,
 };
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -218,20 +218,48 @@ fn console_dev_bootstrap_defaults_and_clerk_mode_rules() {
     let config = parse_console(&console_dev_base()).expect("dev config");
     assert_eq!(config.bind(), DEFAULT_CONSOLE_BIND, "case=dev-ok");
 
-    // Dev mode conflicts with any Clerk variable.
-    let conflict = vec![
+    // Dev mode conflicts with any Clerk variable (including publishable key).
+    for (key, value, case) in [
+        (
+            ENV_CLERK_PUBLISHABLE_KEY,
+            "pk_test_bXktYXBwLmNsZXJrLmFjY291bnRzLmRldiQ=",
+            "conflict-publishable-key",
+        ),
+        (
+            ENV_CLERK_FRONTEND_API,
+            "https://clerk.example.test",
+            "conflict-frontend-api",
+        ),
+    ] {
+        let conflict = vec![
+            (ENV_SERVICE_TOKEN_PROXY, TOKEN),
+            (ENV_DEV_AUTH_EMAIL, DEV_EMAIL),
+            (key, value),
+        ];
+        let error = parse_console(&conflict).expect_err("dev+clerk conflict");
+        assert_eq!(
+            error.detail(),
+            "dev auth conflicts with clerk config",
+            "case={case}"
+        );
+    }
+
+    // Minimal Clerk mode requires publishable key, secret key, and bootstrap admin.
+    let minimal_clerk = [
         (ENV_SERVICE_TOKEN_PROXY, TOKEN),
-        (ENV_DEV_AUTH_EMAIL, DEV_EMAIL),
-        (ENV_CLERK_FRONTEND_API, "https://clerk.example.test"),
+        (
+            ENV_CLERK_PUBLISHABLE_KEY,
+            "pk_test_bXktYXBwLmNsZXJrLmFjY291bnRzLmRldiQ=",
+        ),
+        (ENV_CLERK_SECRET_KEY, "sk_test_secret"),
+        (ENV_BOOTSTRAP_ADMIN_EMAILS, "admin@example.com"),
     ];
-    let error = parse_console(&conflict).expect_err("dev+clerk conflict");
-    assert_eq!(
-        error.detail(),
-        "dev auth conflicts with clerk config",
-        "case=conflict"
+    assert!(
+        parse_console(&minimal_clerk).is_ok(),
+        "case=minimal-clerk-loads"
     );
 
-    // Clerk mode requires all four Clerk settings and a bootstrap admin.
+    // Clerk mode with explicit overrides still requires a bootstrap admin.
     let clerk = [
         (ENV_SERVICE_TOKEN_PROXY, TOKEN),
         (ENV_CLERK_FRONTEND_API, "https://clerk.example.test"),

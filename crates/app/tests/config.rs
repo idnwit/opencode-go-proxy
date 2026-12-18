@@ -1,14 +1,17 @@
 //! Single-process app config validation tables and secret-redaction proof.
 
 use ocp_app::{
-    AppConfig, ConsoleAuth, ENV_BOOTSTRAP_ADMIN_EMAILS, ENV_CLERK_BACKEND_API,
-    ENV_CLERK_FRONTEND_API, ENV_CLERK_SECRET_KEY, ENV_CLERK_SIGN_IN_URL, ENV_CONSOLE_BIND,
-    ENV_DEV_AUTH_EMAIL, ENV_EDGE_BIND, ENV_INJECT_INCLUDE_USAGE, ENV_PUBLIC_BASE_URL,
-    ENV_UPSTREAM_BASE_URL, ENV_UPSTREAM_KEYS,
+    AppConfig, ConsoleAuth, DEFAULT_CLERK_BACKEND_API, ENV_BOOTSTRAP_ADMIN_EMAILS,
+    ENV_CLERK_BACKEND_API, ENV_CLERK_FRONTEND_API, ENV_CLERK_PUBLISHABLE_KEY, ENV_CLERK_SECRET_KEY,
+    ENV_CLERK_SIGN_IN_URL, ENV_CONSOLE_BIND, ENV_DEV_AUTH_EMAIL, ENV_EDGE_BIND,
+    ENV_INJECT_INCLUDE_USAGE, ENV_PUBLIC_BASE_URL, ENV_UPSTREAM_BASE_URL, ENV_UPSTREAM_KEYS,
 };
 
 const UPSTREAM_KEY: &str = "oc_sk_testABC123456789";
 const CLERK_SECRET: &str = "sk_test_secret";
+const CLERK_PK_DEV: &str = "pk_test_bXktYXBwLmNsZXJrLmFjY291bnRzLmRldiQ=";
+const CLERK_PK_PROD: &str = "pk_live_Y2xlcmsuZXhhbXBsZS50ZXN0JA==";
+const CLERK_PK_CUSTOM_HOST: &str = "pk_live_YXV0aC5leGFtcGxlLnRlc3Qk";
 
 fn valid_pairs() -> Vec<(String, String)> {
     [
@@ -226,6 +229,7 @@ fn dev_auth_bootstrap_admin_defaults_to_dev_email() {
 #[test]
 fn dev_auth_with_any_clerk_config_fails_closed() {
     for (key, case) in [
+        (ENV_CLERK_PUBLISHABLE_KEY, "publishable key"),
         (ENV_CLERK_FRONTEND_API, "frontend api"),
         (ENV_CLERK_BACKEND_API, "backend api"),
         (ENV_CLERK_SECRET_KEY, "secret key"),
@@ -233,6 +237,7 @@ fn dev_auth_with_any_clerk_config_fails_closed() {
     ] {
         let mut pairs = dev_pairs();
         let value = match key {
+            ENV_CLERK_PUBLISHABLE_KEY => CLERK_PK_DEV,
             ENV_CLERK_SECRET_KEY => CLERK_SECRET,
             ENV_CLERK_SIGN_IN_URL => "https://clerk.example.test/sign-in",
             _ => "https://clerk.example.test",
@@ -254,7 +259,7 @@ fn dev_auth_with_any_clerk_config_fails_closed() {
 #[test]
 fn dev_auth_validation_matrix() {
     let cases = [
-        ("", "missing clerk frontend api", "empty means absent"),
+        ("", "missing clerk publishable key", "empty means absent"),
         ("not-an-email", "invalid dev auth email", "malformed email"),
         ("dev@example.com", "", "valid email loads"),
     ];
@@ -278,6 +283,7 @@ fn dev_auth_validation_matrix() {
 fn neither_dev_auth_nor_clerk_fails_closed() {
     let mut pairs = valid_pairs();
     for key in [
+        ENV_CLERK_PUBLISHABLE_KEY,
         ENV_CLERK_FRONTEND_API,
         ENV_CLERK_BACKEND_API,
         ENV_CLERK_SECRET_KEY,
@@ -286,7 +292,174 @@ fn neither_dev_auth_nor_clerk_fails_closed() {
         remove(&mut pairs, key);
     }
     let error = parse(&pairs).expect_err("no identity config must fail");
-    assert_eq!(error.detail(), "missing clerk frontend api");
+    assert_eq!(error.detail(), "missing clerk publishable key");
+}
+
+#[test]
+fn minimal_clerk_prod_config_derives_urls_and_defaults() {
+    let pairs = [
+        (ENV_UPSTREAM_KEYS, UPSTREAM_KEY),
+        (ENV_PUBLIC_BASE_URL, "https://console.example.test"),
+        (ENV_CLERK_PUBLISHABLE_KEY, CLERK_PK_PROD),
+        (ENV_CLERK_SECRET_KEY, "sk_live_secret"),
+        (ENV_BOOTSTRAP_ADMIN_EMAILS, "admin@example.com"),
+    ]
+    .iter()
+    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+    .collect::<Vec<_>>();
+
+    let config = parse(&pairs).expect("minimal clerk prod config");
+    match config.auth() {
+        ConsoleAuth::Clerk(clerk) => {
+            assert_eq!(clerk.frontend_api(), "https://clerk.example.test");
+            assert_eq!(clerk.backend_api(), DEFAULT_CLERK_BACKEND_API);
+        }
+        ConsoleAuth::Dev(_) => panic!("expected clerk mode"),
+    }
+    assert_eq!(
+        config.console_web().clerk_frontend_api(),
+        "https://clerk.example.test"
+    );
+    assert_eq!(
+        config.console_web().sign_in_url(),
+        "https://accounts.example.test/sign-in?redirect_url=https%3A%2F%2Fconsole.example.test"
+    );
+}
+
+#[test]
+fn minimal_clerk_dev_config_derives_accounts_dev_sign_in_url() {
+    let pairs = [
+        (ENV_UPSTREAM_KEYS, UPSTREAM_KEY),
+        (ENV_CLERK_PUBLISHABLE_KEY, CLERK_PK_DEV),
+        (ENV_CLERK_SECRET_KEY, CLERK_SECRET),
+        (ENV_BOOTSTRAP_ADMIN_EMAILS, "admin@example.com"),
+    ]
+    .iter()
+    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+    .collect::<Vec<_>>();
+
+    let config = parse(&pairs).expect("minimal clerk dev config");
+    match config.auth() {
+        ConsoleAuth::Clerk(clerk) => {
+            assert_eq!(clerk.frontend_api(), "https://my-app.clerk.accounts.dev");
+            assert_eq!(clerk.backend_api(), DEFAULT_CLERK_BACKEND_API);
+        }
+        ConsoleAuth::Dev(_) => panic!("expected clerk mode"),
+    }
+    assert_eq!(
+        config.console_web().sign_in_url(),
+        "https://my-app.accounts.dev/sign-in?redirect_url=http%3A%2F%2F127.0.0.1%3A8081"
+    );
+}
+
+#[test]
+fn clerk_explicit_overrides_take_precedence_over_publishable_key() {
+    let pairs = [
+        (ENV_UPSTREAM_KEYS, UPSTREAM_KEY),
+        (ENV_CLERK_PUBLISHABLE_KEY, CLERK_PK_DEV),
+        (ENV_CLERK_SECRET_KEY, CLERK_SECRET),
+        (ENV_BOOTSTRAP_ADMIN_EMAILS, "admin@example.com"),
+        (ENV_CLERK_FRONTEND_API, "http://127.0.0.1:19001"),
+        (ENV_CLERK_BACKEND_API, "http://127.0.0.1:19002/v1"),
+        (
+            ENV_CLERK_SIGN_IN_URL,
+            "https://custom.example.test/sign-in?foo=bar",
+        ),
+    ]
+    .iter()
+    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+    .collect::<Vec<_>>();
+
+    let config = parse(&pairs).expect("overrides should apply");
+    match config.auth() {
+        ConsoleAuth::Clerk(clerk) => {
+            assert_eq!(clerk.frontend_api(), "http://127.0.0.1:19001");
+            assert_eq!(clerk.backend_api(), "http://127.0.0.1:19002/v1");
+        }
+        ConsoleAuth::Dev(_) => panic!("expected clerk mode"),
+    }
+    assert_eq!(
+        config.console_web().sign_in_url(),
+        "https://custom.example.test/sign-in?foo=bar"
+    );
+}
+
+#[test]
+fn clerk_key_validation_and_env_mismatch_fail_closed() {
+    let base = |pk: &str, sk: &str| {
+        [
+            (ENV_UPSTREAM_KEYS, UPSTREAM_KEY),
+            (ENV_CLERK_PUBLISHABLE_KEY, pk),
+            (ENV_CLERK_SECRET_KEY, sk),
+            (ENV_BOOTSTRAP_ADMIN_EMAILS, "admin@example.com"),
+        ]
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect::<Vec<_>>()
+    };
+
+    for (case, pk, sk, expected_detail) in [
+        (
+            "test pk with live sk",
+            CLERK_PK_DEV,
+            "sk_live_secret",
+            "clerk key environment mismatch",
+        ),
+        (
+            "live pk with test sk",
+            CLERK_PK_PROD,
+            "sk_test_secret",
+            "clerk key environment mismatch",
+        ),
+        (
+            "malformed publishable key",
+            "pk_test_not-valid",
+            CLERK_SECRET,
+            "invalid clerk publishable key",
+        ),
+        (
+            "secret without prefix",
+            CLERK_PK_DEV,
+            "plain_secret",
+            "invalid clerk secret",
+        ),
+        (
+            "secret with empty body",
+            CLERK_PK_DEV,
+            "sk_test_",
+            "invalid clerk secret",
+        ),
+    ] {
+        let error = parse(&base(pk, sk)).expect_err("must fail closed");
+        assert_eq!(error.detail(), expected_detail, "case={case}");
+    }
+}
+
+#[test]
+fn clerk_nonstandard_fapi_without_sign_in_url_fails_closed() {
+    let custom_host = [
+        (ENV_UPSTREAM_KEYS, UPSTREAM_KEY),
+        (ENV_CLERK_PUBLISHABLE_KEY, CLERK_PK_CUSTOM_HOST),
+        (ENV_CLERK_SECRET_KEY, "sk_live_secret"),
+        (ENV_BOOTSTRAP_ADMIN_EMAILS, "admin@example.com"),
+    ]
+    .iter()
+    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+    .collect::<Vec<_>>();
+    let error = parse(&custom_host).expect_err("custom FAPI needs sign-in url");
+    assert_eq!(error.detail(), "missing clerk sign-in url");
+
+    let loopback = [
+        (ENV_UPSTREAM_KEYS, UPSTREAM_KEY),
+        (ENV_CLERK_FRONTEND_API, "http://127.0.0.1:19001"),
+        (ENV_CLERK_SECRET_KEY, CLERK_SECRET),
+        (ENV_BOOTSTRAP_ADMIN_EMAILS, "admin@example.com"),
+    ]
+    .iter()
+    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+    .collect::<Vec<_>>();
+    let error = parse(&loopback).expect_err("loopback FAPI needs sign-in url");
+    assert_eq!(error.detail(), "missing clerk sign-in url");
 }
 
 #[test]

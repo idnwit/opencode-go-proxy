@@ -12,15 +12,19 @@ pub const ENV_PUBLIC_BASE_URL: &str = "OCP_PUBLIC_BASE_URL";
 pub const ENV_UPSTREAM_BASE_URL: &str = "OCP_UPSTREAM_BASE_URL";
 /// Comma-separated opencode-go upstream key material.
 pub const ENV_UPSTREAM_KEYS: &str = "OCP_UPSTREAM_KEYS";
-/// Clerk frontend API base URL; JWKS is derived below it.
+/// Clerk publishable key encoding the frontend API host (`pk_test_...` / `pk_live_...`).
+pub const ENV_CLERK_PUBLISHABLE_KEY: &str = "OCP_CLERK_PUBLISHABLE_KEY";
+/// Clerk frontend API base URL override; JWKS is derived below it.
 pub const ENV_CLERK_FRONTEND_API: &str = "OCP_CLERK_FRONTEND_API";
-/// Clerk backend API base URL.
+/// Clerk backend API base URL override.
 pub const ENV_CLERK_BACKEND_API: &str = "OCP_CLERK_BACKEND_API";
+/// Default Clerk backend API base URL.
+pub const DEFAULT_CLERK_BACKEND_API: &str = "https://api.clerk.com/v1";
 /// Clerk backend secret key.
 pub const ENV_CLERK_SECRET_KEY: &str = "OCP_CLERK_SECRET_KEY";
 /// Comma-separated emails receiving the bootstrap admin role.
 pub const ENV_BOOTSTRAP_ADMIN_EMAILS: &str = "OCP_BOOTSTRAP_ADMIN_EMAILS";
-/// Clerk-hosted sign-in URL linked from the local splash page.
+/// Clerk-hosted sign-in URL override linked from the local splash page.
 pub const ENV_CLERK_SIGN_IN_URL: &str = "OCP_CLERK_SIGN_IN_URL";
 /// Proxy user-agent prefix sent upstream.
 pub const ENV_USER_AGENT: &str = "OCP_USER_AGENT";
