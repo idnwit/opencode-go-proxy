@@ -86,6 +86,6 @@ Base URL: `https://opencode.ai/inference/go`
 
 ## Adapter hardening rules (amended after implementation)
 
-- Cleartext `http` upstream base URLs are accepted only for exact loopback IP literals; hostnames including `localhost` are rejected.
+- Upstream base URLs are structurally validated only: `http` and `https` are both accepted because transport security is the deployer's concern.
 - Catalog and usage meter response bodies are bounded reads (cap 4 MiB, `TBD:` tune against production catalog size); error bodies bounded at 16 KiB with a 5 s total read timeout.
 - Transport error classification for key failover: connect/timeout errors are network-class (cooldown-eligible); body/decode errors are response errors, not key failures.

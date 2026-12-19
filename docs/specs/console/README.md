@@ -12,3 +12,4 @@ The console service (`../core/06-account-service.md`) combines the server-render
 4. `04-usage-views.md` — what members and admins can see
 5. `05-teams.md` — teams, memberships, per-(member,team) grants, summed quota enforcement
 6. `06-key-pool.md` — admin key pool visibility and management
+7. `07-integration-guide.md` — the member-facing "How to use" page

@@ -1,0 +1,101 @@
+name: ocp-dev
+
+# Dev deployment: locally built release binaries + PostgreSQL.
+#
+#   1. cargo gc build --release --locked --bins   (at the repo root)
+#   2. cp .env.example .env.stage  — then edit secrets inside
+#      (.env.stage and any other .env* file is gitignored; .env.example is not)
+#   3. docker compose --env-file .env.stage up --build
+#
+# Console UI: https://<host>:8443 (Caddy TLS — required for Clerk session
+# cookies, which browsers refuse over plaintext http outside localhost),
+# plaintext debug http://<host>:8281, inference edge http://<host>:8280.
+# All ports bind all interfaces so other machines can reach the dev deployment.
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ocp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: ocp
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ocp -d ocp"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - internal
+
+  console:
+    build:
+      context: ..
+      dockerfile: dev-compose/Dockerfile
+      target: console
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      OCP_DATABASE_URL: postgres://ocp:${POSTGRES_PASSWORD}@db:5432/ocp
+      OCP_SERVICE_TOKEN_PROXY: ${OCP_SERVICE_TOKEN_PROXY:?set in .env}
+      OCP_UPSTREAM_KEYS: ${OCP_UPSTREAM_KEYS:-}
+      OCP_PUBLIC_BASE_URL: ${OCP_PUBLIC_BASE_URL:-http://127.0.0.1:8081}
+      OCP_EDGE_PUBLIC_URL: ${OCP_EDGE_PUBLIC_URL:-}
+      # Auth: dev auth for staging sign-in, or the Clerk variables below.
+      OCP_DEV_AUTH_EMAIL: ${OCP_DEV_AUTH_EMAIL:-}
+      OCP_BOOTSTRAP_ADMIN_EMAILS: ${OCP_BOOTSTRAP_ADMIN_EMAILS:-}
+      OCP_CLERK_PUBLISHABLE_KEY: ${OCP_CLERK_PUBLISHABLE_KEY:-}
+      OCP_CLERK_SECRET_KEY: ${OCP_CLERK_SECRET_KEY:-}
+    ports:
+      - "${OCP_CONSOLE_PORT:-8281}:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8081/sign-in -o /dev/null"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks:
+      - internal
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      console:
+        condition: service_healthy
+    environment:
+      OCP_LAN_HOST: ${OCP_LAN_HOST:?set in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    ports:
+      - "${OCP_HTTPS_PORT:-8443}:8443"
+    networks:
+      - internal
+
+  proxy:
+    build:
+      context: ..
+      dockerfile: dev-compose/Dockerfile
+      target: proxy
+    restart: unless-stopped
+    depends_on:
+      console:
+        condition: service_healthy
+    environment:
+      OCP_CONSOLE_SERVICE_URL: http://console:8081
+      OCP_SERVICE_TOKEN_PROXY: ${OCP_SERVICE_TOKEN_PROXY}
+    ports:
+      - "${OCP_EDGE_PORT:-8280}:8080"
+    networks:
+      - internal
+
+volumes:
+  pgdata:
+  caddy_data:
+
+networks:
+  internal:

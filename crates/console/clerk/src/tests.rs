@@ -379,14 +379,17 @@ fn config_refuses_invalid_input() {
         ClerkSecret::new("sk".to_owned()),
         vec!["a@b.c".to_owned()],
     );
-    assert!(plaintext.is_err(), "case=non-loopback http refused");
+    assert!(
+        plaintext.is_ok(),
+        "case=http accepted; transport is deployer concern"
+    );
     let loopback = ClerkConfig::new(
         "http://127.0.0.1:8080".to_owned(),
         "http://localhost:9090".to_owned(),
         ClerkSecret::new("sk".to_owned()),
         vec!["a@b.c".to_owned()],
     );
-    assert!(loopback.is_ok(), "case=loopback http allowed for fixtures");
+    assert!(loopback.is_ok(), "case=loopback http allowed");
 }
 
 fn sign_raw_jwt<T: Serialize>(header_json: &str, payload: &T) -> String {

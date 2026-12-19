@@ -36,6 +36,7 @@ pub struct WebConfig {
     clerk_frontend_api: String,
     sign_in_url: String,
     dev_auth: bool,
+    edge_public_url: Option<String>,
 }
 
 impl WebConfig {
@@ -53,6 +54,7 @@ impl WebConfig {
             clerk_frontend_api: String::new(),
             sign_in_url: "/sign-in".to_owned(),
             dev_auth: false,
+            edge_public_url: None,
         })
     }
 
@@ -60,6 +62,14 @@ impl WebConfig {
     pub fn with_clerk(mut self, frontend_api: &str, sign_in_url: &str) -> Self {
         self.clerk_frontend_api = frontend_api.trim_end_matches('/').to_owned();
         self.sign_in_url = sign_in_url.to_owned();
+        self
+    }
+
+    /// Sets the display-only proxy edge URL rendered on the integration
+    /// guide page (`docs/specs/console/07-integration-guide.md` rule 4).
+    /// It influences no routing or auth behavior.
+    pub fn with_edge_public_url(mut self, url: &str) -> Self {
+        self.edge_public_url = Some(url.trim_end_matches('/').to_owned());
         self
     }
 
@@ -92,6 +102,10 @@ impl WebConfig {
     /// Returns the Clerk-hosted sign-in URL.
     pub fn sign_in_url(&self) -> &str {
         &self.sign_in_url
+    }
+    /// Returns the display-only proxy edge URL for the integration guide.
+    pub fn edge_public_url(&self) -> Option<&str> {
+        self.edge_public_url.as_deref()
     }
 }
 

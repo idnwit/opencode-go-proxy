@@ -124,6 +124,7 @@ impl AppConfig {
         let base_web = WebConfig::new(console_bind, public_base)
             .map_err(|_| AppError::Config("invalid console configuration"))?;
         let (console_web, auth) = parse_console_auth(&vars, base_web)?;
+        let console_web = apply_edge_public_url(&vars, console_web)?;
         let upstream = OpenCodeGoConfig::new(upstream_base, user_agent)
             .map_err(|_| AppError::Config("invalid upstream configuration"))?;
         Ok(Self {
@@ -383,12 +384,33 @@ pub(crate) fn copy_web_config(source: &WebConfig) -> Result<WebConfig, AppError>
     .map_err(|_| AppError::Config("invalid console configuration"))
     .map(|config| {
         let config = config.with_clerk(source.clerk_frontend_api(), source.sign_in_url());
+        let config = match source.edge_public_url() {
+            Some(url) => config.with_edge_public_url(url),
+            None => config,
+        };
         if source.dev_auth() {
             config.with_dev_auth()
         } else {
             config
         }
     })
+}
+
+/// Applies the optional display-only edge URL to the console web config
+/// (`docs/specs/console/07-integration-guide.md` rule 5). Present but
+/// malformed values are config errors; absent means the guide renders its
+/// placeholder.
+pub(crate) fn apply_edge_public_url(
+    vars: &HashMap<String, String>,
+    web: WebConfig,
+) -> Result<WebConfig, AppError> {
+    let Some(url) = trimmed_optional(vars, ENV_EDGE_PUBLIC_URL) else {
+        return Ok(web);
+    };
+    if !crate::validate::valid_public_url(&url) {
+        return Err(AppError::Config("invalid edge public url"));
+    }
+    Ok(web.with_edge_public_url(&url))
 }
 
 pub(crate) fn copy_dev_config(source: &DevAuthConfig) -> Result<DevAuthConfig, AppError> {

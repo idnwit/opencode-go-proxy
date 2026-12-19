@@ -107,17 +107,13 @@ impl ClerkConfig {
     }
 }
 
-/// Clerk API base URLs require HTTPS outside loopback, matching the
-/// composition root's service-URL rule: plaintext Clerk traffic is only
-/// acceptable against in-process test fixtures on loopback.
+/// Clerk API base URLs are structurally validated only: transport security
+/// is the deployer's concern, not config enforcement.
 fn valid_clerk_url(url: &str) -> bool {
     let rest = if let Some(rest) = url.strip_prefix("https://") {
         rest
     } else if let Some(rest) = url.strip_prefix("http://") {
-        let Some(host) = host_part(rest) else {
-            return false;
-        };
-        return loopback_host(host);
+        rest
     } else {
         return false;
     };
@@ -137,13 +133,6 @@ fn host_part(authority_and_path: &str) -> Option<&str> {
     }
     let host = authority.split(':').next()?;
     if host.is_empty() { None } else { Some(host) }
-}
-
-fn loopback_host(host: &str) -> bool {
-    host == "localhost"
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|address| address.is_loopback())
 }
 
 /// Clerk configuration failures.

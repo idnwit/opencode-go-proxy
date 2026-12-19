@@ -8,6 +8,8 @@ pub const ENV_CONSOLE_BIND: &str = "OCP_CONSOLE_BIND";
 pub const ENV_CONSOLE_SERVICE_URL: &str = "OCP_CONSOLE_SERVICE_URL";
 /// Public console origin used in Clerk redirect URLs.
 pub const ENV_PUBLIC_BASE_URL: &str = "OCP_PUBLIC_BASE_URL";
+/// Display-only proxy edge URL rendered on the integration guide page.
+pub const ENV_EDGE_PUBLIC_URL: &str = "OCP_EDGE_PUBLIC_URL";
 /// Full opencode-go service base URL.
 pub const ENV_UPSTREAM_BASE_URL: &str = "OCP_UPSTREAM_BASE_URL";
 /// Comma-separated opencode-go upstream key material.

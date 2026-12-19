@@ -1,7 +1,5 @@
 //! Pure configuration-shape validation helpers.
 
-use std::net::IpAddr;
-
 use url::Url;
 
 pub(crate) fn valid_bind(value: &str) -> bool {
@@ -19,47 +17,33 @@ pub(crate) fn valid_upstream_key(secret: &str) -> bool {
     })
 }
 
-/// The public console origin enters Clerk handshake redirect URLs, so it
-/// follows the same transport rule as service URLs: HTTPS everywhere except
-/// loopback development and test fixtures.
+/// The public console origin enters Clerk handshake redirect URLs.
+/// Validation is structural only: transport security is the deployer's
+/// concern (TLS termination, private networks), not config enforcement.
 pub(crate) fn valid_public_url(value: &str) -> bool {
-    let Some(url) = parse_clean_http_url(value) else {
-        return false;
-    };
-    if url.scheme() == "https" {
-        return true;
-    }
-    url.host_str().is_some_and(loopback_host)
+    parse_clean_http_url(value).is_some()
 }
 
 /// Clerk-hosted sign-in URLs may carry redirect query parameters, unlike API
-/// base URLs. They still require HTTPS outside loopback test fixtures.
+/// base URLs. Validation is structural only: transport security is the
+/// deployer's concern, not config enforcement.
 pub(crate) fn valid_sign_in_url(value: &str) -> bool {
     let url = Url::parse(value).ok();
     let Some(url) = url else {
         return false;
     };
-    if !matches!(url.scheme(), "http" | "https")
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.fragment().is_some()
-    {
-        return false;
-    }
-    url.scheme() == "https" || url.host_str().is_some_and(loopback_host)
+    matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
 }
 
-/// Service URLs are HTTPS except on loopback, where in-process fake upstreams
-/// and Clerk fixtures are allowed by downstream adapter contracts.
+/// Service URLs are structurally validated only: transport security is the
+/// deployer's concern (TLS termination, private networks), not config
+/// enforcement.
 pub(crate) fn valid_service_url(value: &str) -> bool {
-    let Some(url) = parse_clean_http_url(value) else {
-        return false;
-    };
-    if url.scheme() == "https" {
-        return true;
-    }
-    url.host_str().is_some_and(loopback_host)
+    parse_clean_http_url(value).is_some()
 }
 
 fn parse_clean_http_url(value: &str) -> Option<Url> {
@@ -74,11 +58,4 @@ fn parse_clean_http_url(value: &str) -> Option<Url> {
         return None;
     }
     Some(url)
-}
-
-fn loopback_host(host: &str) -> bool {
-    host == "localhost"
-        || host
-            .parse::<IpAddr>()
-            .is_ok_and(|address| address.is_loopback())
 }

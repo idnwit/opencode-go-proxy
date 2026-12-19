@@ -431,6 +431,7 @@ fn member_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
             post(handlers::disable_token_trace::<B>),
         )
         .route("/requests", get(handlers::requests_page::<B>))
+        .route("/how-to-use", get(handlers::how_to_use_page::<B>))
         .route("/requests/{id}", get(handlers::request_drawer::<B>))
         .route("/admin/usage", get(handlers::admin_usage::<B>))
         .route("/sign-in", get(handlers::sign_in_page::<B>))
