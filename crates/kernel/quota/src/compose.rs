@@ -26,7 +26,10 @@ impl VirtualQuota {
 
     /// Creates a virtual quota from composed dimension entries plus the exact
     /// number of allocation sources that fed the composition.
-    pub fn from_parts(dimensions: BTreeMap<Dimension, QuotaBound>, source_count: usize) -> Self {
+    pub(crate) fn from_parts(
+        dimensions: BTreeMap<Dimension, QuotaBound>,
+        source_count: usize,
+    ) -> Self {
         Self {
             dimensions,
             source_count,

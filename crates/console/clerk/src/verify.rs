@@ -20,8 +20,6 @@ pub struct Claims {
     pub sid: String,
     /// Expiry in unix seconds.
     pub exp: Option<u64>,
-    /// Not-before in unix seconds.
-    pub nbf: Option<u64>,
     /// Issuer: the Clerk frontend API origin.
     pub iss: Option<String>,
     /// Primary email when surfaced by the session token template.
@@ -51,20 +49,7 @@ pub(crate) async fn verify_token(
     token: &str,
     config: &ClerkConfig,
 ) -> Result<VerifyOutcome, ocp_console_usecases::ConsoleError> {
-    let header = match jsonwebtoken::decode_header(token) {
-        Ok(header) => header,
-        Err(_) => return Ok(VerifyOutcome::Invalid),
-    };
-    if header.alg != Algorithm::RS256 {
-        return Ok(VerifyOutcome::Invalid);
-    }
-    let Some(kid) = header.kid else {
-        return Ok(VerifyOutcome::Invalid);
-    };
-    let Some(jwk) = cache.key_for(&kid).await else {
-        return Ok(VerifyOutcome::Invalid);
-    };
-    let Ok(key) = DecodingKey::from_rsa_components(&jwk.n, &jwk.e) else {
+    let Some(key) = decoding_key_for(cache, token).await else {
         return Ok(VerifyOutcome::Invalid);
     };
     let mut validation = Validation::new(Algorithm::RS256);
@@ -72,31 +57,49 @@ pub(crate) async fn verify_token(
     validation.validate_exp = true;
     validation.validate_nbf = true;
     validation.required_spec_claims = std::collections::HashSet::new();
-    let result = jsonwebtoken::decode::<Claims>(token, &key, &validation);
-    match result {
-        Ok(data) => {
-            let claims = data.claims;
-            if !required_claims_valid(&claims, config) {
-                return Ok(VerifyOutcome::Invalid);
-            }
-            let Some(identity) =
-                crate::identity_from_claims(&claims, config.bootstrap_admin_emails())
-            else {
-                return Ok(VerifyOutcome::Invalid);
-            };
-            Ok(VerifyOutcome::Valid(identity))
-        }
-        Err(error) => {
-            use jsonwebtoken::errors::ErrorKind;
-            if matches!(
-                error.kind(),
-                ErrorKind::ExpiredSignature | ErrorKind::ImmatureSignature
-            ) {
-                Ok(VerifyOutcome::Expired)
-            } else {
-                Ok(VerifyOutcome::Invalid)
-            }
-        }
+    match jsonwebtoken::decode::<Claims>(token, &key, &validation) {
+        Ok(data) => Ok(valid_claims_outcome(data.claims, config)),
+        Err(error) => Ok(decode_error_outcome(&error)),
+    }
+}
+
+/// Resolves the RS256 decoding key for one token's `kid` header claim.
+///
+/// Unknown key ids trigger a cache refetch inside [`JwksCache::key_for`],
+/// implementing key rotation. Any header-shape or key-material failure
+/// yields `None`, which the caller treats as an invalid token.
+async fn decoding_key_for(cache: &JwksCache, token: &str) -> Option<DecodingKey> {
+    let header = jsonwebtoken::decode_header(token).ok()?;
+    if header.alg != Algorithm::RS256 {
+        return None;
+    }
+    let jwk = cache.key_for(&header.kid?).await?;
+    DecodingKey::from_rsa_components(&jwk.n, &jwk.e).ok()
+}
+
+/// Maps verified claims onto the outcome: invalid when required claims or
+/// identity resolution fail, valid with the console identity otherwise.
+fn valid_claims_outcome(claims: Claims, config: &ClerkConfig) -> VerifyOutcome {
+    if !required_claims_valid(&claims, config) {
+        return VerifyOutcome::Invalid;
+    }
+    match crate::identity_from_claims(&claims, config.bootstrap_admin_emails()) {
+        Some(identity) => VerifyOutcome::Valid(identity),
+        None => VerifyOutcome::Invalid,
+    }
+}
+
+/// Classifies a decode failure: expiry-window failures are `Expired` so the
+/// handshake logic can refresh, everything else is `Invalid`.
+fn decode_error_outcome(error: &jsonwebtoken::errors::Error) -> VerifyOutcome {
+    use jsonwebtoken::errors::ErrorKind;
+    if matches!(
+        error.kind(),
+        ErrorKind::ExpiredSignature | ErrorKind::ImmatureSignature
+    ) {
+        VerifyOutcome::Expired
+    } else {
+        VerifyOutcome::Invalid
     }
 }
 

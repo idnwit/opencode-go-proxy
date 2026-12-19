@@ -11,10 +11,12 @@ use ocp_pipeline_core::ProtocolFamily;
 
 mod keypool;
 mod ops;
+mod time;
 mod timeseries;
 
 pub use keypool::{KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
 pub use ops::{OpsCheckpoint, OpsCheckpointStore};
+pub use time::utc_day_key;
 pub use timeseries::TimeSeriesStore;
 
 /// Default upstream provider id used when a record or delta omits one.

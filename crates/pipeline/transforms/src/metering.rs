@@ -59,11 +59,6 @@ impl EgressMetering {
         self.request_model = Some(model.into());
     }
 
-    /// Returns the request model when one was supplied.
-    pub fn request_model(&self) -> Option<&str> {
-        self.request_model.as_deref()
-    }
-
     /// Returns whether terminal usage has already been observed in this stream.
     pub fn seen_terminal_usage(&self) -> bool {
         self.seen_terminal_usage

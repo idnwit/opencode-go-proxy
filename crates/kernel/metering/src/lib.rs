@@ -79,15 +79,15 @@ impl RequestTiming {
     }
 
     /// Returns request start as a UTC Unix timestamp in milliseconds.
-    pub fn started_at_unix_ms(&self) -> u64 {
+    pub(crate) fn started_at_unix_ms(&self) -> u64 {
         self.started_at_unix_ms
     }
     /// Returns first-byte latency when observed.
-    pub fn first_byte_ms(&self) -> Option<u64> {
+    pub(crate) fn first_byte_ms(&self) -> Option<u64> {
         self.first_byte_ms
     }
     /// Returns total latency.
-    pub fn total_ms(&self) -> u64 {
+    pub(crate) fn total_ms(&self) -> u64 {
         self.total_ms
     }
 }
@@ -116,12 +116,6 @@ impl Attribution {
             session_id,
             provider: "opencode-go".to_owned(),
         }
-    }
-
-    /// Sets the upstream provider identifier.
-    pub fn with_provider(mut self, provider: impl Into<String>) -> Self {
-        self.provider = provider.into();
-        self
     }
 
     /// Returns the internal member id.
@@ -212,12 +206,6 @@ impl UsageRecord {
             first_byte_ms,
             total_ms,
         }
-    }
-
-    /// Sets the upstream provider identifier on the record attribution.
-    pub fn with_provider(mut self, provider: impl Into<String>) -> Self {
-        self.attribution = self.attribution.with_provider(provider);
-        self
     }
 
     /// Returns the record id.

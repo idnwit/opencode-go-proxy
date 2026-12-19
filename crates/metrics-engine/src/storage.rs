@@ -172,6 +172,9 @@ pub fn fold_ingest_points(
 mod tests {
     use super::*;
     use crate::types::{Label, LabelSet, MetricName};
+    use std::sync::Arc;
+    use std::sync::Mutex;
+    use std::task::{Wake, Waker};
 
     fn series(metric: &str) -> SeriesKey {
         SeriesKey::new(
@@ -206,5 +209,179 @@ mod tests {
         assert_eq!(folded[0].2, SampleValue::Counter(10));
         assert_eq!(folded[1].1, 240);
         assert_eq!(folded[1].2, SampleValue::Counter(1));
+    }
+
+    // The `MetricsStorage` seam is the forward-looking persistence boundary
+    // for the engine; this fake proves the contract is implementable and
+    // every method is callable with the declared signatures.
+    struct Noop;
+
+    impl Wake for Noop {
+        fn wake(self: Arc<Self>) {}
+    }
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        let waker = Waker::from(Arc::new(Noop));
+        let mut context = std::task::Context::from_waker(&waker);
+        let mut future = std::pin::pin!(future);
+        loop {
+            if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut context) {
+                return output;
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeStorage {
+        calls: Mutex<Vec<String>>,
+        samples: Mutex<Vec<StoredSample>>,
+        series: Mutex<Vec<StoredSeries>>,
+    }
+
+    impl MetricsStorage for FakeStorage {
+        type Error = crate::types::TimeseriesError;
+
+        async fn batch_applied(&self, batch_id: &str) -> Result<bool, Self::Error> {
+            self.calls
+                .lock()
+                .expect("lock")
+                .push(format!("batch_applied:{batch_id}"));
+            Ok(false)
+        }
+
+        async fn record_batch(
+            &self,
+            batch_id: &str,
+            _now_unix_s: u64,
+            point_count: u64,
+        ) -> Result<(), Self::Error> {
+            self.calls
+                .lock()
+                .expect("lock")
+                .push(format!("record_batch:{batch_id}:{point_count}"));
+            Ok(())
+        }
+
+        async fn prune_batches(&self, cutoff_unix_s: u64) -> Result<u64, Self::Error> {
+            self.calls
+                .lock()
+                .expect("lock")
+                .push(format!("prune_batches:{cutoff_unix_s}"));
+            Ok(0)
+        }
+
+        async fn upsert_series(&self, series_id: &str, key: &SeriesKey) -> Result<(), Self::Error> {
+            self.series.lock().expect("lock").push(StoredSeries {
+                series_id: series_id.to_owned(),
+                key: key.clone(),
+            });
+            Ok(())
+        }
+
+        async fn scan_series(&self, metric: &MetricName) -> Result<Vec<StoredSeries>, Self::Error> {
+            let metric = metric.as_str().to_owned();
+            Ok(self
+                .series
+                .lock()
+                .expect("lock")
+                .iter()
+                .filter(|row| row.key.metric().as_str() == metric)
+                .cloned()
+                .collect())
+        }
+
+        async fn merge_upsert_sample(
+            &self,
+            _resolution: Resolution,
+            bucket_unix_s: u64,
+            series_id: &str,
+            value: &SampleValue,
+        ) -> Result<(), Self::Error> {
+            self.samples.lock().expect("lock").push(StoredSample {
+                series_id: series_id.to_owned(),
+                bucket_unix_s,
+                value: value.clone(),
+            });
+            Ok(())
+        }
+
+        async fn read_samples_before(
+            &self,
+            _resolution: Resolution,
+            cutoff_unix_s: u64,
+        ) -> Result<Vec<StoredSample>, Self::Error> {
+            Ok(self
+                .samples
+                .lock()
+                .expect("lock")
+                .iter()
+                .filter(|row| row.bucket_unix_s < cutoff_unix_s)
+                .cloned()
+                .collect())
+        }
+
+        async fn scan_samples(
+            &self,
+            _resolution: Resolution,
+            from_unix_s: u64,
+            to_unix_s: u64,
+        ) -> Result<Vec<StoredSample>, Self::Error> {
+            Ok(self
+                .samples
+                .lock()
+                .expect("lock")
+                .iter()
+                .filter(|row| row.bucket_unix_s >= from_unix_s && row.bucket_unix_s < to_unix_s)
+                .cloned()
+                .collect())
+        }
+
+        async fn delete_sample(
+            &self,
+            _resolution: Resolution,
+            bucket_unix_s: u64,
+            series_id: &str,
+        ) -> Result<(), Self::Error> {
+            self.calls
+                .lock()
+                .expect("lock")
+                .push(format!("delete_sample:{bucket_unix_s}:{series_id}"));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn metrics_storage_contract_is_implementable_and_callable() {
+        let storage = FakeStorage::default();
+        let key = series("ocp_requests_total");
+
+        assert_eq!(block_on(storage.batch_applied("b1")), Ok(false));
+        block_on(storage.record_batch("b1", 1_700_000_000, 3)).expect("record");
+        assert_eq!(block_on(storage.prune_batches(1_700_000_000)), Ok(0));
+        block_on(storage.upsert_series("sid-1", &key)).expect("upsert");
+        let cataloged = block_on(storage.scan_series(key.metric())).expect("scan");
+        assert_eq!(cataloged.len(), 1);
+        assert_eq!(cataloged[0].series_id, "sid-1");
+        assert_eq!(cataloged[0].key, key);
+
+        block_on(storage.merge_upsert_sample(
+            Resolution::Minute,
+            120,
+            "sid-1",
+            &SampleValue::Counter(5),
+        ))
+        .expect("merge");
+        let due = block_on(storage.read_samples_before(Resolution::Minute, 180)).expect("due");
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].bucket_unix_s, 120);
+        let windowed =
+            block_on(storage.scan_samples(Resolution::Minute, 60, 180)).expect("windowed");
+        assert_eq!(windowed.len(), 1);
+        block_on(storage.delete_sample(Resolution::Minute, 120, "sid-1")).expect("delete");
+
+        let calls = storage.calls.lock().expect("lock");
+        assert!(calls.iter().any(|c| c == "batch_applied:b1"));
+        assert!(calls.iter().any(|c| c == "record_batch:b1:3"));
+        assert!(calls.iter().any(|c| c == "delete_sample:120:sid-1"));
     }
 }

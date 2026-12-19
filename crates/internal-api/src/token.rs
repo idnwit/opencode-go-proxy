@@ -8,7 +8,7 @@
 //! bodies, or metrics labels.
 
 /// Minimum service-token length in characters per the inter-service spec.
-pub const MIN_SERVICE_TOKEN_LEN: usize = 32;
+pub(crate) const MIN_SERVICE_TOKEN_LEN: usize = 32;
 
 /// A configured inter-service bearer token.
 ///
@@ -27,7 +27,7 @@ pub enum ServiceTokenError {
 
 impl ServiceTokenError {
     /// Returns the stable error code used at boundaries.
-    pub fn code(&self) -> &'static str {
+    pub(crate) fn code(&self) -> &'static str {
         match self {
             Self::TooShort => "service_token_too_short",
         }
@@ -59,7 +59,7 @@ impl ServiceToken {
     }
 
     /// Returns the token bytes for constant-time comparison only.
-    pub fn as_bytes(&self) -> &[u8] {
+    pub(crate) fn as_bytes(&self) -> &[u8] {
         self.value.as_bytes()
     }
 
@@ -80,7 +80,7 @@ impl std::fmt::Debug for ServiceToken {
 /// Lengths leak deliberately — the token shape is not secret — but the
 /// comparison never short-circuits on content, so timing does not reveal
 /// the matching prefix length.
-pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }

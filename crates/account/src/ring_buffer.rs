@@ -80,7 +80,7 @@ impl RequestRingBuffer {
     }
 
     /// Creates an empty ring buffer with an explicit capacity.
-    pub fn with_capacity(capacity: usize) -> Self {
+    pub(crate) fn with_capacity(capacity: usize) -> Self {
         Self {
             capacity,
             entries: Mutex::new(VecDeque::with_capacity(capacity.min(RING_BUFFER_CAPACITY))),
@@ -88,7 +88,7 @@ impl RequestRingBuffer {
     }
 
     /// Pushes one entry, evicting the oldest entry if the buffer is at capacity.
-    pub fn push(&self, entry: LiveRequestEntry) {
+    pub(crate) fn push(&self, entry: LiveRequestEntry) {
         if self.capacity == 0 {
             return;
         }

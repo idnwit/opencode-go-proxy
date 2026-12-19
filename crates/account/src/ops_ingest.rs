@@ -159,6 +159,23 @@ fn counter_delta(reported: u64, previous: u64, same_boot: bool, key_id: &str, wh
     reported
 }
 
+/// Resolves one prior cumulative count for a counter identity; absent
+/// checkpoint data means zero.
+fn prior_count(prior: Option<&KeyOpsWire>, select: impl Fn(&KeyOpsWire) -> Option<u64>) -> u64 {
+    prior.and_then(select).unwrap_or(0)
+}
+
+/// Resolves prior cumulative bucket counts of one model's histogram.
+fn prior_histogram_counts<'a>(
+    prior: Option<&'a [ocp_internal_api::OpsHistogramWire]>,
+    model: &str,
+) -> Option<&'a [u64]> {
+    prior?
+        .iter()
+        .find(|entry| entry.model() == model)
+        .map(|entry| entry.counts())
+}
+
 /// Emits every ops counter and histogram delta of one key.
 #[allow(clippy::too_many_arguments)]
 fn emit_key_deltas(
@@ -173,14 +190,12 @@ fn emit_key_deltas(
     let key_id = key_ops.key_id();
     let provider = DEFAULT_PROVIDER;
     for served in key_ops.served() {
-        let previous = prior
-            .as_ref()
-            .and_then(|wire| {
-                wire.served().iter().find(|entry| {
-                    entry.model() == served.model() && entry.status() == served.status()
-                })
-            })
-            .map_or(0, |entry| entry.count());
+        let previous = prior_count(prior.as_ref(), |wire| {
+            wire.served()
+                .iter()
+                .find(|entry| entry.model() == served.model() && entry.status() == served.status())
+                .map(|entry| entry.count())
+        });
         push_counter_point(
             out,
             "ocp_upstream_requests_total",
@@ -196,14 +211,12 @@ fn emit_key_deltas(
     }
 
     for error in key_ops.errors() {
-        let previous = prior
-            .as_ref()
-            .and_then(|wire| {
-                wire.errors()
-                    .iter()
-                    .find(|entry| entry.class() == error.class())
-            })
-            .map_or(0, |entry| entry.count());
+        let previous = prior_count(prior.as_ref(), |wire| {
+            wire.errors()
+                .iter()
+                .find(|entry| entry.class() == error.class())
+                .map(|entry| entry.count())
+        });
         push_counter_point(
             out,
             "ocp_upstream_errors_total",
@@ -218,14 +231,12 @@ fn emit_key_deltas(
     }
 
     for model_error in key_ops.errors_5xx_by_model() {
-        let previous = prior
-            .as_ref()
-            .and_then(|wire| {
-                wire.errors_5xx_by_model()
-                    .iter()
-                    .find(|entry| entry.model() == model_error.model())
-            })
-            .map_or(0, |entry| entry.count());
+        let previous = prior_count(prior.as_ref(), |wire| {
+            wire.errors_5xx_by_model()
+                .iter()
+                .find(|entry| entry.model() == model_error.model())
+                .map(|entry| entry.count())
+        });
         push_counter_point(
             out,
             "ocp_upstream_5xx_errors_total",
@@ -246,14 +257,12 @@ fn emit_key_deltas(
     }
 
     for failover in key_ops.failovers() {
-        let previous = prior
-            .as_ref()
-            .and_then(|wire| {
-                wire.failovers()
-                    .iter()
-                    .find(|entry| entry.reason() == failover.reason())
-            })
-            .map_or(0, |entry| entry.count());
+        let previous = prior_count(prior.as_ref(), |wire| {
+            wire.failovers()
+                .iter()
+                .find(|entry| entry.reason() == failover.reason())
+                .map(|entry| entry.count())
+        });
         push_counter_point(
             out,
             "ocp_failover_events_total",
@@ -283,13 +292,7 @@ fn emit_key_deltas(
         ),
     ] {
         for histogram in reported {
-            let previous = prior_histograms
-                .and_then(|entries| {
-                    entries
-                        .iter()
-                        .find(|entry| entry.model() == histogram.model())
-                })
-                .map(|entry| entry.counts());
+            let previous = prior_histogram_counts(prior_histograms, histogram.model());
             emit_histogram_delta(
                 out,
                 metric,

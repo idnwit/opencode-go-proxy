@@ -284,11 +284,6 @@ impl ErrorEnvelope {
             error: ErrorBody::from_error(error),
         }
     }
-
-    /// Returns the nested error body.
-    pub fn error(&self) -> &ErrorBody {
-        &self.error
-    }
 }
 
 /// The stable wire type string of one proxy error code.
@@ -305,7 +300,7 @@ fn error_kind_name(code: ErrorCode) -> &'static str {
 
 /// Nested upstream-shaped error body.
 #[derive(Serialize)]
-pub struct ErrorBody {
+pub(crate) struct ErrorBody {
     #[serde(rename = "type")]
     kind: String,
     message: String,
@@ -313,20 +308,11 @@ pub struct ErrorBody {
 
 impl ErrorBody {
     /// Builds one error body from a proxy error.
-    pub fn from_error(error: &ProxyError) -> Self {
+    pub(crate) fn from_error(error: &ProxyError) -> Self {
         Self {
             kind: error_kind_name(error.code()).to_owned(),
             message: error.message().to_owned(),
         }
-    }
-
-    /// Returns the stable wire type string.
-    pub fn kind(&self) -> &str {
-        &self.kind
-    }
-    /// Returns the client-safe message.
-    pub fn message(&self) -> &str {
-        &self.message
     }
 }
 

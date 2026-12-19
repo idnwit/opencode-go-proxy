@@ -4,12 +4,12 @@ use ocp_kernel_accounts::{DownstreamKeyId, UserId};
 use ocp_kernel_keypool::{KeyId, SessionId};
 use ocp_kernel_metering::{Attribution, MicroUsd, UsageRecord, UsageRecordId};
 use ocp_storage_contract::{
-    StorageError, UsageAggregate, UsageQuery, UsageRollupDelta, UsageStore,
+    StorageError, UsageAggregate, UsageQuery, UsageRollupDelta, UsageStore, utc_day_key,
 };
 
 use crate::{
     SqlStorage,
-    aggregate::{aggregate, utc_day_key},
+    aggregate::aggregate,
     codec,
     error::map_error,
     models::{UsageRollupBatchRow, UsageRollupRow, UsageRow},

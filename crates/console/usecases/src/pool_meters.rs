@@ -20,13 +20,13 @@ pub(crate) struct CachedUsage {
 /// successful entry, because rule 4 makes meters "the latest successful
 /// upstream poll" — never a fabricated zero.
 #[derive(Default)]
-pub struct MeterCache {
+pub(crate) struct MeterCache {
     entries: RwLock<HashMap<KeyId, CachedUsage>>,
 }
 
 impl MeterCache {
     /// Creates an empty cache.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 

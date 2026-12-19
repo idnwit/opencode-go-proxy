@@ -222,26 +222,7 @@ fn tokenize_xml(input: &str) -> Vec<XmlToken> {
     let mut rest = input;
     while !rest.is_empty() {
         if rest.starts_with('<') {
-            let end = if rest.starts_with("<!--") {
-                rest.find("-->").map(|i| i + 3).unwrap_or(rest.len())
-            } else if rest.starts_with("<![CDATA[") {
-                rest.find("]]>").map(|i| i + 3).unwrap_or(rest.len())
-            } else {
-                let mut quote: Option<char> = None;
-                let mut found = rest.len();
-                for (idx, ch) in rest.char_indices().skip(1) {
-                    match quote {
-                        Some(q) if ch == q => quote = None,
-                        None if ch == '"' || ch == '\'' => quote = Some(ch),
-                        None if ch == '>' => {
-                            found = idx + 1;
-                            break;
-                        }
-                        _ => {}
-                    }
-                }
-                found
-            };
+            let end = xml_tag_end(rest);
             tokens.push(XmlToken::Tag(rest[..end].to_owned()));
             rest = &rest[end..];
         } else {
@@ -254,6 +235,32 @@ fn tokenize_xml(input: &str) -> Vec<XmlToken> {
         }
     }
     tokens
+}
+
+/// Returns the end index of the tag starting at `rest[0] == '<'`, honoring
+/// comment and CDATA terminators and quoted attribute values.
+fn xml_tag_end(rest: &str) -> usize {
+    if rest.starts_with("<!--") {
+        return rest.find("-->").map(|i| i + 3).unwrap_or(rest.len());
+    }
+    if rest.starts_with("<![CDATA[") {
+        return rest.find("]]>").map(|i| i + 3).unwrap_or(rest.len());
+    }
+    scan_tag_close(rest)
+}
+
+/// Scans a tag for its closing `>`, skipping quoted attribute values.
+fn scan_tag_close(rest: &str) -> usize {
+    let mut quote: Option<char> = None;
+    for (idx, ch) in rest.char_indices().skip(1) {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch == '>' => return idx + 1,
+            _ => {}
+        }
+    }
+    rest.len()
 }
 
 fn is_opening_xml_tag(tag: &str) -> bool {
@@ -269,26 +276,16 @@ fn format_xml(trimmed: &str) -> String {
     let mut indent: usize = 0;
     let mut i = 0;
     while i < tokens.len() {
-        if let (XmlToken::Tag(open), Some(XmlToken::Text(text)), Some(XmlToken::Tag(close))) =
-            (&tokens[i], tokens.get(i + 1), tokens.get(i + 2))
-            && is_opening_xml_tag(open)
-            && close.starts_with("</")
-        {
-            lines.push(format!("{}{open}{text}{close}", "  ".repeat(indent)));
+        if let Some(line) = inline_text_line(&tokens, i, indent) {
+            lines.push(line);
             i += 3;
             continue;
         }
         match &tokens[i] {
             XmlToken::Tag(tag) => {
-                if tag.starts_with("</") {
-                    indent = indent.saturating_sub(1);
-                    lines.push(format!("{}{tag}", "  ".repeat(indent)));
-                } else if tag.starts_with("<?") || tag.starts_with("<!") || tag.ends_with("/>") {
-                    lines.push(format!("{}{tag}", "  ".repeat(indent)));
-                } else {
-                    lines.push(format!("{}{tag}", "  ".repeat(indent)));
-                    indent += 1;
-                }
+                let (line, next_indent) = render_xml_tag_line(tag, indent);
+                lines.push(line);
+                indent = next_indent;
             }
             XmlToken::Text(text) => {
                 lines.push(format!("{}{text}", "  ".repeat(indent)));
@@ -297,6 +294,36 @@ fn format_xml(trimmed: &str) -> String {
         i += 1;
     }
     lines.join("\n")
+}
+
+/// Returns the collapsed `<open>text</close>` line when the token triplet at
+/// `i` is an opening tag, text node, and closing tag in sequence.
+fn inline_text_line(tokens: &[XmlToken], i: usize, indent: usize) -> Option<String> {
+    let (XmlToken::Tag(open), Some(XmlToken::Text(text)), Some(XmlToken::Tag(close))) =
+        (tokens.get(i)?, tokens.get(i + 1), tokens.get(i + 2))
+    else {
+        return None;
+    };
+    if !is_opening_xml_tag(open) || !close.starts_with("</") {
+        return None;
+    }
+    Some(format!("{}{open}{text}{close}", "  ".repeat(indent)))
+}
+
+/// Renders one tag line and returns the indent for the following line:
+/// closing tags dedent first, opening tags indent after, and self-contained
+/// tags (`<?...?>`, `<!...>`, `<.../>') keep the level.
+fn render_xml_tag_line(tag: &str, indent: usize) -> (String, usize) {
+    if tag.starts_with("</") {
+        let indent = indent.saturating_sub(1);
+        return (format!("{}{tag}", "  ".repeat(indent)), indent);
+    }
+    let line = format!("{}{tag}", "  ".repeat(indent));
+    if tag.starts_with("<?") || tag.starts_with("<!") || tag.ends_with("/>") {
+        (line, indent)
+    } else {
+        (line, indent + 1)
+    }
 }
 
 #[cfg(test)]

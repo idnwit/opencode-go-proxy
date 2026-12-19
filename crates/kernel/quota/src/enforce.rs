@@ -79,7 +79,7 @@ pub struct QuotaExhaustion {
 
 impl QuotaExhaustion {
     /// Creates an exhaustion fact.
-    pub fn new(dimension: Dimension, limit: u64, used: u64, resets_at_unix: u64) -> Self {
+    pub(crate) fn new(dimension: Dimension, limit: u64, used: u64, resets_at_unix: u64) -> Self {
         Self {
             dimension,
             limit,

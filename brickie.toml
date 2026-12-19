@@ -13,13 +13,6 @@ desc = "Decides key selection, usage meaning, quota, and membership without I/O"
 independent = true
 
 [[brick]]
-name = "metrics-engine"
-tags = ["kit"]
-path = "crates/metrics-engine"
-desc = "Pure time-series merge math, rolling retention ladder, compaction scheduling, and the metrics persistence boundary"
-independent = true
-
-[[brick]]
 name = "edge"
 tags = ["feature"]
 path = "crates/edge"
@@ -61,6 +54,32 @@ members = ["path:bins/console/"]
 tags = ["bin"]
 desc = "Boots the console service process and delegates to the application library"
 
+[[brick]]
+name = "metrics-engine"
+members = ["path:crates/metrics-engine/"]
+tags = ["kit"]
+desc = "Pure time-series merge math, rolling retention ladder, compaction scheduling, and the metrics persistence boundary"
+independent = true
+
+[[brick]]
+name = "account"
+members = ["path:crates/account/"]
+tags = ["feature"]
+desc = "Account service core: sync ingest, rollup dual-write, ops-metric deltas, live registries"
+
+[[brick]]
+name = "internal-api"
+members = ["path:crates/internal-api/"]
+tags = ["contract"]
+desc = "Wire contracts between console and proxy services: sync, report, ops, token payloads"
+independent = true
+
+[[brick]]
+name = "internal-client"
+members = ["path:crates/internal-client/"]
+tags = ["adapter"]
+desc = "HTTP client adapter for proxy-to-console service calls"
+
 [[rule]]
 from = "tag:feature"
 to = "storage"
@@ -90,6 +109,22 @@ reason = "Only the composition root selects concrete I/O adapters"
 from = "tag:bin"
 to = "tag:app"
 reason = "A binary only boots the application library"
+
+[[rule]]
+from = "account"
+to = "console"
+reason = "The account service composes console use cases in-process"
+
+[[rule]]
+from = "internal-client"
+to = "edge"
+reason = "The service client reuses edge wire contracts and forward-validation logic"
+
+[[rule]]
+from = "internal-client"
+to = "storage"
+scope = "test"
+reason = "Client tests exercise the in-memory adapter"
 
 [[link]]
 from = "edge"
@@ -135,12 +170,6 @@ reason = "The composition root constructs the inference forwarding service"
 
 [[link]]
 from = "app"
-to = "console/web"
-kinds = ["uses"]
-reason = "The composition root serves the web console"
-
-[[link]]
-from = "app"
 to = "console/clerk"
 kinds = ["uses"]
 reason = "The composition root selects Clerk for console identity"
@@ -159,21 +188,9 @@ reason = "The console-service binary selects the durable SQL storage adapter"
 
 [[link]]
 from = "app"
-to = "storage/contract"
-kinds = ["uses"]
-reason = "The composition root passes storage through port types"
-
-[[link]]
-from = "app"
 to = "upstream/opencode-go"
 kinds = ["uses"]
 reason = "The composition root selects the opencode-go upstream adapter"
-
-[[link]]
-from = "app"
-to = "upstream/contract"
-kinds = ["uses"]
-reason = "The composition root passes upstream clients through port types"
 
 [[link]]
 from = "proxy"
@@ -186,6 +203,107 @@ from = "console-bin"
 to = "app"
 kinds = ["uses"]
 reason = "The console binary boots the application library"
+
+[[link]]
+from = "app"
+to = "storage/contract"
+kinds = ["uses", "implements"]
+reason = "The composition root passes storage through port types and delegates the shared storage implementation"
+
+[[link]]
+from = "app"
+to = "upstream/contract"
+kinds = ["uses", "implements"]
+reason = "The composition root passes upstream clients through port types and delegates the shared upstream implementation"
+
+[[link]]
+from = "app"
+to = "console/web"
+kinds = ["uses", "implements"]
+reason = "The composition root serves the web console and implements its operations port"
+
+[[link]]
+from = "app"
+to = "console/usecases"
+kinds = ["uses", "implements"]
+reason = "The composition root drives console use cases and implements their operations ports in the single-binary composition"
+
+[[link]]
+from = "app"
+to = "internal-client"
+kinds = ["uses"]
+reason = "The composition root wires the proxy-to-console service client"
+
+[[link]]
+from = "app"
+to = "account"
+kinds = ["uses"]
+reason = "The composition root boots the account service core"
+
+[[link]]
+from = "account"
+to = "storage/contract"
+kinds = ["uses", "implements"]
+reason = "The account service reads and writes through storage ports and implements test fakes"
+
+[[link]]
+from = "account"
+to = "storage/inmem"
+kinds = ["uses"]
+scope = "test"
+reason = "Account tests exercise the in-memory adapter"
+
+[[link]]
+from = "account"
+to = "upstream/contract"
+kinds = ["uses", "implements"]
+reason = "The account service calls upstream meters and validates through the provider port"
+
+[[link]]
+from = "console"
+to = "storage/inmem"
+kinds = ["uses"]
+scope = "test"
+reason = "Console tests exercise the in-memory adapter"
+
+[[link]]
+from = "console"
+to = "upstream/contract"
+kinds = ["implements"]
+scope = "test"
+reason = "Console test support fakes the provider port"
+
+[[link]]
+from = "edge"
+to = "storage/inmem"
+kinds = ["uses"]
+scope = "test"
+reason = "Edge tests exercise the in-memory adapter"
+
+[[link]]
+from = "edge"
+to = "upstream/contract"
+kinds = ["implements"]
+scope = "test"
+reason = "Edge test fakes implement the provider port"
+
+[[link]]
+from = "internal-client"
+to = "edge/forward"
+kinds = ["uses", "implements"]
+reason = "The client reuses the forwarder's validation and report logic"
+
+[[link]]
+from = "internal-client"
+to = "edge/api"
+kinds = ["uses"]
+reason = "The client shares edge wire types for payload construction"
+
+[[link]]
+from = "account"
+to = "console/usecases"
+kinds = ["uses", "implements"]
+reason = "The account service hosts console use cases in-process and implements their pool port"
 
 [[complexity]]
 bricks = "tag:kit"

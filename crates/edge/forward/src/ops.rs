@@ -57,18 +57,6 @@ impl ErrorClass {
         ErrorClass::ClientAbort,
     ];
 
-    /// The stable wire and snapshot name.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ErrorClass::RateLimited => "rate_limited",
-            ErrorClass::Upstream5xx => "upstream_5xx",
-            ErrorClass::Upstream4xx => "upstream_4xx",
-            ErrorClass::Network => "network",
-            ErrorClass::InvalidCredential => "invalid_credential",
-            ErrorClass::ClientAbort => "client_abort",
-        }
-    }
-
     /// The array slot of this class inside per-key error counts.
     fn index(self) -> usize {
         ErrorClass::ALL.iter().position(|c| *c == self).unwrap_or(0)
@@ -126,16 +114,6 @@ impl FailoverReason {
         FailoverReason::Network,
         FailoverReason::InvalidCredential,
     ];
-
-    /// The stable wire and snapshot name.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            FailoverReason::RateLimited => "rate_limited",
-            FailoverReason::Upstream5xx => "upstream_5xx",
-            FailoverReason::Network => "network",
-            FailoverReason::InvalidCredential => "invalid_credential",
-        }
-    }
 
     /// The array slot of this reason inside per-key failover counts.
     fn index(self) -> usize {

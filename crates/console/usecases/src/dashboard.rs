@@ -297,35 +297,7 @@ fn build_quota_summary(
 ) -> QuotaSummary {
     let total = DimensionProgress::derive(&quota, &usage, &Dimension::TokensTotal);
     let cost = DimensionProgress::derive(&quota, &usage, &Dimension::CostTotal);
-    let mut models = Vec::new();
-    let mut blocked = false;
-    let mut warn = false;
-    for (dimension, bound) in quota.iter() {
-        let QuotaBound::Finite(_) = bound else {
-            continue;
-        };
-        let progress = DimensionProgress::derive(&quota, &usage, dimension);
-        if progress.percent >= 100 {
-            blocked = true;
-        }
-        if progress.percent >= 80 {
-            warn = true;
-        }
-        let model = match dimension {
-            Dimension::TokensModel(model) | Dimension::CostModel(model) => model.clone(),
-            Dimension::TokensTotal | Dimension::CostTotal => continue,
-        };
-        let label = model.as_str().to_owned();
-        if !models
-            .iter()
-            .any(|(existing, _): &(String, DimensionProgress)| *existing == label)
-        {
-            models.push((label, progress));
-        }
-    }
-    if !quota.has_sources() {
-        blocked = true;
-    }
+    let scan = scan_finite_dimensions(&quota, &usage);
     let sources = labeled
         .into_iter()
         .map(|(label, policy)| QuotaSourceRow {
@@ -334,16 +306,57 @@ fn build_quota_summary(
         })
         .collect();
     QuotaSummary {
+        blocked: scan.blocked || !quota.has_sources(),
+        warn: scan.warn,
+        models: scan.models,
         quota,
         usage,
         total,
         cost,
-        models,
         sources,
         resets_at_unix,
-        blocked,
-        warn,
     }
+}
+
+/// Threshold scan result over the finite quota dimensions.
+struct DimensionScan {
+    /// Per-model progresses for models carrying finite caps, deduplicated.
+    models: Vec<(String, DimensionProgress)>,
+    /// Whether any finite dimension is at 100%.
+    blocked: bool,
+    /// Whether any finite dimension is at or above 80%.
+    warn: bool,
+}
+
+/// Scans finite dimensions once, collecting per-model progresses and the
+/// blocked/warn threshold flags.
+fn scan_finite_dimensions(quota: &VirtualQuota, usage: &UsageTotals) -> DimensionScan {
+    let mut scan = DimensionScan {
+        models: Vec::new(),
+        blocked: false,
+        warn: false,
+    };
+    for (dimension, bound) in quota.iter() {
+        let QuotaBound::Finite(_) = bound else {
+            continue;
+        };
+        let progress = DimensionProgress::derive(quota, usage, dimension);
+        scan.blocked |= progress.percent >= 100;
+        scan.warn |= progress.percent >= 80;
+        let model = match dimension {
+            Dimension::TokensModel(model) | Dimension::CostModel(model) => model.clone(),
+            Dimension::TokensTotal | Dimension::CostTotal => continue,
+        };
+        let label = model.as_str().to_owned();
+        if !scan
+            .models
+            .iter()
+            .any(|(existing, _): &(String, DimensionProgress)| *existing == label)
+        {
+            scan.models.push((label, progress));
+        }
+    }
+    scan
 }
 
 pub(crate) fn avg_ttft_ms(first_byte_ms_sum: u64, first_byte_count: u64) -> Option<u64> {

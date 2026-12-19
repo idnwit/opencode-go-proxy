@@ -9,7 +9,7 @@ pub const ENV_CONSOLE_SERVICE_URL: &str = "OCP_CONSOLE_SERVICE_URL";
 /// Public console origin used in Clerk redirect URLs.
 pub const ENV_PUBLIC_BASE_URL: &str = "OCP_PUBLIC_BASE_URL";
 /// Display-only proxy edge URL rendered on the integration guide page.
-pub const ENV_EDGE_PUBLIC_URL: &str = "OCP_EDGE_PUBLIC_URL";
+pub(crate) const ENV_EDGE_PUBLIC_URL: &str = "OCP_EDGE_PUBLIC_URL";
 /// Full opencode-go service base URL.
 pub const ENV_UPSTREAM_BASE_URL: &str = "OCP_UPSTREAM_BASE_URL";
 /// Comma-separated opencode-go upstream key material.
@@ -29,7 +29,7 @@ pub const ENV_BOOTSTRAP_ADMIN_EMAILS: &str = "OCP_BOOTSTRAP_ADMIN_EMAILS";
 /// Clerk-hosted sign-in URL override linked from the local splash page.
 pub const ENV_CLERK_SIGN_IN_URL: &str = "OCP_CLERK_SIGN_IN_URL";
 /// Proxy user-agent prefix sent upstream.
-pub const ENV_USER_AGENT: &str = "OCP_USER_AGENT";
+pub(crate) const ENV_USER_AGENT: &str = "OCP_USER_AGENT";
 /// Whether to inject `stream_options.include_usage` when absent.
 pub const ENV_INJECT_INCLUDE_USAGE: &str = "OCP_INJECT_INCLUDE_USAGE";
 /// Dev-mode console sign-in email; skips Clerk verification entirely.
@@ -53,8 +53,6 @@ pub const ENV_DATABASE_URL: &str = "OCP_DATABASE_URL";
 pub const DEFAULT_DATABASE_URL: &str = "sqlite:ocp-account.sqlite";
 /// Backward-compatible SQLite database path fallback owned by the console service.
 pub const ENV_ACCOUNT_DB_PATH: &str = "OCP_ACCOUNT_DB_PATH";
-/// Default console-service SQLite database path.
-pub const DEFAULT_ACCOUNT_DB_PATH: &str = "ocp-account.sqlite";
 
 /// Default pool-sync interval in seconds; `docs/specs/core/06-account-service.md`
 /// pool-sync rule 1 — pool changes propagate within one interval.

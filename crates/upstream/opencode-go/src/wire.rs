@@ -84,18 +84,15 @@ pub(crate) async fn read_bounded_meter_body(
 /// fields in the `connection` header value, and proxies must strip those
 /// fields before forwarding.
 fn connection_nominated_headers(response: &reqwest::Response) -> Vec<String> {
-    let mut nominated = Vec::new();
-    for value in response.headers().get_all("connection") {
-        if let Ok(text) = value.to_str() {
-            for token in text.split(',') {
-                let token = token.trim().to_ascii_lowercase();
-                if !token.is_empty() {
-                    nominated.push(token);
-                }
-            }
-        }
-    }
-    nominated
+    response
+        .headers()
+        .get_all("connection")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|text| text.split(','))
+        .map(|token| token.trim().to_ascii_lowercase())
+        .filter(|token| !token.is_empty())
+        .collect()
 }
 
 /// Builds the contract response head, stripping hop-by-hop headers.

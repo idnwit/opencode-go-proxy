@@ -130,27 +130,36 @@ fn quota_failed_closed(error: StorageError, stage: &str) -> ProxyError {
 /// normalized integer micro-USD.
 fn month_to_date_totals(aggregates: &[UsageAggregate]) -> UsageTotals {
     let mut dimensions = BTreeMap::<Dimension, u64>::new();
-    let mut add = |dimension: Dimension, amount: u64| {
-        dimensions
-            .entry(dimension)
-            .and_modify(|total| *total = total.saturating_add(amount))
-            .or_insert(amount);
-    };
     for row in aggregates {
-        let tokens = row.input_tokens().saturating_add(row.output_tokens());
-        if tokens > 0 {
-            add(Dimension::TokensTotal, tokens);
-            if let Ok(model) = ModelId::new(row.group()) {
-                add(Dimension::TokensModel(model), tokens);
-            }
-        }
-        let micros = row.cost_micro_usd();
-        if micros > 0 {
-            add(Dimension::CostTotal, micros);
-            if let Ok(model) = ModelId::new(row.group()) {
-                add(Dimension::CostModel(model), micros);
-            }
-        }
+        accumulate_row(&mut dimensions, row);
     }
     UsageTotals::from_dimensions(dimensions)
+}
+
+/// Adds saturating `amount` to one dimension total.
+fn add_dimension(dimensions: &mut BTreeMap<Dimension, u64>, dimension: Dimension, amount: u64) {
+    dimensions
+        .entry(dimension)
+        .and_modify(|total| *total = total.saturating_add(amount))
+        .or_insert(amount);
+}
+
+/// Accumulates one per-model aggregate row into the total and per-model
+/// dimensions of both tokens and cost.
+fn accumulate_row(dimensions: &mut BTreeMap<Dimension, u64>, row: &UsageAggregate) {
+    let model = ModelId::new(row.group()).ok();
+    let tokens = row.input_tokens().saturating_add(row.output_tokens());
+    if tokens > 0 {
+        add_dimension(dimensions, Dimension::TokensTotal, tokens);
+        if let Some(model) = model.clone() {
+            add_dimension(dimensions, Dimension::TokensModel(model), tokens);
+        }
+    }
+    let micros = row.cost_micro_usd();
+    if micros > 0 {
+        add_dimension(dimensions, Dimension::CostTotal, micros);
+        if let Some(model) = model {
+            add_dimension(dimensions, Dimension::CostModel(model), micros);
+        }
+    }
 }

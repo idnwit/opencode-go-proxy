@@ -7,91 +7,104 @@ use crate::components::{EmptyState, Modal, PillTone, StatusPill, bare_marker};
 use crate::fmt;
 use crate::ssr;
 
-/// Renders one token row copying the sample structure.
-fn row_view(row: &TokenRow) -> View {
-    let name = row.name.clone();
-    let masked = row.masked.clone();
-    let created = fmt::date(row.created_at_unix);
-    let last_used = match row.last_used_at_unix {
+/// Renders the last-used cell: the date, or `Never` when unused.
+fn last_used_cell(row: &TokenRow) -> View {
+    match row.last_used_at_unix {
         Some(unix) => {
             let date = fmt::date(unix);
             view! { td(class="fe-mono") { (date) } }
         }
         None => view! { td(class="missing") { "Never" } },
+    }
+}
+
+/// Renders the trace toggle button for active tokens, or an em dash.
+fn trace_cell_view(row: &TokenRow) -> View {
+    if !row.active {
+        return view! { span(class="fe-mono fe-muted") { "—" } };
+    }
+    let id = row.id.as_str().to_owned();
+    let token_name = row.name.clone();
+    let (action, label, pressed, aria, btn_class) = if row.trace_enabled {
+        (
+            "disable",
+            "on",
+            "true",
+            format!("Disable trace for token {token_name}"),
+            "fe-btn fe-btn--sm",
+        )
+    } else {
+        (
+            "enable",
+            "off",
+            "false",
+            format!("Enable trace for token {token_name}"),
+            "fe-btn fe-btn--ghost fe-btn--sm",
+        )
     };
+    let trace_url = format!("/tokens/{id}/trace/{action}");
+    view! {
+        button(
+            class=btn_class,
+            r#type="button",
+            "hx-post"=trace_url,
+            "hx-target"="#tokens-panel",
+            "hx-swap"="outerHTML",
+            "aria-pressed"=pressed,
+            "aria-label"=aria
+        ) { (label) }
+    }
+}
+
+/// Renders the regenerate/revoke button group for active tokens.
+fn action_cell_view(row: &TokenRow) -> View {
+    if !row.active {
+        return View::new();
+    }
+    let url = format!("/tokens/{}", row.id.as_str());
+    let confirm = format!("Revoke {}? New requests reject immediately.", row.name);
+    let aria = format!("Revoke {} token", row.name);
+    let regen_url = format!("/tokens/{}/regenerate", row.id.as_str());
+    let regen_confirm = "Regenerate this token? The current token stops working immediately.";
+    let regen_aria = format!("Regenerate {} token", row.name);
+    view! {
+        div(class="fe-btn-group") {
+            button(
+                class="fe-btn fe-btn--ghost fe-btn--sm",
+                r#type="button",
+                "hx-post"=regen_url,
+                "hx-target"="#modal-root",
+                "hx-swap"="innerHTML",
+                "hx-confirm"=regen_confirm,
+                "aria-label"=regen_aria
+            ) { "Regenerate" }
+            button(
+                class="fe-btn fe-btn--ghost fe-btn--sm",
+                r#type="button",
+                "hx-delete"=url,
+                "hx-target"="closest tr",
+                "hx-swap"="outerHTML",
+                "hx-confirm"=confirm,
+                "aria-label"=aria
+            ) { "Revoke" }
+        }
+    }
+}
+
+/// Renders one token row copying the sample structure.
+fn row_view(row: &TokenRow) -> View {
+    let name = row.name.clone();
+    let masked = row.masked.clone();
+    let created = fmt::date(row.created_at_unix);
+    let last_used = last_used_cell(row);
     let class = if row.active { None } else { Some("fe-muted") };
     let pill = if row.active {
         view! { StatusPill(tone=PillTone::Ok, label="active") }
     } else {
         view! { StatusPill(tone=PillTone::Dim, label="revoked") }
     };
-    let trace_cell = if row.active {
-        let id = row.id.as_str().to_owned();
-        let token_name = row.name.clone();
-        let (action, label, pressed, aria, btn_class) = if row.trace_enabled {
-            (
-                "disable",
-                "on",
-                "true",
-                format!("Disable trace for token {token_name}"),
-                "fe-btn fe-btn--sm",
-            )
-        } else {
-            (
-                "enable",
-                "off",
-                "false",
-                format!("Enable trace for token {token_name}"),
-                "fe-btn fe-btn--ghost fe-btn--sm",
-            )
-        };
-        let trace_url = format!("/tokens/{id}/trace/{action}");
-        view! {
-            button(
-                class=btn_class,
-                r#type="button",
-                "hx-post"=trace_url,
-                "hx-target"="#tokens-panel",
-                "hx-swap"="outerHTML",
-                "aria-pressed"=pressed,
-                "aria-label"=aria
-            ) { (label) }
-        }
-    } else {
-        view! { span(class="fe-mono fe-muted") { "—" } }
-    };
-    let action = if row.active {
-        let url = format!("/tokens/{}", row.id.as_str());
-        let confirm = format!("Revoke {}? New requests reject immediately.", row.name);
-        let aria = format!("Revoke {} token", row.name);
-        let regen_url = format!("/tokens/{}/regenerate", row.id.as_str());
-        let regen_confirm = "Regenerate this token? The current token stops working immediately.";
-        let regen_aria = format!("Regenerate {} token", row.name);
-        view! {
-            div(class="fe-btn-group") {
-                button(
-                    class="fe-btn fe-btn--ghost fe-btn--sm",
-                    r#type="button",
-                    "hx-post"=regen_url,
-                    "hx-target"="#modal-root",
-                    "hx-swap"="innerHTML",
-                    "hx-confirm"=regen_confirm,
-                    "aria-label"=regen_aria
-                ) { "Regenerate" }
-                button(
-                    class="fe-btn fe-btn--ghost fe-btn--sm",
-                    r#type="button",
-                    "hx-delete"=url,
-                    "hx-target"="closest tr",
-                    "hx-swap"="outerHTML",
-                    "hx-confirm"=confirm,
-                    "aria-label"=aria
-                ) { "Revoke" }
-            }
-        }
-    } else {
-        View::new()
-    };
+    let trace_cell = trace_cell_view(row);
+    let action = action_cell_view(row);
     let detail = format!("/tokens/{}", row.id.as_str());
     let detail_hx = detail.clone();
     let detail_aria = format!("Usage detail for {name}");

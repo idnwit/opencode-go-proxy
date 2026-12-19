@@ -106,11 +106,6 @@ impl OpenCodeGoClient {
         Ok(Self { config, http })
     }
 
-    /// Returns client configuration.
-    pub fn config(&self) -> &OpenCodeGoConfig {
-        &self.config
-    }
-
     fn endpoint(&self, path: &str) -> String {
         format!("{}{}", self.config.base_url(), path)
     }

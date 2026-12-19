@@ -15,7 +15,7 @@ pub enum AccountError {
 
 impl AccountError {
     /// Returns the stable error code used at boundaries.
-    pub fn code(&self) -> &'static str {
+    pub(crate) fn code(&self) -> &'static str {
         match self {
             Self::Storage => "account_storage_failure",
             Self::InvalidInput(_) => "invalid_account_input",

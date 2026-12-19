@@ -31,7 +31,7 @@ use crate::client::InternalClient;
 pub const REPORT_MAX_ATTEMPTS: u32 = 3;
 
 /// Backoff between delivery attempts in milliseconds.
-pub const REPORT_RETRY_BACKOFF_MS: u64 = 250;
+pub(crate) const REPORT_RETRY_BACKOFF_MS: u64 = 250;
 
 /// Converts one kernel usage record into its wire form.
 ///
@@ -366,39 +366,41 @@ pub fn spawn_usage_rollup_loop(
             let Some(request) = accumulator.drain_batch(batch_id) else {
                 continue;
             };
-            let mut delivered = false;
-            for attempt in 1..=REPORT_MAX_ATTEMPTS {
-                match client.rollup(&request).await {
-                    Ok(_) => {
-                        delivered = true;
-                        break;
-                    }
-                    Err(error) => {
-                        tracing::info!(
-                            code = error.code(),
-                            attempt,
-                            batch_id = request.batch_id(),
-                            "usage rollup delivery failed"
-                        );
-                        if attempt < REPORT_MAX_ATTEMPTS {
-                            tokio::time::sleep(std::time::Duration::from_millis(
-                                REPORT_RETRY_BACKOFF_MS,
-                            ))
-                            .await;
-                        }
-                    }
-                }
-            }
-            if !delivered {
-                tracing::warn!(
-                    batch_id = request.batch_id(),
-                    entries = request.entries().len(),
-                    "usage rollup delivery failed after retries; merging counters back"
-                );
-                accumulator.merge_entries(request.into_parts().1);
-            }
+            flush_rollup_batch(&client, &accumulator, request).await;
         }
     });
+}
+
+/// Delivers one rollup batch with bounded retry; on exhaustion the entries
+/// merge back into the accumulator for the next cycle.
+async fn flush_rollup_batch(
+    client: &InternalClient,
+    accumulator: &UsageRollupAccumulator,
+    request: UsageRollupRequest,
+) {
+    for attempt in 1..=REPORT_MAX_ATTEMPTS {
+        match client.rollup(&request).await {
+            Ok(_) => return,
+            Err(error) => {
+                tracing::info!(
+                    code = error.code(),
+                    attempt,
+                    batch_id = request.batch_id(),
+                    "usage rollup delivery failed"
+                );
+                if attempt < REPORT_MAX_ATTEMPTS {
+                    tokio::time::sleep(std::time::Duration::from_millis(REPORT_RETRY_BACKOFF_MS))
+                        .await;
+                }
+            }
+        }
+    }
+    tracing::warn!(
+        batch_id = request.batch_id(),
+        entries = request.entries().len(),
+        "usage rollup delivery failed after retries; merging counters back"
+    );
+    accumulator.merge_entries(request.into_parts().1);
 }
 
 fn protocol_to_wire(protocol: ProtocolFamily) -> ProtocolWire {
@@ -419,34 +421,51 @@ fn protocol_from_wire(protocol: ProtocolWire) -> ProtocolFamily {
 
 fn utc_day_key(unix_ms: u64) -> String {
     const DAY_MS: u64 = 86_400_000;
-    let mut remaining = i64::try_from(unix_ms / DAY_MS).unwrap_or(i64::MAX);
-    let cycles = remaining / 146_097;
+    let days = i64::try_from(unix_ms / DAY_MS).unwrap_or(i64::MAX);
+    let (year, year_remaining) = year_from_days(days);
+    let (month, month_remaining) = month_from_days(year, year_remaining);
+    let day = month_remaining + 1;
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// Resolves the year containing day `days` since the unix epoch, returning
+/// the year and the zero-based day count within it.
+fn year_from_days(days: i64) -> (i64, i64) {
+    let cycles = days / 146_097;
     let mut year = 1970 + cycles * 400;
-    remaining -= cycles * 146_097;
+    let mut remaining = days - cycles * 146_097;
     loop {
         let year_len = if is_leap_year(year) { 366 } else { 365 };
         if remaining < year_len {
-            break;
+            return (year, remaining);
         }
         remaining -= year_len;
         year += 1;
     }
+}
+
+/// The length in days of `month` in `year`.
+fn month_len(year: i64, month: i64) -> i64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ if is_leap_year(year) => 29,
+        _ => 28,
+    }
+}
+
+/// Resolves the month containing the zero-based day-of-year `remaining`,
+/// returning the one-based month and the zero-based day within it.
+fn month_from_days(year: i64, mut remaining: i64) -> (i64, i64) {
     let mut month = 1i64;
     loop {
-        let month_len = match month {
-            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-            4 | 6 | 9 | 11 => 30,
-            _ if is_leap_year(year) => 29,
-            _ => 28,
-        };
-        if remaining < month_len {
-            break;
+        let len = month_len(year, month);
+        if remaining < len {
+            return (month, remaining);
         }
-        remaining -= month_len;
+        remaining -= len;
         month += 1;
     }
-    let day = remaining + 1;
-    format!("{year:04}-{month:02}-{day:02}")
 }
 
 fn is_leap_year(year: i64) -> bool {

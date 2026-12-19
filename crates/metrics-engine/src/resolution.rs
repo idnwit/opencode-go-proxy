@@ -99,13 +99,6 @@ impl Resolution {
             Self::Day => None,
         }
     }
-
-    /// Age span covered by this tier (`retention_buckets * duration`), or
-    /// `None` for the unlimited `Day` tier.
-    pub fn coverage_secs(self) -> Option<u64> {
-        self.retention_buckets()
-            .map(|buckets| buckets * self.duration_secs())
-    }
 }
 
 /// Aligns a UTC Unix timestamp in seconds down to the start of its bucket.

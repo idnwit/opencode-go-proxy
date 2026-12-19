@@ -184,14 +184,33 @@ async fn ensure_timeseries_tables(db: &mut Db) -> Result<(), StorageError> {
 }
 
 #[cfg(feature = "sqlite")]
-async fn migrate_usage_rollups_columns(db: &mut Db) -> Result<(), StorageError> {
-    let info_rows = toasty::sql::query("PRAGMA table_info(\"usage_rollups\")")
-        .exec(db)
-        .await
-        .map_err(|_| StorageError::Unavailable)?;
+const INT_METRIC_COLS: [&str; 16] = [
+    "requests",
+    "incomplete_requests",
+    "failed_requests",
+    "input_tokens",
+    "output_tokens",
+    "reasoning_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "cost_micro_usd",
+    "allowance",
+    "first_byte_ms_sum",
+    "first_byte_count",
+    "total_ms_sum",
+    "gen_ms_sum",
+    "gen_output_tokens",
+    "cost_known_requests",
+];
+
+/// Reads column names and whether `provider` sits in the primary key from `PRAGMA table_info` rows.
+#[cfg(feature = "sqlite")]
+fn read_rollup_columns(
+    info_rows: &[toasty::stmt::Value],
+) -> Result<(Vec<String>, bool), StorageError> {
     let mut existing_cols = Vec::with_capacity(info_rows.len());
     let mut provider_in_pk = false;
-    for row in &info_rows {
+    for row in info_rows {
         let fields = row
             .as_record()
             .map(|record| record.as_slice())
@@ -208,113 +227,128 @@ async fn migrate_usage_rollups_columns(db: &mut Db) -> Result<(), StorageError> 
         }
         existing_cols.push(name.to_owned());
     }
+    Ok((existing_cols, provider_in_pk))
+}
 
-    const INT_METRIC_COLS: [&str; 16] = [
-        "requests",
-        "incomplete_requests",
-        "failed_requests",
-        "input_tokens",
-        "output_tokens",
-        "reasoning_tokens",
-        "cache_read_tokens",
-        "cache_write_tokens",
-        "cost_micro_usd",
-        "allowance",
-        "first_byte_ms_sum",
-        "first_byte_count",
-        "total_ms_sum",
-        "gen_ms_sum",
-        "gen_output_tokens",
-        "cost_known_requests",
+/// Builds the SELECT expression list copying old column data into the rebuilt table.
+#[cfg(feature = "sqlite")]
+fn rollup_select_exprs(existing_cols: &[String]) -> String {
+    let has_col = |col: &str| existing_cols.iter().any(|c| c == col);
+    let provider_expr = if has_col("provider") {
+        "provider"
+    } else {
+        "'opencode-go'"
+    };
+    let mut select_exprs = vec![
+        "utc_day".to_owned(),
+        "user_id".to_owned(),
+        "downstream_key_id".to_owned(),
+        provider_expr.to_owned(),
+        "model".to_owned(),
+        "protocol".to_owned(),
     ];
-
-    if !provider_in_pk {
-        let has_col = |col: &str| existing_cols.iter().any(|c| c == col);
-        let provider_expr = if has_col("provider") {
-            "provider"
+    for col in INT_METRIC_COLS {
+        if has_col(col) {
+            select_exprs.push(col.to_owned());
         } else {
-            "'opencode-go'"
-        };
-        let mut select_exprs = vec![
-            "utc_day".to_owned(),
-            "user_id".to_owned(),
-            "downstream_key_id".to_owned(),
-            provider_expr.to_owned(),
-            "model".to_owned(),
-            "protocol".to_owned(),
-        ];
-        for col in INT_METRIC_COLS {
-            if has_col(col) {
-                select_exprs.push(col.to_owned());
-            } else {
-                select_exprs.push("0".to_owned());
-            }
+            select_exprs.push("0".to_owned());
         }
-        toasty::sql::query(
-            "CREATE TABLE usage_rollups_new (
-                utc_day TEXT NOT NULL,
-                user_id TEXT NOT NULL,
-                downstream_key_id TEXT NOT NULL,
-                provider TEXT NOT NULL,
-                model TEXT NOT NULL,
-                protocol TEXT NOT NULL,
-                requests INTEGER NOT NULL,
-                incomplete_requests INTEGER NOT NULL,
-                failed_requests INTEGER NOT NULL,
-                input_tokens INTEGER NOT NULL,
-                output_tokens INTEGER NOT NULL,
-                reasoning_tokens INTEGER NOT NULL,
-                cache_read_tokens INTEGER NOT NULL,
-                cache_write_tokens INTEGER NOT NULL,
-                cost_micro_usd INTEGER NOT NULL,
-                allowance INTEGER NOT NULL,
-                first_byte_ms_sum INTEGER NOT NULL,
-                first_byte_count INTEGER NOT NULL,
-                total_ms_sum INTEGER NOT NULL,
-                gen_ms_sum INTEGER NOT NULL,
-                gen_output_tokens INTEGER NOT NULL,
-                cost_known_requests INTEGER NOT NULL,
-                PRIMARY KEY (utc_day, user_id, downstream_key_id, provider, model, protocol)
-            )",
-        )
+    }
+    select_exprs.join(", ")
+}
+
+/// Rebuilds `usage_rollups` so `provider` joins the primary key, copying rows forward.
+#[cfg(feature = "sqlite")]
+async fn rebuild_rollups_with_provider_pk(
+    db: &mut Db,
+    existing_cols: &[String],
+) -> Result<(), StorageError> {
+    toasty::sql::query(
+        "CREATE TABLE usage_rollups_new (
+            utc_day TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            downstream_key_id TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            model TEXT NOT NULL,
+            protocol TEXT NOT NULL,
+            requests INTEGER NOT NULL,
+            incomplete_requests INTEGER NOT NULL,
+            failed_requests INTEGER NOT NULL,
+            input_tokens INTEGER NOT NULL,
+            output_tokens INTEGER NOT NULL,
+            reasoning_tokens INTEGER NOT NULL,
+            cache_read_tokens INTEGER NOT NULL,
+            cache_write_tokens INTEGER NOT NULL,
+            cost_micro_usd INTEGER NOT NULL,
+            allowance INTEGER NOT NULL,
+            first_byte_ms_sum INTEGER NOT NULL,
+            first_byte_count INTEGER NOT NULL,
+            total_ms_sum INTEGER NOT NULL,
+            gen_ms_sum INTEGER NOT NULL,
+            gen_output_tokens INTEGER NOT NULL,
+            cost_known_requests INTEGER NOT NULL,
+            PRIMARY KEY (utc_day, user_id, downstream_key_id, provider, model, protocol)
+        )",
+    )
+    .exec(db)
+    .await
+    .map_err(|_| StorageError::Unavailable)?;
+    let insert_sql = format!(
+        "INSERT INTO usage_rollups_new (
+            utc_day, user_id, downstream_key_id, provider, model, protocol,
+            requests, incomplete_requests, failed_requests, input_tokens, output_tokens,
+            reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_micro_usd,
+            allowance, first_byte_ms_sum, first_byte_count, total_ms_sum, gen_ms_sum,
+            gen_output_tokens, cost_known_requests
+        ) SELECT {} FROM usage_rollups",
+        rollup_select_exprs(existing_cols)
+    );
+    toasty::sql::query(insert_sql)
         .exec(db)
         .await
         .map_err(|_| StorageError::Unavailable)?;
-        let insert_sql = format!(
-            "INSERT INTO usage_rollups_new (
-                utc_day, user_id, downstream_key_id, provider, model, protocol,
-                requests, incomplete_requests, failed_requests, input_tokens, output_tokens,
-                reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_micro_usd,
-                allowance, first_byte_ms_sum, first_byte_count, total_ms_sum, gen_ms_sum,
-                gen_output_tokens, cost_known_requests
-            ) SELECT {} FROM usage_rollups",
-            select_exprs.join(", ")
-        );
-        toasty::sql::query(insert_sql)
+    toasty::sql::query("DROP TABLE usage_rollups")
+        .exec(db)
+        .await
+        .map_err(|_| StorageError::Unavailable)?;
+    toasty::sql::query("ALTER TABLE usage_rollups_new RENAME TO usage_rollups")
+        .exec(db)
+        .await
+        .map_err(|_| StorageError::Unavailable)?;
+    Ok(())
+}
+
+/// Adds any missing integer metric columns to a `usage_rollups` table that already has the new key.
+#[cfg(feature = "sqlite")]
+async fn add_missing_rollup_columns(
+    db: &mut Db,
+    existing_cols: &[String],
+) -> Result<(), StorageError> {
+    for col in INT_METRIC_COLS {
+        if !existing_cols.iter().any(|c| c == col) {
+            toasty::sql::query(format!(
+                "ALTER TABLE \"usage_rollups\" ADD COLUMN \"{col}\" INTEGER NOT NULL DEFAULT 0"
+            ))
             .exec(db)
             .await
             .map_err(|_| StorageError::Unavailable)?;
-        toasty::sql::query("DROP TABLE usage_rollups")
-            .exec(db)
-            .await
-            .map_err(|_| StorageError::Unavailable)?;
-        toasty::sql::query("ALTER TABLE usage_rollups_new RENAME TO usage_rollups")
-            .exec(db)
-            .await
-            .map_err(|_| StorageError::Unavailable)?;
-    } else {
-        for col in INT_METRIC_COLS {
-            if !existing_cols.iter().any(|c| c == col) {
-                toasty::sql::query(format!(
-                    "ALTER TABLE \"usage_rollups\" ADD COLUMN \"{col}\" INTEGER NOT NULL DEFAULT 0"
-                ))
-                .exec(db)
-                .await
-                .map_err(|_| StorageError::Unavailable)?;
-            }
         }
     }
     Ok(())
+}
+
+#[cfg(feature = "sqlite")]
+async fn migrate_usage_rollups_columns(db: &mut Db) -> Result<(), StorageError> {
+    let info_rows = toasty::sql::query("PRAGMA table_info(\"usage_rollups\")")
+        .exec(db)
+        .await
+        .map_err(|_| StorageError::Unavailable)?;
+    let (existing_cols, provider_in_pk) = read_rollup_columns(&info_rows)?;
+    if provider_in_pk {
+        add_missing_rollup_columns(db, &existing_cols).await
+    } else {
+        rebuild_rollups_with_provider_pk(db, &existing_cols).await
+    }
 }
 
 /// Creates the ops-checkpoint table on a pre-existing sqlite database.

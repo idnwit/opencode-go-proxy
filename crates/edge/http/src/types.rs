@@ -31,14 +31,3 @@ pub enum HttpError {
     /// The server shut down after an internal transport failure.
     TransportFailed,
 }
-
-impl HttpError {
-    /// Returns the stable error class used at boundaries.
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::InvalidBindAddress => "invalid_http_bind_address",
-            Self::ListenFailed => "http_listen_failed",
-            Self::TransportFailed => "http_transport_failed",
-        }
-    }
-}

@@ -54,7 +54,7 @@ impl ConsoleServices {
     }
 
     /// Returns the configured bind address.
-    pub fn bind(&self) -> &str {
+    pub(crate) fn bind(&self) -> &str {
         &self.bind
     }
 }

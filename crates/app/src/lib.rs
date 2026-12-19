@@ -23,14 +23,13 @@ pub use compose::{AppServices, build};
 pub use compose_console::{ConsoleBinConfig, ConsoleServices, build_console, run_console};
 pub use compose_proxy::{ProxyBinConfig, ProxyServices, build_proxy, run_proxy};
 pub use config::{
-    AppConfig, ConsoleAuth, DEFAULT_ACCOUNT_DB_PATH, DEFAULT_CLERK_BACKEND_API,
-    DEFAULT_CONSOLE_BIND, DEFAULT_CONSOLE_SERVICE_URL, DEFAULT_DATABASE_URL, DEFAULT_EDGE_BIND,
-    ENV_ACCOUNT_DB_PATH, ENV_BOOTSTRAP_ADMIN_EMAILS, ENV_CLERK_BACKEND_API, ENV_CLERK_FRONTEND_API,
+    AppConfig, ConsoleAuth, DEFAULT_CLERK_BACKEND_API, DEFAULT_CONSOLE_BIND,
+    DEFAULT_CONSOLE_SERVICE_URL, DEFAULT_DATABASE_URL, DEFAULT_EDGE_BIND, ENV_ACCOUNT_DB_PATH,
+    ENV_BOOTSTRAP_ADMIN_EMAILS, ENV_CLERK_BACKEND_API, ENV_CLERK_FRONTEND_API,
     ENV_CLERK_PUBLISHABLE_KEY, ENV_CLERK_SECRET_KEY, ENV_CLERK_SIGN_IN_URL, ENV_CONSOLE_BIND,
     ENV_CONSOLE_SERVICE_URL, ENV_DATABASE_URL, ENV_DEV_AUTH_EMAIL, ENV_EDGE_BIND,
-    ENV_EDGE_PUBLIC_URL, ENV_INJECT_INCLUDE_USAGE, ENV_METER_POLL_INTERVAL_SECS,
-    ENV_POOL_SYNC_INTERVAL_SECS, ENV_PUBLIC_BASE_URL, ENV_SERVICE_TOKEN_PROXY,
-    ENV_UPSTREAM_BASE_URL, ENV_UPSTREAM_KEYS, ENV_USER_AGENT,
+    ENV_INJECT_INCLUDE_USAGE, ENV_METER_POLL_INTERVAL_SECS, ENV_POOL_SYNC_INTERVAL_SECS,
+    ENV_PUBLIC_BASE_URL, ENV_SERVICE_TOKEN_PROXY, ENV_UPSTREAM_BASE_URL, ENV_UPSTREAM_KEYS,
 };
 pub use error::AppError;
 
@@ -46,14 +45,13 @@ use crate::shared_upstream::SharedUpstream;
 /// Concrete v1 storage port implementation shared by all feature services.
 pub type ProductionStorage = SharedStorage;
 /// Concrete v1 upstream provider port implementation.
-pub type ProductionUpstream = SharedUpstream;
+pub(crate) type ProductionUpstream = SharedUpstream;
 /// Concrete validation port: in-process or remote, selected at boot.
-pub type ProductionValidator = ValidateMode<LocalValidate<ProductionStorage>, RemoteValidate>;
+type ProductionValidator = ValidateMode<LocalValidate<ProductionStorage>, RemoteValidate>;
 /// Concrete key-material port: storage-backed or sync-fed, selected at boot.
-pub type ProductionMaterial =
-    MaterialMode<StorageKeyMaterial<ProductionStorage>, SharedKeyMaterial>;
+type ProductionMaterial = MaterialMode<StorageKeyMaterial<ProductionStorage>, SharedKeyMaterial>;
 /// Concrete inference forwarding service.
-pub type ProductionForwarder =
+pub(crate) type ProductionForwarder =
     Forwarder<ProductionUpstream, ProductionValidator, ProductionMaterial>;
 /// Concrete inference HTTP edge.
 pub type ProductionEdge = HttpServer;

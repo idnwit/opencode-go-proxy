@@ -37,11 +37,6 @@ impl FrameDecoder {
         }
     }
 
-    /// Returns the selected framing mode.
-    pub fn mode(&self) -> FrameDecoderMode {
-        self.mode
-    }
-
     /// Returns the number of bytes held while waiting for a complete frame.
     pub fn buffered_len(&self) -> usize {
         match self.mode {

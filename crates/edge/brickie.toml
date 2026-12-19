@@ -1,4 +1,4 @@
-exports = ["forward", "http"]
+exports = ["forward", "http", "api"]
 [[brick]]
 name = "api"
 members = ["path:api/"]
@@ -17,3 +17,16 @@ name = "http"
 members = ["path:http/"]
 tags = ["transport"]
 desc = "HTTP transport adapter for inference endpoints"
+
+[[link]]
+from = "http"
+to = "forward"
+kinds = ["uses"]
+scope = "test"
+reason = "HTTP edge tests exercise the real forwarding service"
+
+[[rule]]
+from = "http"
+to = "forward"
+scope = "test"
+reason = "HTTP edge tests exercise the real forwarding service"

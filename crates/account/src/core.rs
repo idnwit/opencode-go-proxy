@@ -142,7 +142,7 @@ where
 }
 
 /// Shared validate operation helper for [`crate::AccountOperations`] implementations.
-pub async fn validate_now<S>(
+pub(crate) async fn validate_now<S>(
     core: &AccountCore<S>,
     request: &ValidateRequest,
 ) -> Result<ValidateResponse, AccountError>
@@ -153,7 +153,7 @@ where
 }
 
 /// Shared usage-report operation helper for [`crate::AccountOperations`] implementations.
-pub async fn report_record<S>(
+pub(crate) async fn report_record<S>(
     core: &AccountCore<S>,
     request: &UsageReportRequest,
 ) -> Result<UsageReportResponse, AccountError>
@@ -164,7 +164,7 @@ where
 }
 
 /// Shared pool-sync operation helper for [`crate::AccountOperations`] implementations.
-pub async fn sync_round<S>(
+pub(crate) async fn sync_round<S>(
     core: &AccountCore<S>,
     request: &PoolSyncRequest,
 ) -> Result<PoolSyncResponse, AccountError>

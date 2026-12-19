@@ -79,7 +79,7 @@ impl SharedKeyMaterial {
     }
 
     /// Returns a point-in-time copy of the material map.
-    pub fn snapshot(&self) -> HashMap<String, String> {
+    pub(crate) fn snapshot(&self) -> HashMap<String, String> {
         self.inner.read().clone()
     }
 }

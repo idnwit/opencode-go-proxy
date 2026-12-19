@@ -68,32 +68,6 @@ pub struct SseEvent {
 }
 
 impl SseEvent {
-    /// Creates one complete event with optional event type and exact data payload.
-    ///
-    /// The wire representation is synthesized canonically (`event:` line, one
-    /// `data:` line per `\n`-separated payload line, LF endings, blank-line
-    /// terminator). Frame decoders use [`SseEvent::from_raw`] instead, which
-    /// preserves the exact observed bytes.
-    pub fn new(event: Option<String>, data: Vec<u8>) -> Self {
-        let mut raw = Vec::new();
-        if let Some(event) = &event {
-            raw.extend_from_slice(b"event: ");
-            raw.extend_from_slice(event.as_bytes());
-            raw.push(b'\n');
-        }
-        if data.is_empty() {
-            raw.extend_from_slice(b"data:\n");
-        } else {
-            for line in data.split(|b| *b == b'\n') {
-                raw.extend_from_slice(b"data: ");
-                raw.extend_from_slice(line);
-                raw.push(b'\n');
-            }
-        }
-        raw.push(b'\n');
-        Self { event, data, raw }
-    }
-
     /// Creates one event from its exact observed wire bytes.
     ///
     /// `raw` must be the complete event block including its terminating blank
@@ -261,27 +235,27 @@ impl ObservedTokens {
     }
 
     /// Returns observed input tokens.
-    pub fn input(&self) -> Option<u64> {
+    pub(crate) fn input(&self) -> Option<u64> {
         self.input
     }
 
     /// Returns observed output tokens.
-    pub fn output(&self) -> Option<u64> {
+    pub(crate) fn output(&self) -> Option<u64> {
         self.output
     }
 
     /// Returns observed reasoning tokens.
-    pub fn reasoning(&self) -> Option<u64> {
+    pub(crate) fn reasoning(&self) -> Option<u64> {
         self.reasoning
     }
 
     /// Returns observed cache-read tokens.
-    pub fn cache_read(&self) -> Option<u64> {
+    pub(crate) fn cache_read(&self) -> Option<u64> {
         self.cache_read
     }
 
     /// Returns observed cache-write tokens.
-    pub fn cache_write(&self) -> Option<u64> {
+    pub(crate) fn cache_write(&self) -> Option<u64> {
         self.cache_write
     }
 }
@@ -324,11 +298,6 @@ impl UsageObservation {
     /// Returns the exact model id when present.
     pub fn model(&self) -> Option<&str> {
         self.model.as_deref()
-    }
-
-    /// Returns observed token fields.
-    pub fn tokens(&self) -> &ObservedTokens {
-        &self.tokens
     }
 
     /// Returns observed input tokens.

@@ -47,16 +47,14 @@ pub use admin_teams::{AdminTeamRow, AdminTeamView, TeamCandidateRow, TeamMemberR
 pub use dashboard::{DashboardView, DaySeriesRow, ModelRow, QuotaSourceRow, QuotaSummary, Totals};
 pub use live_requests::{LiveRequest, LiveRequestLog, NullLiveRequestLog};
 pub use period::Period;
-pub use pool::{
-    AdminPoolView, MeterCache, NullPoolRuntime, PoolKeyRow, PoolRuntime, mask_upstream_key,
-};
+pub use pool::{AdminPoolView, NullPoolRuntime, PoolKeyRow, PoolRuntime, mask_upstream_key};
 pub use pool_key_usage::{KeyModelRow, PoolKeyKpis, PoolKeyUsageView, SeriesChart};
 pub use quota_view::{DimensionProgress, build_usage_totals, compose_virtual_quota};
 pub use requests::{HistoryPage, RequestFilters, RequestRow};
 pub use service::{ClockSource, ConsoleUseCases, RandomnessSource};
 pub use team_usage::{TeamMemberUsageRow, TeamUsage};
 pub use token_usage::{TokenModelRow, TokenUsageView, TrafficSeries};
-pub use tokens::{TokenRow, mask_hash_suffix};
+pub use tokens::TokenRow;
 
 /// A verified console session identity derived only from Clerk claims.
 pub struct ConsoleIdentity {
@@ -296,7 +294,7 @@ pub struct TokenCreation {
 
 impl TokenCreation {
     /// Creates a one-time token creation result.
-    pub fn new(metadata: DownstreamToken, plaintext: PlaintextToken) -> Self {
+    pub(crate) fn new(metadata: DownstreamToken, plaintext: PlaintextToken) -> Self {
         Self {
             metadata,
             plaintext,
