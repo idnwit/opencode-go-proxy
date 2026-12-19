@@ -9,7 +9,7 @@ Abstract: The console renders HTML on the server with sycamore 0.9.4 in native S
 
 1. `crates/console/web` pins `sycamore = "=0.9.4"` only for `view!`, `#[component]`, and `render_to_string`.
 2. Builds target native server binaries; no wasm target or `hydrate` feature is enabled.
-3. htmx loads from the CDN once in the shell; interactions stay server-side.
+3. htmx and uPlot are vendored static assets served from `/static/*`; the shell never depends on external CDNs at runtime — the console must render and function on airgapped LAN deployments. Web fonts may degrade to fallbacks when the CDN font origin is unreachable (`TBD: vendor fonts`).
 
 ## Rendering pipeline
 

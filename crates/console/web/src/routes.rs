@@ -449,6 +449,9 @@ fn member_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
         .route("/logout", post(handlers::logout::<B>))
         .route("/static/tokens.css", get(static_tokens_css))
         .route("/static/components.css", get(static_components_css))
+        .route("/static/uplot.min.css", get(static_uplot_css))
+        .route("/static/htmx.min.js", get(static_htmx_js))
+        .route("/static/uplot.min.js", get(static_uplot_js))
 }
 
 fn admin_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
@@ -560,5 +563,26 @@ async fn static_components_css() -> impl IntoResponse {
     (
         [(axum::http::header::CONTENT_TYPE, "text/css")],
         include_str!("../static/components.css"),
+    )
+}
+
+async fn static_uplot_css() -> impl IntoResponse {
+    (
+        [(axum::http::header::CONTENT_TYPE, "text/css")],
+        include_str!("../static/uplot.min.css"),
+    )
+}
+
+async fn static_htmx_js() -> impl IntoResponse {
+    (
+        [(axum::http::header::CONTENT_TYPE, "application/javascript")],
+        include_str!("../static/htmx.min.js"),
+    )
+}
+
+async fn static_uplot_js() -> impl IntoResponse {
+    (
+        [(axum::http::header::CONTENT_TYPE, "application/javascript")],
+        include_str!("../static/uplot.min.js"),
     )
 }
