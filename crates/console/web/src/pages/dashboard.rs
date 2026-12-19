@@ -3,11 +3,8 @@
 use ocp_console_usecases::DashboardView;
 use sycamore::prelude::*;
 
-use crate::components::{
-    ChartKind, ChartSpec, PeriodPills, RankList, RequestTable, StatCard, UPlotChart, uplot_palette,
-};
+use crate::components::{RankList, RequestTable, StatCard};
 use crate::fmt;
-use crate::svg;
 
 /// Renders the quota meter card content for one progress.
 fn quota_meter_card(view: &DashboardView) -> View {
@@ -178,99 +175,16 @@ fn dashboard_header() -> View {
     }
 }
 
-fn dashboard_chart_spec(
-    days: &[ocp_console_usecases::DaySeriesRow],
-    model_names: &[String],
-) -> ChartSpec {
-    let mut labels = model_names.to_vec();
-    for day in days {
-        for (model, _) in &day.series {
-            if !labels.contains(model) {
-                labels.push(model.clone());
-            }
-        }
-    }
-    let palette = uplot_palette();
-    let colors: Vec<String> = (0..labels.len())
-        .map(|idx| palette[idx % palette.len()].to_owned())
-        .collect();
-    let timestamps: Vec<i64> = days
-        .iter()
-        .map(|day| i64::try_from(day.day_start_ms / 1_000).unwrap_or(0))
-        .collect();
-    let series: Vec<Vec<Option<f64>>> = labels
-        .iter()
-        .map(|label| {
-            days.iter()
-                .map(|day| {
-                    let value = day
-                        .series
-                        .iter()
-                        .find(|(model, _)| model == label)
-                        .map_or(0, |(_, v)| *v);
-                    Some(value as f64)
-                })
-                .collect()
-        })
-        .collect();
-    ChartSpec {
-        kind: ChartKind::StackedBars,
-        sync: None,
-        labels,
-        colors,
-        timestamps,
-        series,
-    }
-}
-
-fn chart_section(view: &DashboardView) -> View {
-    let model_names: Vec<String> = view.models.iter().map(|row| row.model.clone()).collect();
-    let chart = svg::stacked_bars(
-        &view.days,
-        &model_names,
-        "Token usage over the selected period",
-    );
-    let spec = dashboard_chart_spec(&view.days, &model_names);
+fn token_shares_panel(view: &DashboardView) -> View {
+    let token_shares = view.token_shares.clone();
     view! {
         section(class="fe-panel") {
             div(class="fe-panel__head") {
-                h2(class="fe-panel__title") { "Usage over time" }
-                span(class="fe-panel__meta") { "tokens · data may lag up to 60 seconds" }
+                h2(class="fe-panel__title") { "By token" }
+                span(class="fe-panel__meta") { "share" }
             }
             div(class="fe-panel__body") {
-                UPlotChart(spec=spec, fallback=chart)
-            }
-        }
-    }
-}
-
-fn rank_grid(view: &DashboardView) -> View {
-    let models: Vec<(String, u8)> = view
-        .models
-        .iter()
-        .take(5)
-        .map(|row| (row.model.clone(), row.share_percent))
-        .collect();
-    let token_shares = view.token_shares.clone();
-    view! {
-        section(class="fe-grid fe-grid--2", "aria-label"="Usage breakdowns") {
-            article(class="fe-panel") {
-                div(class="fe-panel__head") {
-                    h2(class="fe-panel__title") { "By model" }
-                    span(class="fe-panel__meta") { "top 5 · share" }
-                }
-                div(class="fe-panel__body") {
-                    RankList(rows=models, empty_message="No usage in this period yet.")
-                }
-            }
-            article(class="fe-panel") {
-                div(class="fe-panel__head") {
-                    h2(class="fe-panel__title") { "By token" }
-                    span(class="fe-panel__meta") { "share" }
-                }
-                div(class="fe-panel__body") {
-                    RankList(rows=token_shares, empty_message="No usage in this period yet.")
-                }
+                RankList(rows=token_shares, empty_message="No usage in this period yet.")
             }
         }
     }
@@ -331,39 +245,52 @@ pub(crate) fn stat_with_opt_sub(label: &'static str, value: String, sub: Option<
     }
 }
 
+/// Sections-shaped projection of the dashboard for the shared anatomy
+/// renderers (`usage_sections.rs`); also reused by the admin member
+/// drill-down, which embeds the same `DashboardView`.
+pub(crate) fn sections_of(
+    view: &DashboardView,
+    base_path: &str,
+) -> crate::pages::usage_sections::UsageSections {
+    crate::pages::usage_sections::UsageSections {
+        base_path: base_path.to_owned(),
+        period: view.period,
+        model_filter: view.model_filter.clone(),
+        models_available: view.models_available.clone(),
+        totals: view.totals,
+        traffic: view.traffic.clone(),
+        breakdown: view.models.clone(),
+    }
+}
+
 /// Renders the full `<main>` fragment for the dashboard.
 pub(crate) fn render(view: &DashboardView) -> View {
+    let sections = sections_of(view, "");
     let header = dashboard_header();
     let banner = quota_banner(view);
     let quota_card = quota_meter_card(view);
-    let breakdown = quota_breakdown(view);
-    let chart = chart_section(view);
-    let ranks = rank_grid(view);
+    let quota_sources = quota_breakdown(view);
+    let pills = crate::pages::usage_sections::period_pills(&sections);
+    let filters = crate::pages::usage_sections::filter_bar(&sections);
+    let traffic = crate::pages::usage_sections::traffic_panel(&sections);
+    let breakdown = crate::pages::usage_sections::breakdown_panel(&sections);
+    let token_panel = token_shares_panel(view);
     let recent = recent_panel(view);
-    let tokens_card = stat_with_opt_sub(
-        "Tokens",
-        fmt::tokens(view.totals.input_tokens + view.totals.output_tokens),
-        tokens_subline(&view.totals),
-    );
-    let requests_card = stat_with_opt_sub(
-        "Requests",
-        view.totals.requests.to_string(),
-        speed_subline(&view.totals),
-    );
-    let cost_value = format!("~{}", fmt::cost(view.totals.cost_micro_usd));
+    let mut cards = crate::pages::usage_sections::kpi_cards(&sections);
+    cards.push(quota_card);
+    let cards = View::from(cards);
     let content = view! {
         (header)
         (banner)
-        PeriodPills(active=view.period, base="")
+        (pills)
+        (filters)
         section(class="fe-stats", "aria-label"="Usage summary") {
-            (tokens_card)
-            (requests_card)
-            StatCard(label="Est. cost", value=cost_value)
-            (quota_card)
+            (cards)
         }
-        (chart)
-        (ranks)
+        (traffic)
         (breakdown)
+        (token_panel)
+        (quota_sources)
         (recent)
         div(id="request-drawer") {}
     };

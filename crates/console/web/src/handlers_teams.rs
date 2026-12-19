@@ -1,6 +1,6 @@
 //! Team administration handlers.
 
-use axum::extract::{Form, Path, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Response};
 
@@ -163,12 +163,18 @@ pub(crate) async fn admin_team_detail<B: ConsoleOperations>(
     headers: HeaderMap,
     uri: Uri,
     Path(id): Path<String>,
+    Query(query): Query<crate::handlers::PeriodQuery>,
 ) -> Result<Response, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
     let view = state
         .ops
-        .team_detail(identity_clone(&identity), TeamId::new(&id))
+        .team_detail(
+            identity_clone(&identity),
+            TeamId::new(&id),
+            ocp_console_usecases::Period::parse(query.period.as_deref()),
+            crate::handlers::model_filter(query.model),
+        )
         .await
         .map_err(|_| internal_error())?
         .ok_or_else(|| {
@@ -179,13 +185,19 @@ pub(crate) async fn admin_team_detail<B: ConsoleOperations>(
             )
         })?;
     let detail_state = pages::admin_teams::TeamDetailState::default();
-    Ok(respond(
+    let period = ocp_console_usecases::Period::parse(query.period.as_deref());
+    let mut response = respond(&headers, &identity, "Team", shell::Nav::AdminTeams, || {
+        pages::admin_teams::render_detail(&view, &detail_state)
+    });
+    let base = format!("/admin/teams/{id}");
+    crate::handlers::push_canonical_usage_url(
         &headers,
-        &identity,
-        "Team",
-        shell::Nav::AdminTeams,
-        || pages::admin_teams::render_detail(&view, &detail_state),
-    ))
+        &mut response,
+        &base,
+        period,
+        view.usage.model_filter.as_deref(),
+    );
+    Ok(response)
 }
 
 pub(crate) async fn update_team<B: ConsoleOperations>(
@@ -253,7 +265,12 @@ async fn render_team_detail<B: ConsoleOperations>(
 ) -> Result<Response, Response> {
     let view = state
         .ops
-        .team_detail(identity_clone(identity), team_id)
+        .team_detail(
+            identity_clone(identity),
+            team_id,
+            ocp_console_usecases::Period::MonthToDate,
+            None,
+        )
         .await
         .map_err(|_| internal_error())?
         .ok_or_else(|| {
@@ -381,7 +398,12 @@ pub(crate) async fn remove_member<B: ConsoleOperations>(
     }
     let view = state
         .ops
-        .team_detail(identity_clone(&identity), team_id)
+        .team_detail(
+            identity_clone(&identity),
+            team_id,
+            ocp_console_usecases::Period::MonthToDate,
+            None,
+        )
         .await
         .map_err(|_| internal_error())?
         .ok_or_else(|| {

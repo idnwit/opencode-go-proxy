@@ -22,6 +22,8 @@ mod shell;
 mod ssr;
 mod svg;
 #[cfg(test)]
+mod team_usage_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod testsupport;

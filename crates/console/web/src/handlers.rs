@@ -18,7 +18,13 @@ use crate::shell;
 
 #[derive(serde::Deserialize)]
 pub(crate) struct PeriodQuery {
-    period: Option<String>,
+    pub(crate) period: Option<String>,
+    pub(crate) model: Option<String>,
+}
+
+/// Parses the optional exact-model filter shared by usage screens.
+pub(crate) fn model_filter(query_model: Option<String>) -> Option<String> {
+    query_model.filter(|model| !model.is_empty())
 }
 
 #[derive(serde::Deserialize)]
@@ -103,16 +109,49 @@ pub(crate) async fn dashboard<B: ConsoleOperations>(
     let period = Period::parse(query.period.as_deref());
     let view = state
         .ops
-        .dashboard(identity_clone(&identity), period)
+        .dashboard(identity_clone(&identity), period, model_filter(query.model))
         .await
         .map_err(|_| internal_error())?;
-    Ok(respond(
+    let mut response = respond(
         &headers,
         &identity,
         "Dashboard",
         shell::Nav::Dashboard,
         || pages::dashboard::render(&view),
-    ))
+    );
+    push_canonical_usage_url(
+        &headers,
+        &mut response,
+        "/",
+        period,
+        view.model_filter.as_deref(),
+    );
+    Ok(response)
+}
+
+/// Pushes the canonical period+model URL for htmx-driven filter changes so
+/// the shared anatomy stays shareable (`04-usage-views.md` rule 6); period
+/// pills carry their own `hx-push-url`, but the filter form does not.
+pub(crate) fn push_canonical_usage_url(
+    headers: &HeaderMap,
+    response: &mut Response,
+    base: &str,
+    period: ocp_console_usecases::Period,
+    model: Option<&str>,
+) {
+    if !is_htmx(headers) {
+        return;
+    }
+    let mut canonical = format!("{base}?period={}", period.as_str());
+    if let Some(model) = model {
+        canonical.push_str(&format!("&model={}", crate::url_encode(model)));
+    }
+    if let Ok(value) = axum::http::HeaderValue::from_str(&canonical) {
+        response.headers_mut().insert(
+            axum::http::header::HeaderName::from_static("hx-push-url"),
+            value,
+        );
+    }
 }
 
 pub(crate) async fn tokens_page<B: ConsoleOperations>(

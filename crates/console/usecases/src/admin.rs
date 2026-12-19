@@ -90,6 +90,10 @@ pub struct AdminMemberView {
     pub sources: Vec<(String, QuotaPolicy)>,
     /// The member's token rows for admin revocation; never carries plaintext.
     pub tokens: Vec<crate::TokenRow>,
+    /// The member usage anatomy for the selected period — the same assembly
+    /// the member sees at `/`, so the admin drill-down answers with the
+    /// member's own numbers (`04-usage-views.md` unified anatomy).
+    pub usage_view: crate::DashboardView,
 }
 
 /// Assembles the fleet view for one window.
@@ -225,11 +229,14 @@ where
 /// Assembles the admin drill-down for one member.
 pub(crate) async fn member_detail<S>(
     storage: &S,
+    live_requests: &dyn crate::live_requests::LiveRequestLog,
     user: &UserId,
+    period: crate::period::Period,
+    model_filter: Option<String>,
     now_unix: u64,
 ) -> Result<AdminMemberView, ConsoleError>
 where
-    S: AccountStore + UsageStore + QuotaStore,
+    S: AccountStore + UsageStore + QuotaStore + ocp_storage_contract::TimeSeriesStore,
 {
     let month = ocp_kernel_quota::QuotaPeriod::containing(now_unix);
     let query = UsageQuery::new(
@@ -263,6 +270,9 @@ where
         .await
         .map_err(|_| ConsoleError::Backend)?;
     let tokens = crate::tokens::list_rows(storage, user, now_unix).await?;
+    let usage_view =
+        crate::dashboard::assemble(storage, live_requests, user, period, model_filter, now_unix)
+            .await?;
     Ok(AdminMemberView {
         user_id: user.clone(),
         display_name: member
@@ -283,6 +293,7 @@ where
         cost,
         sources,
         tokens,
+        usage_view,
     })
 }
 

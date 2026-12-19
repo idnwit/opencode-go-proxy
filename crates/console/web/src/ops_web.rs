@@ -67,8 +67,11 @@ where
         &self,
         identity: ConsoleIdentity,
         period: Period,
+        model_filter: Option<String>,
     ) -> Result<DashboardView, ConsoleError> {
-        self.usecases().member_dashboard(&identity, period).await
+        self.usecases()
+            .member_dashboard(&identity, period, model_filter)
+            .await
     }
 
     async fn token_usage(
@@ -146,8 +149,12 @@ where
         &self,
         identity: ConsoleIdentity,
         user: UserId,
+        period: Period,
+        model_filter: Option<String>,
     ) -> Result<AdminMemberView, ConsoleError> {
-        self.usecases().admin_member(&identity, &user).await
+        self.usecases()
+            .admin_member(&identity, &user, period, model_filter)
+            .await
     }
 
     async fn set_private_policy(
@@ -230,8 +237,12 @@ where
         &self,
         identity: ConsoleIdentity,
         team: TeamId,
+        period: Period,
+        model_filter: Option<String>,
     ) -> Result<Option<AdminTeamView>, ConsoleError> {
-        self.usecases().admin_team_detail(&identity, &team).await
+        self.usecases()
+            .admin_team_detail(&identity, &team, period, model_filter)
+            .await
     }
 
     async fn pool_view(&self, identity: ConsoleIdentity) -> Result<AdminPoolView, ConsoleError> {

@@ -127,10 +127,11 @@ where
         &self,
         identity: ConsoleIdentity,
         period: Period,
+        model_filter: Option<String>,
     ) -> Result<DashboardView, ConsoleError> {
         self.account
             .usecases
-            .member_dashboard(&identity, period)
+            .member_dashboard(&identity, period, model_filter)
             .await
     }
 
@@ -215,8 +216,13 @@ where
         &self,
         identity: ConsoleIdentity,
         user: UserId,
+        period: Period,
+        model_filter: Option<String>,
     ) -> Result<AdminMemberView, ConsoleError> {
-        self.account.usecases.admin_member(&identity, &user).await
+        self.account
+            .usecases
+            .admin_member(&identity, &user, period, model_filter)
+            .await
     }
 
     async fn set_private_policy(
@@ -306,10 +312,12 @@ where
         &self,
         identity: ConsoleIdentity,
         team: TeamId,
+        period: Period,
+        model_filter: Option<String>,
     ) -> Result<Option<AdminTeamView>, ConsoleError> {
         self.account
             .usecases
-            .admin_team_detail(&identity, &team)
+            .admin_team_detail(&identity, &team, period, model_filter)
             .await
     }
 

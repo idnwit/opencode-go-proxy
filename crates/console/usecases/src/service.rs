@@ -90,22 +90,6 @@ where
         (self.clock)()
     }
 
-    /// Builds one member's dashboard for the selected period.
-    pub async fn member_dashboard(
-        &self,
-        identity: &ConsoleIdentity,
-        period: Period,
-    ) -> Result<DashboardView, ConsoleError> {
-        assemble(
-            self.storage(),
-            &*self.live_requests,
-            identity.user_id(),
-            period,
-            self.now_unix(),
-        )
-        .await
-    }
-
     /// Creates one self-service downstream token, returning plaintext once.
     pub async fn create_token(
         &self,
@@ -219,16 +203,6 @@ where
         admin::fleet(self.storage(), from_ms, to_ms).await
     }
 
-    /// Builds the admin drill-down for one member.
-    pub async fn admin_member(
-        &self,
-        identity: &ConsoleIdentity,
-        user: &UserId,
-    ) -> Result<admin::AdminMemberView, ConsoleError> {
-        require_admin(identity)?;
-        admin::member_detail(self.storage(), user, self.now_unix()).await
-    }
-
     /// Replaces a member's private quota policy; admin only.
     ///
     /// `docs/specs/console/02-quota.md` admin rule 2: enforcement recomputes
@@ -325,16 +299,6 @@ where
     ) -> Result<Vec<crate::admin_teams::AdminTeamRow>, ConsoleError> {
         require_admin(identity)?;
         crate::admin_teams::teams_list(self.storage(), self.now_unix()).await
-    }
-
-    /// Builds the admin team detail view.
-    pub async fn admin_team_detail(
-        &self,
-        identity: &ConsoleIdentity,
-        team: &ocp_kernel_accounts::TeamId,
-    ) -> Result<Option<crate::admin_teams::AdminTeamView>, ConsoleError> {
-        require_admin(identity)?;
-        crate::admin_teams::team_detail(self.storage(), team, self.now_unix()).await
     }
 
     /// Builds the admin key-pool view: runtime state, stored metadata, and
@@ -583,6 +547,69 @@ where
         + ocp_storage_contract::TimeSeriesStore,
     U: UpstreamClient,
 {
+    /// Builds one member's dashboard for the selected period.
+    ///
+    /// The traffic chart reads the minute-grain timeseries counters, so the
+    /// assembly requires the time-series port alongside the billing stores.
+    pub async fn member_dashboard(
+        &self,
+        identity: &ConsoleIdentity,
+        period: Period,
+        model_filter: Option<String>,
+    ) -> Result<DashboardView, ConsoleError> {
+        assemble(
+            self.storage(),
+            &*self.live_requests,
+            identity.user_id(),
+            period,
+            model_filter,
+            self.now_unix(),
+        )
+        .await
+    }
+
+    /// Builds the admin drill-down for one member, embedding the same usage
+    /// anatomy the member sees (`04-usage-views.md` unified anatomy).
+    pub async fn admin_member(
+        &self,
+        identity: &ConsoleIdentity,
+        user: &UserId,
+        period: Period,
+        model_filter: Option<String>,
+    ) -> Result<admin::AdminMemberView, ConsoleError> {
+        require_admin(identity)?;
+        admin::member_detail(
+            self.storage(),
+            &*self.live_requests,
+            user,
+            period,
+            model_filter,
+            self.now_unix(),
+        )
+        .await
+    }
+
+    /// Builds the admin team detail view with the unified usage anatomy
+    /// derived at query time over current members.
+    pub async fn admin_team_detail(
+        &self,
+        identity: &ConsoleIdentity,
+        team: &ocp_kernel_accounts::TeamId,
+        period: Period,
+        model_filter: Option<String>,
+    ) -> Result<Option<crate::admin_teams::AdminTeamView>, ConsoleError> {
+        require_admin(identity)?;
+        crate::admin_teams::team_detail(
+            self.storage(),
+            &*self.live_requests,
+            team,
+            period,
+            model_filter,
+            self.now_unix(),
+        )
+        .await
+    }
+
     /// Builds the downstream-token usage detail view (`/tokens/{id}`).
     ///
     /// Ownership resolves inside the assembly: a token foreign to the

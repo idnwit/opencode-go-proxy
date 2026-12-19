@@ -50,6 +50,7 @@ pub trait ConsoleOperations: Send + Sync + 'static {
         &self,
         identity: ConsoleIdentity,
         period: Period,
+        model_filter: Option<String>,
     ) -> impl Future<Output = Result<DashboardView, ConsoleError>> + Send;
 
     /// Builds the owner-scoped token usage detail view (`/tokens/{id}`).
@@ -117,6 +118,8 @@ pub trait ConsoleOperations: Send + Sync + 'static {
         &self,
         identity: ConsoleIdentity,
         user: UserId,
+        period: Period,
+        model_filter: Option<String>,
     ) -> impl Future<Output = Result<AdminMemberView, ConsoleError>> + Send;
 
     /// Replaces a member's private policy.
@@ -184,6 +187,8 @@ pub trait ConsoleOperations: Send + Sync + 'static {
         &self,
         identity: ConsoleIdentity,
         team: TeamId,
+        period: Period,
+        model_filter: Option<String>,
     ) -> impl Future<Output = Result<Option<AdminTeamView>, ConsoleError>> + Send;
 
     /// Builds the admin key-pool view.

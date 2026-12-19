@@ -25,7 +25,7 @@
 use std::collections::BTreeMap;
 
 use ocp_kernel_accounts::{DownstreamKeyId, Role, UserId};
-use ocp_metrics_engine::{Aggregation, LabelMatcher};
+use ocp_metrics_engine::LabelMatcher;
 use ocp_storage_contract::{AccountStore, TimeSeriesStore, UsageGroup, UsageQuery, UsageStore};
 
 use crate::dashboard::{Totals, headline_totals};
@@ -34,18 +34,9 @@ use crate::period::Period;
 use crate::requests::RequestRow;
 use crate::{ConsoleError, ConsoleIdentity, tokens};
 
-/// Requests-over-time series aligned columnar for chart rendering.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TrafficSeries {
-    /// Bucket start timestamps in unix seconds, ascending.
-    pub timestamps: Vec<i64>,
-    /// Model labels in ranked order (total requests desc, then name).
-    pub labels: Vec<String>,
-    /// Per-model values aligned to `timestamps` (`None` = no data bucket).
-    pub series: Vec<Vec<Option<f64>>>,
-    /// Bucket width in seconds of the queried resolution tier.
-    pub bucket_secs: u64,
-}
+// The columnar traffic shape moved to `traffic.rs` when the member and team
+// screens grew the same chart; re-exported here so existing imports survive.
+pub use crate::traffic::TrafficSeries;
 
 /// One per-model breakdown row. Only request counts are key-scoped exact;
 /// token and cost split is not queryable (module docs).
@@ -182,34 +173,20 @@ fn rollup_tokens(row: &ocp_storage_contract::UsageAggregate) -> u64 {
     row.input_tokens() + row.output_tokens() + row.cache_read_tokens()
 }
 
-/// Per-model merged bucket grid: model -> coarse bucket start -> requests.
-type ModelBuckets = BTreeMap<String, BTreeMap<u64, f64>>;
-
-/// Queries request counters across every ladder tier finer-or-equal to the
-/// span-selected resolution and merges them onto that resolution's grid.
-///
-/// The rolling ladder of `../core/07-timeseries-metrics.md` *moves* data
-/// upward as it ages: a single-tier scan of the span-selected resolution
-/// misses everything younger than that tier's compaction horizon (the last
-/// ~24h for `1h` queries, the last hour for `30m` queries). Because
-/// compaction prunes what it rolls up, every datum lives in exactly one
-/// tier at a time, so summing tiers double-counts nothing; because the
-/// compaction ratios are integer-aligned, fine buckets always land whole
-/// inside coarse buckets.
+/// Queries request counters across the ladder union and merges them onto the
+/// span resolution's grid; semantics documented in `traffic.rs` and
+/// `ladder_query.rs`.
 async fn merged_traffic<S>(
     storage: &S,
     owner: &UserId,
     token: &DownstreamKeyId,
     from_unix_s: u64,
     to_unix_s: u64,
-) -> Result<(ModelBuckets, u64), ConsoleError>
+) -> Result<(crate::traffic::ModelBuckets, u64), ConsoleError>
 where
     S: TimeSeriesStore,
 {
-    // Shared ladder-union semantics (`ladder_query.rs`): counters regrid
-    // exactly onto the span resolution because compaction never duplicates
-    // data across tiers and ratios are integer-aligned.
-    let streams = crate::ladder_query::union_range_query(
+    crate::traffic::merged_model_traffic(
         storage,
         "ocp_requests_total",
         vec![
@@ -218,69 +195,8 @@ where
         ],
         from_unix_s,
         to_unix_s,
-        &["model"],
-        Aggregation::Sum,
     )
-    .await?;
-    let mut merged: ModelBuckets = BTreeMap::new();
-    for stream in &streams {
-        let model = stream.labels.get("model").unwrap_or("unknown").to_owned();
-        let buckets = merged.entry(model).or_default();
-        for point in &stream.points {
-            *buckets.entry(point.timestamp_unix_s).or_insert(0.0) += point.value;
-        }
-    }
-    let span = to_unix_s - from_unix_s;
-    Ok((
-        merged,
-        crate::ladder_query::span_resolution(span).duration_secs(),
-    ))
-}
-
-/// Builds columnar chart series and per-model totals from the merged grid.
-fn align_traffic(
-    merged: &ModelBuckets,
-    bucket_secs: u64,
-) -> (TrafficSeries, BTreeMap<String, u64>) {
-    let mut model_totals: BTreeMap<String, u64> = BTreeMap::new();
-    let mut ts_set = std::collections::BTreeSet::new();
-    for (model, buckets) in merged {
-        ts_set.extend(buckets.keys().copied());
-        for value in buckets.values() {
-            *model_totals.entry(model.clone()).or_insert(0) += *value as u64;
-        }
-    }
-    let all_ts: Vec<u64> = ts_set.into_iter().collect();
-    let mut ranked: Vec<String> = model_totals.keys().cloned().collect();
-    ranked.sort_by_key(|model| {
-        (
-            std::cmp::Reverse(model_totals.get(model).copied().unwrap_or(0)),
-            model.clone(),
-        )
-    });
-    let timestamps: Vec<i64> = all_ts
-        .iter()
-        .map(|ts| i64::try_from(*ts).unwrap_or(0))
-        .collect();
-    let series = ranked
-        .iter()
-        .map(|model| {
-            let buckets = merged.get(model);
-            all_ts
-                .iter()
-                .map(|ts| buckets.and_then(|map| map.get(ts).copied()))
-                .collect()
-        })
-        .collect();
-    (
-        TrafficSeries {
-            timestamps,
-            labels: ranked,
-            series,
-            bucket_secs,
-        },
-        model_totals,
-    )
+    .await
 }
 
 fn breakdown_rows(model_totals: &BTreeMap<String, u64>, ranked: &[String]) -> Vec<TokenModelRow> {
@@ -353,7 +269,7 @@ where
     let to_unix_s = to_ms / 1_000;
     let (merged, bucket_secs) =
         merged_traffic(storage, &owner, token, from_unix_s, to_unix_s).await?;
-    let (mut traffic, model_totals) = align_traffic(&merged, bucket_secs);
+    let (mut traffic, model_totals) = crate::traffic::align_traffic(&merged, bucket_secs);
 
     let mut ranked: Vec<String> = model_totals.keys().cloned().collect();
     ranked.sort_by_key(|model| {
@@ -367,21 +283,7 @@ where
     // The model filter applies to traffic and the breakdown, never the KPI
     // row (`04-usage-views.md` unified anatomy rule 1).
     if let Some(filter) = &model_filter {
-        let keep: Vec<usize> = traffic
-            .labels
-            .iter()
-            .enumerate()
-            .filter(|(_, label)| *label == filter)
-            .map(|(index, _)| index)
-            .collect();
-        traffic.series = keep
-            .iter()
-            .map(|index| traffic.series[*index].clone())
-            .collect();
-        traffic.labels = keep
-            .iter()
-            .map(|index| traffic.labels[*index].clone())
-            .collect();
+        crate::traffic::filter_traffic(&mut traffic, filter);
     }
     let ranked_filtered: Vec<String> = match &model_filter {
         Some(filter) => ranked

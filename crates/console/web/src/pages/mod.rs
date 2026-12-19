@@ -9,5 +9,7 @@ pub(crate) mod how_to_use;
 pub(crate) mod pool_key_charts;
 pub(crate) mod pool_key_detail;
 pub(crate) mod requests;
+pub(crate) mod team_usage;
 pub(crate) mod token_usage;
 pub(crate) mod tokens;
+pub(crate) mod usage_sections;
