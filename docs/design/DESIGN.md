@@ -2,7 +2,7 @@
 
 Status: draft — normative once approved. Every future console screen must compose these layouts and components; introducing a new component requires adding it to the catalog first.
 
-Abstract: Dark, dense, single-accent design for the opencode-go-proxy console, in the visual tradition of inference platforms. Server-rendered HTML with htmx fragments; charts are server-rendered SVG; no JavaScript framework. Tokens live in `tokens.css`, implementations in `components.css`, the living catalog is `components.html` and `layouts.html`. Typed Rust components live in `crates/console/web/src/components/` and render through sycamore 0.9.4 server-only SSR with no WASM or hydration.
+Abstract: Dark, dense, single-accent design for the opencode-go-proxy console, in the visual tradition of inference platforms. Server-rendered HTML with htmx fragments; no JavaScript framework. Time-series charts render server-side as SVG inside a `UPlotChart` element whose escaped `data-fe-chart` spec lets uPlot progressively enhance them for interaction; the SVG stays the no-JS fallback. Tokens live in `tokens.css`, implementations in `components.css`, the living catalog is `components.html` and `layouts.html`. Typed Rust components live in `crates/console/web/src/components/` and render through sycamore 0.9.4 server-only SSR with no WASM or hydration.
 
 ## Principles
 
@@ -45,7 +45,7 @@ Canonical implementations live in `components.html` with every state. Class name
 | filter bar + period pills | `.filter-bar` `.pill-option` | active, inactive |
 | stat card | `.stat-card` | plain, with delta, with quota meter, warn highlight |
 | quota meter | `.quota-meter` | green <80%, amber ≥80%, red 100% |
-| bar chart (SVG) | `.chart-wrap svg` | flat bars, stacked bars, empty ghost bars |
+| time-series chart | `.fe-chart.fe-uplot` `data-fe-chart` | SVG fallback always rendered; uPlot mounts over `.fe-uplot__mount` when available; `data-fe-sync` groups share cursors |
 | histogram strip | `.histogram-strip` | default |
 | ranked list | `.rank-row` | 1–5 rows |
 | data table | `.data-table` | default, hover, selected row, dimmed/revoked row, empty |
@@ -72,15 +72,15 @@ Rules:
 3. Buttons: one `.btn-primary` per view maximum.
 4. Cost and token caps in the policy editor use the same row pattern; cost inputs carry a `$` prefix label and accept dollars, stored as micro-USD.
 5. Quota displays in tables use compact policy format: `500k total · $50 cost · 2 model caps`.
-6. Charts: single accent fill by default; categorical series use `--chart-1..6` in fixed order; no gridlines except baseline; tooltips are native `<title>`.
+6. Charts: single accent fill by default; categorical series use `--chart-1..6` in fixed order; no gridlines except baseline. Time-series panels use `UPlotChart`: the server renders the SVG fallback and an HTML-escaped `data-fe-chart` JSON spec (never `dangerously_set_inner_html`); uPlot mounts client-side for zoom/hover when loaded, and panels sharing a `data-fe-sync` group sync cursors.
 
 ## Interaction budget
 
 - htmx covers everything: filter swaps, inline edit, drawer fragments, modal morph, cursor pagination.
 - One handler serves full page or fragment depending on the `HX-Request` header; URLs stay canonical.
-- Charts re-render server-side inside swapped fragments; no client chart state exists.
+- Charts re-render server-side inside swapped fragments; uPlot re-mounts on `htmx:afterSwap` from the escaped spec. The server-rendered SVG fallback is the only chart state; no client chart state is authoritative.
 - No WASM islands in v1.
-- Global vanilla JS under 50 lines: clipboard copy, dialog show/hide, drawer close on Esc.
+- Global vanilla JS covers clipboard copy, modal/drawer dismissal, and uPlot progressive enhancement (`initFeCharts` mounts from escaped `data-fe-chart` specs and syncs `data-fe-sync` cursor groups). It holds no authoritative state; every interaction re-renders server-side.
 
 ## Files
 
