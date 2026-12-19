@@ -142,7 +142,8 @@ fn effective_observation(
                 obs.cost()
                     .map(|c| ObservedCost::from_decimal_lexeme(c.as_decimal_lexeme().to_owned())),
                 obs.billing_source().map(str::to_owned),
-                obs.allowance(),
+                obs.allowance()
+                    .map(|a| ObservedCost::from_decimal_lexeme(a.as_decimal_lexeme().to_owned())),
             ))
         }
         None => facts.request_model.clone().map(|model| {

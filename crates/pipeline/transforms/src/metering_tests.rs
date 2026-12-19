@@ -94,7 +94,7 @@ fn anthropic_message_delta_yields_usage_observation() {
         "cost lexeme must be exact"
     );
     assert_eq!(obs.billing_source(), Some("go"));
-    assert_eq!(obs.allowance(), Some(87));
+    assert_eq!(obs.allowance().map(|a| a.as_decimal_lexeme()), Some("87"));
 }
 
 #[test]
@@ -446,7 +446,7 @@ fn oversized_non_streaming_body_still_forwards_byte_identical() {
 }
 
 #[test]
-fn top_level_usage_cost_is_observed_when_opencode_cost_is_absent() {
+fn subscription_zero_cost_falls_back_to_nonzero_list_cost() {
     let body = br#"{"id":"chatcmpl-1","object":"chat.completion","model":"beam-contributor","usage":{"prompt_tokens":51,"completion_tokens":31,"cost":0,"opencode":{"billing_source":"go","list_cost":0.0042,"allowance":0,"tokens":{"input":51,"output":31}}}}"#;
     let mut metering = EgressMetering::new();
     let actions = metering.transform(
@@ -456,7 +456,56 @@ fn top_level_usage_cost_is_observed_when_opencode_cost_is_absent() {
     let (_, emitted) = split_actions(actions);
     assert_eq!(emitted.len(), 1);
     let obs = &emitted[0];
-    assert_eq!(obs.cost().map(|c| c.as_decimal_lexeme()), Some("0"));
+    assert_eq!(
+        obs.cost().map(|c| c.as_decimal_lexeme()),
+        Some("0.0042"),
+        "subscription zero cost is a routing artifact; list_cost is the consumption measure"
+    );
+}
+
+#[test]
+fn zero_cost_is_truthful_under_free_billing() {
+    let body = br#"{"id":"chatcmpl-1b","object":"chat.completion","model":"free-model","usage":{"prompt_tokens":51,"completion_tokens":31,"cost":0,"opencode":{"billing_source":"free","list_cost":0.0042,"allowance":0,"tokens":{"input":51,"output":31}}}}"#;
+    let mut metering = EgressMetering::new();
+    let actions = metering.transform(
+        Frame::BodyChunk(BodyChunk::from_bytes(body.to_vec())),
+        &downstream_context(ProtocolFamily::OpenAiChatCompletions),
+    );
+    let (_, emitted) = split_actions(actions);
+    assert_eq!(emitted.len(), 1);
+    assert_eq!(
+        emitted[0].cost().map(|c| c.as_decimal_lexeme()),
+        Some("0"),
+        "free billing never falls back to list_cost"
+    );
+}
+
+#[test]
+fn message_delta_real_world_go_billing_collects_cost_and_allowance() {
+    // Real upstream shape (2026-12): subscription-billed Messages streams report
+    // top-level cost as zero with list_cost/allowance carrying fractional dollars.
+    let event = r#"data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"cache_creation_input_tokens":0,"cache_read_input_tokens":50304,"cost":0,"input_tokens":3245,"opencode":{"allowance":0.00060652,"billing_source":"go","list_cost":0.00101086,"tokens":{"cache_read":50304,"cache_write_1h":0,"cache_write_5m":0,"input":3245,"output":622,"reasoning":306}},"output_tokens":622}}"#;
+    let mut metering = EgressMetering::new();
+    let frame = sse_frame(event);
+    let actions = metering.transform(
+        frame,
+        &downstream_context(ProtocolFamily::AnthropicMessages),
+    );
+    let (_, emitted) = split_actions(actions);
+    assert_eq!(emitted.len(), 1);
+    let obs = &emitted[0];
+    assert_eq!(
+        obs.cost().map(|c| c.as_decimal_lexeme()),
+        Some("0.00101086"),
+        "go-billing zero cost falls back to list_cost"
+    );
+    assert_eq!(
+        obs.allowance().map(|a| a.as_decimal_lexeme()),
+        Some("0.00060652"),
+        "fractional-dollar allowance survives the wire"
+    );
+    assert_eq!(obs.cache_read_tokens(), Some(50304));
+    assert_eq!(obs.billing_source(), Some("go"));
 }
 
 #[test]

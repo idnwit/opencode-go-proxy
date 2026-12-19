@@ -70,7 +70,7 @@ fn chat_body() -> Vec<u8> {
 }
 
 fn nonstream_response() -> Vec<u8> {
-    br#"{"object":"chat.completion","model":"gpt-test","usage":{"prompt_tokens":10,"completion_tokens":5,"opencode":{"cost":0.001,"billing_source":"go","allowance":7}}}"#
+    br#"{"object":"chat.completion","model":"gpt-test","usage":{"prompt_tokens":10,"completion_tokens":5,"opencode":{"cost":0.001,"billing_source":"go","allowance":0.000007}}}"#
         .to_vec()
 }
 
@@ -199,7 +199,7 @@ async fn happy_path_non_streaming_bytes_and_metered_record() {
         Some(1000),
         "0.001 USD in micro"
     );
-    assert_eq!(record.allowance(), Some(7));
+    assert_eq!(record.allowance(), Some(7), "0.000007 USD in micro");
     assert_eq!(record.billing_source(), Some("go"));
     assert_eq!(record.status(), UsageStatus::Completed);
     assert_eq!(record.model(), Some("gpt-test"), "model from request body");
