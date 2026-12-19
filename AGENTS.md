@@ -65,7 +65,7 @@ brickie check --measure --format short
 cargo test --workspace --all-features --locked
 ```
 
-Note: `.brickie/` currently holds pre-existing stale state tracked separately; report `brickie` failures verbatim and never loosen rules or weaken tests to pass.
+Note: report `brickie` failures verbatim and never loosen rules or weaken tests to pass.
 Later, as the workspace and dependencies land: `cargo deny check`, `cargo machete`, provider contract tests, and deterministic streaming tests.
 
 ## Agent notes
