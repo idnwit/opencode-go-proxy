@@ -58,6 +58,10 @@ async fn how_to_use_renders_guide_with_placeholder_edge() {
         .expect("response");
     assert_eq!(response.status(), StatusCode::OK, "case=renders");
     let body = body_string(response).await;
+    assert!(
+        body.contains("<main class=\"fe-main\">"),
+        "case=content wrapped in main column"
+    );
     let cases = [
         ("How to use", "page title"),
         (

@@ -35,7 +35,7 @@ pub(crate) fn render(edge: &str, configured: bool) -> View {
     );
     let codex_env = "export OCP_API_KEY=\"<token>\"";
     let openai_hint = format!("{edge}/openai/v1");
-    view! {
+    let content = view! {
         header(class="fe-pagehead") {
             h1(class="fe-pagehead__title") { "How to use" }
             div(class="fe-toolbar") {
@@ -181,5 +181,6 @@ pub(crate) fn render(edge: &str, configured: bool) -> View {
                 }
             }
         }
-    }
+    };
+    crate::shell::main_column(content)
 }
