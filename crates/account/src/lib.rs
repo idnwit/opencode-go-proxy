@@ -17,13 +17,10 @@ mod sync;
 mod token;
 mod validate;
 
-pub use core::{
-    AccountCore, SharedRandomness, provision_member, report_record, resolve_member, sync_round,
-    validate_now,
-};
+pub use core::{AccountCore, SharedRandomness, provision_member, resolve_member};
 pub use error::AccountError;
 pub use null_upstream::NullUpstream;
-pub use ocp_internal_api::{MIN_SERVICE_TOKEN_LEN, ServiceToken, ServiceTokenError};
+pub use ocp_internal_api::{ServiceToken, ServiceTokenError};
 pub use ops::AccountOperations;
 pub use proxy::{ClockSource, proxy_router};
 pub use report::ReportDedupe;

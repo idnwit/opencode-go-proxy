@@ -160,7 +160,7 @@ impl ProxyServices {
     }
 
     /// Returns the configured bind address.
-    pub fn bind(&self) -> &str {
+    pub(crate) fn bind(&self) -> &str {
         &self.bind
     }
 }
@@ -188,30 +188,14 @@ pub async fn build_proxy(config: &ProxyBinConfig) -> Result<ProxyServices, AppEr
         OpenCodeGoClient::new(upstream_config)
             .map_err(|_| AppError::Adapter("opencode-go client construction failed"))?,
     );
-    let clock: ClockFn = Arc::new(now_unix_millis);
-    let ids: IdGenFn = Arc::new(|| format!("ur-{}", hex(&secure_random_bytes())));
-    let rewrite = IngressRewriteConfig::new(
-        String::new(),
-        config.user_agent.clone(),
-        config.inject_include_usage,
-    );
     let rollup_accumulator = Arc::new(ocp_internal_client::UsageRollupAccumulator::new());
-    let forwarder: ProductionForwarder = Forwarder::new(
+    let forwarder = Arc::new(wire_forwarder(
+        config,
+        &client,
+        material.clone(),
         upstream,
-        ocp_edge_forward::ValidateMode::Remote(ocp_internal_client::RemoteValidate::new(
-            client.clone(),
-        )),
-        ocp_edge_forward::MaterialMode::Remote(material.clone()),
-        KeyPool::new(vec![]),
-        rewrite,
-        clock,
-        ids,
-        ocp_internal_client::remote_usage_sink_with_rollup(
-            client.clone(),
-            Arc::clone(&rollup_accumulator),
-        ),
-    );
-    let forwarder = Arc::new(forwarder);
+        Arc::clone(&rollup_accumulator),
+    ));
     let (first_sync_tx, first_sync_rx) = tokio::sync::watch::channel(false);
     ocp_internal_client::spawn_usage_rollup_loop(
         Arc::new(client.clone()),
@@ -240,6 +224,36 @@ pub async fn build_proxy(config: &ProxyBinConfig) -> Result<ProxyServices, AppEr
         edge,
         bind: config.edge_bind.clone(),
     })
+}
+
+/// Wires the runtime forwarder: remote validation, remote key material, an
+/// empty boot pool (spec rule 0), and the rollup-backed usage sink.
+fn wire_forwarder(
+    config: &ProxyBinConfig,
+    client: &ocp_internal_client::InternalClient,
+    material: SharedKeyMaterial,
+    upstream: SharedUpstream,
+    rollup_accumulator: Arc<ocp_internal_client::UsageRollupAccumulator>,
+) -> ProductionForwarder {
+    let clock: ClockFn = Arc::new(now_unix_millis);
+    let ids: IdGenFn = Arc::new(|| format!("ur-{}", hex(&secure_random_bytes())));
+    let rewrite = IngressRewriteConfig::new(
+        String::new(),
+        config.user_agent.clone(),
+        config.inject_include_usage,
+    );
+    Forwarder::new(
+        upstream,
+        ocp_edge_forward::ValidateMode::Remote(ocp_internal_client::RemoteValidate::new(
+            client.clone(),
+        )),
+        ocp_edge_forward::MaterialMode::Remote(material),
+        KeyPool::new(vec![]),
+        rewrite,
+        clock,
+        ids,
+        ocp_internal_client::remote_usage_sink_with_rollup(client.clone(), rollup_accumulator),
+    )
 }
 
 /// Runs the proxy binary until ctrl-c.

@@ -1,4 +1,4 @@
-exports = ["web", "clerk"]
+exports = ["web", "clerk", "usecases"]
 [[brick]]
 name = "usecases"
 members = ["path:usecases/"]
@@ -49,3 +49,10 @@ from = "web"
 to = "clerk"
 kinds = ["uses"]
 reason = "Handshake redirect construction reuses the Clerk adapter instead of duplicating it"
+
+[[link]]
+from = "web"
+to = "usecases"
+kinds = ["implements"]
+scope = "test"
+reason = "Web test support implements the use-case ports"

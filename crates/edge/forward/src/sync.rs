@@ -61,45 +61,77 @@ pub fn reconcile_ops(
         }
     }
     for key in authoritative {
-        let id = KeyId::new(key.key_id());
-        // The invalid-credential latch: the proxy applies cause-disabled as
-        // disabled until the service reports enablement again, which only an
-        // explicit admin re-enable produces.
-        let invalid_cause = key.disable_cause() == Some(DisableCauseWire::InvalidCredential);
-        let disabled = !key.enabled() || invalid_cause;
-        let manual_cause = disabled && !invalid_cause;
-        let existing = current.iter().find(|s| s.key_id().as_str() == key.key_id());
-        match existing {
-            None => {
-                ops.push(ReconcileOp::Add(id.clone()));
-                if disabled {
-                    ops.push(ReconcileOp::SetEnabled(id.clone(), false));
-                }
-                if !key.free_models_enabled() {
-                    ops.push(ReconcileOp::SetFreeModelsEnabled(id, false));
-                }
-            }
-            Some(status) => {
-                let currently_disabled = status.lifecycle() == KeyLifecycle::Disabled;
-                let invalid_latched =
-                    status.disabled_reason() == Some(DisableReason::InvalidCredential);
-                if key.enabled() && key.clear_invalid_credential() && invalid_latched {
-                    ops.push(ReconcileOp::ClearInvalidCredential(id.clone()));
-                } else if disabled && (!currently_disabled || (manual_cause && invalid_latched)) {
-                    // A manual disable replaces a local invalid-credential
-                    // latch so the operator sees the authoritative cause.
-                    ops.push(ReconcileOp::SetEnabled(id.clone(), false));
-                } else if !disabled && currently_disabled {
-                    ops.push(ReconcileOp::SetEnabled(id.clone(), true));
-                }
-                if status.free_models_enabled() != key.free_models_enabled() {
-                    ops.push(ReconcileOp::SetFreeModelsEnabled(
-                        id,
-                        key.free_models_enabled(),
-                    ));
-                }
-            }
+        match current.iter().find(|s| s.key_id().as_str() == key.key_id()) {
+            None => ops.extend(ops_for_new_key(key)),
+            Some(status) => ops.extend(ops_for_existing_key(key, status)),
         }
+    }
+    ops
+}
+
+/// The effective authoritative disablement of one key.
+///
+/// The invalid-credential latch: the proxy applies cause-disabled as
+/// disabled until the service reports enablement again, which only an
+/// explicit admin re-enable produces.
+fn authoritatively_disabled(key: &AuthoritativeKeyWire) -> bool {
+    let invalid_cause = key.disable_cause() == Some(DisableCauseWire::InvalidCredential);
+    !key.enabled() || invalid_cause
+}
+
+/// Operations converging a key absent from the runtime pool: it enters, and
+/// non-default enablement applies on top of the active seed state.
+fn ops_for_new_key(key: &AuthoritativeKeyWire) -> Vec<ReconcileOp> {
+    let id = KeyId::new(key.key_id());
+    let mut ops = vec![ReconcileOp::Add(id.clone())];
+    if authoritatively_disabled(key) {
+        ops.push(ReconcileOp::SetEnabled(id.clone(), false));
+    }
+    if !key.free_models_enabled() {
+        ops.push(ReconcileOp::SetFreeModelsEnabled(id, false));
+    }
+    ops
+}
+
+/// The enablement operation reconciling one pooled key toward its
+/// authoritative state, or `None` when the lifecycle already matches.
+fn enablement_op(
+    key: &AuthoritativeKeyWire,
+    status: &KeyStatus,
+    id: &KeyId,
+) -> Option<ReconcileOp> {
+    let invalid_cause = key.disable_cause() == Some(DisableCauseWire::InvalidCredential);
+    let disabled = authoritatively_disabled(key);
+    let manual_cause = disabled && !invalid_cause;
+    let currently_disabled = status.lifecycle() == KeyLifecycle::Disabled;
+    let invalid_latched = status.disabled_reason() == Some(DisableReason::InvalidCredential);
+    if key.enabled() && key.clear_invalid_credential() && invalid_latched {
+        return Some(ReconcileOp::ClearInvalidCredential(id.clone()));
+    }
+    if disabled && (!currently_disabled || (manual_cause && invalid_latched)) {
+        // A manual disable replaces a local invalid-credential latch so the
+        // operator sees the authoritative cause.
+        return Some(ReconcileOp::SetEnabled(id.clone(), false));
+    }
+    if !disabled && currently_disabled {
+        return Some(ReconcileOp::SetEnabled(id.clone(), true));
+    }
+    None
+}
+
+/// Operations converging one pooled key: enablement transitions plus
+/// free-model eligibility drift.
+fn ops_for_existing_key(key: &AuthoritativeKeyWire, status: &KeyStatus) -> Vec<ReconcileOp> {
+    let id = KeyId::new(key.key_id());
+    let mut ops = Vec::new();
+    if let Some(op) = enablement_op(key, status, &id) {
+        ops.push(op);
+    }
+    if status.free_models_enabled() != key.free_models_enabled() {
+        ops.push(ReconcileOp::SetFreeModelsEnabled(
+            id,
+            key.free_models_enabled(),
+        ));
     }
     ops
 }
@@ -207,35 +239,51 @@ where
                 continue;
             };
             let credential = UpstreamCredential::new(secret.clone());
-            match self.upstream.usage(&credential).await {
-                Ok(usage) => {
-                    self.update_pool_meters(&id, crate::meters::to_kernel_meters(&usage, now));
-                    updated += 1;
-                }
-                Err(error) => {
-                    tracing::info!(
-                        code = error.code(),
-                        "meter poll failed for one key; keeping last snapshot"
-                    );
-                }
+            if self.poll_one_meter(&id, &credential, now).await {
+                updated += 1;
             }
             if !free_models_refreshed && enabled_for_catalog {
-                match self.upstream.free_models(&credential).await {
-                    Ok(models) => {
-                        tracing::info!(count = models.len(), "free_models refreshed");
-                        self.update_free_models(models);
-                        free_models_refreshed = true;
-                    }
-                    Err(error) => {
-                        tracing::info!(
-                            code = error.code(),
-                            "free_models poll failed; keeping last snapshot"
-                        );
-                    }
-                }
+                free_models_refreshed = self.refresh_free_models(&credential).await;
             }
         }
         updated
+    }
+
+    /// Polls `/v1/usage` for one key and pushes the meter snapshot into the
+    /// selection state machine; a failed poll keeps the last snapshot.
+    async fn poll_one_meter(&self, id: &KeyId, credential: &UpstreamCredential, now: u64) -> bool {
+        match self.upstream.usage(credential).await {
+            Ok(usage) => {
+                self.update_pool_meters(id, crate::meters::to_kernel_meters(&usage, now));
+                true
+            }
+            Err(error) => {
+                tracing::info!(
+                    code = error.code(),
+                    "meter poll failed for one key; keeping last snapshot"
+                );
+                false
+            }
+        }
+    }
+
+    /// Refreshes the cached `free_models` set from the provider catalog with
+    /// one key's credential; a failed poll keeps the last snapshot.
+    async fn refresh_free_models(&self, credential: &UpstreamCredential) -> bool {
+        match self.upstream.free_models(credential).await {
+            Ok(models) => {
+                tracing::info!(count = models.len(), "free_models refreshed");
+                self.update_free_models(models);
+                true
+            }
+            Err(error) => {
+                tracing::info!(
+                    code = error.code(),
+                    "free_models poll failed; keeping last snapshot"
+                );
+                false
+            }
+        }
     }
 }
 

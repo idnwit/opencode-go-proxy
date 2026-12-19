@@ -18,51 +18,60 @@ pub(crate) enum DatabaseTarget {
     Mysql(String),
 }
 
+fn sqlite_file_target(rest: &str) -> Result<DatabaseTarget, StorageError> {
+    if rest.is_empty() || rest.ends_with('/') {
+        return Err(StorageError::InvalidInput);
+    }
+    Ok(DatabaseTarget::SqliteFile(PathBuf::from(rest)))
+}
+
+/// Parses the sqlite URI family; `None` means the URI is not sqlite at all.
+fn parse_sqlite_target(trimmed: &str) -> Option<Result<DatabaseTarget, StorageError>> {
+    if matches!(trimmed, "sqlite::memory:" | "sqlite://:memory:") {
+        return Some(Ok(DatabaseTarget::SqliteMemory));
+    }
+    if let Some(rest) = trimmed.strip_prefix("sqlite://") {
+        return Some(sqlite_file_target(rest));
+    }
+    let rest = trimmed.strip_prefix("sqlite:")?;
+    if rest == ":memory:" {
+        return Some(Ok(DatabaseTarget::SqliteMemory));
+    }
+    Some(sqlite_file_target(rest))
+}
+
+type RemoteCtor = fn(String) -> DatabaseTarget;
+
+const REMOTE_SCHEMES: &[(&[&str], RemoteCtor)] = &[
+    (&["postgres://", "postgresql://"], DatabaseTarget::Postgres),
+    (&["mysql://"], DatabaseTarget::Mysql),
+];
+
+fn parse_remote_target(trimmed: &str) -> Result<DatabaseTarget, StorageError> {
+    for (prefixes, ctor) in REMOTE_SCHEMES {
+        let Some(rest) = prefixes
+            .iter()
+            .find_map(|prefix| trimmed.strip_prefix(prefix))
+        else {
+            continue;
+        };
+        if rest.is_empty() || trimmed.chars().any(char::is_whitespace) {
+            return Err(StorageError::InvalidInput);
+        }
+        return Ok(ctor(trimmed.to_owned()));
+    }
+    Err(StorageError::InvalidInput)
+}
+
 pub(crate) fn parse_target(uri: &str) -> Result<DatabaseTarget, StorageError> {
     let trimmed = uri.trim();
     if trimmed.is_empty() {
         return Err(StorageError::InvalidInput);
     }
-
-    if matches!(trimmed, "sqlite::memory:" | "sqlite://:memory:") {
-        return Ok(DatabaseTarget::SqliteMemory);
+    if let Some(target) = parse_sqlite_target(trimmed) {
+        return target;
     }
-
-    if let Some(rest) = trimmed.strip_prefix("sqlite://") {
-        if rest.is_empty() || rest.ends_with('/') {
-            return Err(StorageError::InvalidInput);
-        }
-        return Ok(DatabaseTarget::SqliteFile(PathBuf::from(rest)));
-    }
-
-    if let Some(rest) = trimmed.strip_prefix("sqlite:") {
-        if rest == ":memory:" {
-            return Ok(DatabaseTarget::SqliteMemory);
-        }
-        if rest.is_empty() || rest.ends_with('/') {
-            return Err(StorageError::InvalidInput);
-        }
-        return Ok(DatabaseTarget::SqliteFile(PathBuf::from(rest)));
-    }
-
-    if let Some(rest) = trimmed
-        .strip_prefix("postgres://")
-        .or_else(|| trimmed.strip_prefix("postgresql://"))
-    {
-        if rest.is_empty() || trimmed.chars().any(char::is_whitespace) {
-            return Err(StorageError::InvalidInput);
-        }
-        return Ok(DatabaseTarget::Postgres(trimmed.to_owned()));
-    }
-
-    if let Some(rest) = trimmed.strip_prefix("mysql://") {
-        if rest.is_empty() || trimmed.chars().any(char::is_whitespace) {
-            return Err(StorageError::InvalidInput);
-        }
-        return Ok(DatabaseTarget::Mysql(trimmed.to_owned()));
-    }
-
-    Err(StorageError::InvalidInput)
+    parse_remote_target(trimmed)
 }
 
 /// Validates a database URI and returns the selected SQL dialect.

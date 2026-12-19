@@ -67,7 +67,7 @@ pub(crate) fn opaque_id(prefix: &str, bytes: &[u8; 32]) -> String {
 /// unrecoverable after creation. Until the contract carries a display-hint
 /// field, listings mask with the last four hex characters of the hash —
 /// stable per token, never reversible to plaintext.
-pub fn mask_hash_suffix(hash: &TokenHash) -> String {
+pub(crate) fn mask_hash_suffix(hash: &TokenHash) -> String {
     let bytes = hash.as_bytes();
     format!("ocp_…{:02x}{:02x}", bytes[30], bytes[31])
 }

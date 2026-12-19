@@ -111,22 +111,17 @@ where
 {
     let (head, mut exchange) = match client.open_exchange(request, credential).await {
         Ok(established) => established,
-        Err(error) => {
-            if allow_failover {
-                return Probe::Retryable(failure_kind(&error));
-            }
-            return Probe::FinalFailure(failure_kind(&error));
-        }
+        Err(error) => return error_probe(failure_kind(&error), allow_failover),
     };
     if let Some(kind) = failover_status(head.status()) {
-        if allow_failover {
-            // Zero body bytes consumed: dropping the exchange never streams
-            // bytes from two keys into one response.
-            drop(exchange);
-            return Probe::Retryable(kind);
+        if !allow_failover {
+            // Final attempt: the error response passes through byte-identical.
+            return Probe::Live(head, exchange, None);
         }
-        // Final attempt: the error response passes through byte-identical.
-        return Probe::Live(head, exchange, None);
+        // Zero body bytes consumed: dropping the exchange never streams
+        // bytes from two keys into one response.
+        drop(exchange);
+        return Probe::Retryable(kind);
     }
     if head.status() >= 400 {
         // Non-failover client errors pass through unchanged.
@@ -134,13 +129,17 @@ where
     }
     match exchange.next_chunk().await {
         Ok(first) => Probe::Live(head, exchange, first),
-        Err(error) => {
-            if allow_failover {
-                Probe::Retryable(failure_kind(&error))
-            } else {
-                Probe::FinalFailure(failure_kind(&error))
-            }
-        }
+        Err(error) => error_probe(failure_kind(&error), allow_failover),
+    }
+}
+
+/// Classifies one attempt error as retryable while failover attempts remain,
+/// final on the last permitted attempt.
+fn error_probe<E>(kind: FailureKind, allow_failover: bool) -> Probe<E> {
+    if allow_failover {
+        Probe::Retryable(kind)
+    } else {
+        Probe::FinalFailure(kind)
     }
 }
 

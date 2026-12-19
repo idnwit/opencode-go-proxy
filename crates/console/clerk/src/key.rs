@@ -106,25 +106,30 @@ pub fn derive_sign_in_url(frontend_api: &str, redirect_url: &str) -> Option<Stri
     {
         return None;
     }
-    let host = rest.to_ascii_lowercase();
-    let portal_host = if let Some(slug) = host.strip_suffix(".clerk.accounts.dev") {
-        if slug.is_empty() || slug.starts_with('.') || slug.ends_with('.') {
-            return None;
-        }
-        format!("{slug}.accounts.dev")
-    } else if let Some(domain) = host.strip_prefix("clerk.") {
-        if !domain.contains('.') || domain.starts_with('.') || domain.ends_with('.') {
-            return None;
-        }
-        format!("accounts.{domain}")
-    } else {
-        return None;
-    };
+    let portal_host = portal_host_for(&rest.to_ascii_lowercase())?;
 
     Some(format!(
         "https://{portal_host}/sign-in?redirect_url={}",
         encode_query_component(redirect_url)
     ))
+}
+
+/// Derives the Account Portal host for a standard Clerk Frontend API
+/// hostname: `<slug>.clerk.accounts.dev` maps to `<slug>.accounts.dev` and
+/// `clerk.<domain>` maps to `accounts.<domain>`. Custom hosts and malformed
+/// shapes yield `None` so callers fail closed.
+fn portal_host_for(host: &str) -> Option<String> {
+    if let Some(slug) = host.strip_suffix(".clerk.accounts.dev") {
+        if slug.is_empty() || slug.starts_with('.') || slug.ends_with('.') {
+            return None;
+        }
+        return Some(format!("{slug}.accounts.dev"));
+    }
+    let domain = host.strip_prefix("clerk.")?;
+    if !domain.contains('.') || domain.starts_with('.') || domain.ends_with('.') {
+        return None;
+    }
+    Some(format!("accounts.{domain}"))
 }
 
 fn valid_hostname(host: &str) -> bool {
@@ -150,33 +155,36 @@ pub(crate) fn decode_base64(input: &str) -> Option<Vec<u8>> {
         0
     };
     let mut out = Vec::with_capacity((bytes.len() / 4) * 3 - pad);
+    let chunk_count = bytes.len() / 4;
     for (idx, chunk) in bytes.chunks_exact(4).enumerate() {
-        let is_last = idx + 1 == bytes.len() / 4;
-        let a = b64_val(chunk[0])?;
-        let b = b64_val(chunk[1])?;
-        let c = if is_last && chunk[2] == b'=' {
-            if chunk[3] != b'=' {
-                return None;
-            }
-            0
-        } else {
-            b64_val(chunk[2])?
-        };
-        let d = if is_last && chunk[3] == b'=' {
-            0
-        } else {
-            b64_val(chunk[3])?
-        };
-        let word = ((a as u32) << 18) | ((b as u32) << 12) | ((c as u32) << 6) | (d as u32);
-        out.push((word >> 16) as u8);
-        if !(is_last && chunk[2] == b'=') {
-            out.push((word >> 8) as u8);
-        }
-        if !(is_last && chunk[3] == b'=') {
-            out.push(word as u8);
-        }
+        decode_chunk(chunk, idx + 1 == chunk_count, &mut out)?;
     }
     Some(out)
+}
+
+/// Decodes one 4-byte base64 quantum into 1–3 output bytes, appended to
+/// `out`. Padding (`=`) is only valid in the final chunk; `==` requires both
+/// trailing positions. Returns `None` on any invalid character or padding
+/// shape.
+fn decode_chunk(chunk: &[u8], is_last: bool, out: &mut Vec<u8>) -> Option<()> {
+    let pad_c = is_last && chunk[2] == b'=';
+    let pad_d = is_last && chunk[3] == b'=';
+    if pad_c && chunk[3] != b'=' {
+        return None;
+    }
+    let a = b64_val(chunk[0])?;
+    let b = b64_val(chunk[1])?;
+    let c = if pad_c { 0 } else { b64_val(chunk[2])? };
+    let d = if pad_d { 0 } else { b64_val(chunk[3])? };
+    let word = ((a as u32) << 18) | ((b as u32) << 12) | ((c as u32) << 6) | (d as u32);
+    out.push((word >> 16) as u8);
+    if !pad_c {
+        out.push((word >> 8) as u8);
+    }
+    if !pad_d {
+        out.push(word as u8);
+    }
+    Some(())
 }
 
 fn b64_val(byte: u8) -> Option<u8> {

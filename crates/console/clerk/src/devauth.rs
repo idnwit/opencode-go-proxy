@@ -76,16 +76,6 @@ pub enum DevAuthConfigError {
     MissingBootstrapAdmin,
 }
 
-impl DevAuthConfigError {
-    /// Returns the stable error code used at boundaries.
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::InvalidEmail => "invalid_dev_auth_email",
-            Self::MissingBootstrapAdmin => "missing_bootstrap_admin",
-        }
-    }
-}
-
 /// Dev-mode identity adapter: every request is the configured dev member.
 ///
 /// Verification ignores the presented token entirely — dev mode only runs
@@ -105,7 +95,7 @@ impl DevAuth {
     ///
     /// The id is stable across restarts so provisioned members, tokens, and
     /// usage records survive process restarts against persistent storage.
-    pub fn user_id_for(email: &str) -> UserId {
+    pub(crate) fn user_id_for(email: &str) -> UserId {
         UserId::new(format!("dev-{email}"))
     }
 

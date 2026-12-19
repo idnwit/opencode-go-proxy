@@ -114,11 +114,6 @@ impl KeyPool {
         Ok(())
     }
 
-    /// Returns the current round-robin cursor position.
-    pub fn cursor(&self) -> usize {
-        self.cursor
-    }
-
     /// Selects or reuses a key for one session at the supplied time using
     /// [`MeterPolicy::Strict`].
     pub fn select(

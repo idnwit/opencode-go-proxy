@@ -185,7 +185,7 @@ pub struct KeySelection {
 
 impl KeySelection {
     /// Creates a selection fact.
-    pub fn new(key_id: KeyId, failover: bool) -> Self {
+    pub(crate) fn new(key_id: KeyId, failover: bool) -> Self {
         Self { key_id, failover }
     }
 

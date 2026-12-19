@@ -164,6 +164,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn plan_range_query_selects_resolution_and_window() {
+        let metric = MetricName::new("ocp_requests_total").expect("valid");
+
+        // Explicit override wins over span-based auto-selection.
+        let explicit = RangeQuery::new(
+            metric.clone(),
+            Vec::new(),
+            0,
+            60,
+            Some(Resolution::Day),
+            Vec::new(),
+            Aggregation::Sum,
+        )
+        .expect("query");
+        assert_eq!(
+            plan_range_query(&explicit),
+            QueryPlan {
+                resolution: Resolution::Day,
+                from_unix_s: 0,
+                to_unix_s: 60,
+            }
+        );
+
+        // Auto-selection follows the span ladder.
+        let auto = RangeQuery::new(
+            metric,
+            Vec::new(),
+            100,
+            100 + 900,
+            None,
+            Vec::new(),
+            Aggregation::Sum,
+        )
+        .expect("query");
+        let plan = plan_range_query(&auto);
+        assert_eq!(plan.resolution, Resolution::Minute);
+        assert_eq!((plan.from_unix_s, plan.to_unix_s), (100, 1000));
+    }
+
+    #[test]
     fn validates_query_bounds_and_aligns_columnar_data() {
         let metric = MetricName::new("ocp_requests_total").expect("valid");
         assert_eq!(

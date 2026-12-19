@@ -126,7 +126,6 @@ where
 {
     usecases: ConsoleUseCases<S, U>,
     identity: V,
-    config: WebConfig,
 }
 
 impl<S, U, V> ConsoleWeb<S, U, V>
@@ -140,7 +139,7 @@ where
         storage: S,
         upstream: U,
         identity: V,
-        config: WebConfig,
+        _config: WebConfig,
         randomness: ocp_console_usecases::RandomnessSource,
         clock: ocp_console_usecases::ClockSource,
         pool: Box<dyn PoolRuntime>,
@@ -148,7 +147,6 @@ where
         Self {
             usecases: ConsoleUseCases::new(storage, upstream, randomness, clock, pool),
             identity,
-            config,
         }
     }
 
@@ -167,12 +165,8 @@ where
         self
     }
     /// Returns the identity adapter implementation.
-    pub fn identity(&self) -> &V {
+    pub(crate) fn identity(&self) -> &V {
         &self.identity
-    }
-    /// Returns listener configuration.
-    pub fn config(&self) -> &WebConfig {
-        &self.config
     }
 }
 
@@ -184,21 +178,6 @@ where
 /// type, never the service's futures.
 pub fn console_router<B: ConsoleOperations>(ops: B, config: WebConfig) -> axum::Router {
     routes::build(ops, config)
-}
-
-/// Serves server-rendered console HTTP until shutdown.
-pub async fn serve_console<B: ConsoleOperations>(
-    ops: B,
-    config: WebConfig,
-) -> Result<(), WebError> {
-    let bind = config.bind().to_owned();
-    let router = console_router(ops, config);
-    let listener = tokio::net::TcpListener::bind(&bind)
-        .await
-        .map_err(|_| WebError::ListenFailed)?;
-    axum::serve(listener, router)
-        .await
-        .map_err(|_| WebError::ListenFailed)
 }
 
 /// Percent-encodes one URL query value.
@@ -224,15 +203,4 @@ pub enum WebError {
     ListenFailed,
     /// A template or transport failure escaped request handling.
     RenderFailed,
-}
-
-impl WebError {
-    /// Returns the stable error class used at boundaries.
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::InvalidConfig => "invalid_console_config",
-            Self::ListenFailed => "console_listen_failed",
-            Self::RenderFailed => "console_render_failed",
-        }
-    }
 }

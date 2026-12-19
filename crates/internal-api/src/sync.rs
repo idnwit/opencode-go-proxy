@@ -417,11 +417,6 @@ impl PoolSyncResponse {
     pub fn keys(&self) -> &[AuthoritativeKeyWire] {
         &self.keys
     }
-
-    /// Consumes the response and returns the authoritative key entries.
-    pub fn into_keys(self) -> Vec<AuthoritativeKeyWire> {
-        self.keys
-    }
 }
 
 #[cfg(test)]

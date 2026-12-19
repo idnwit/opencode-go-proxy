@@ -79,13 +79,6 @@ pub struct AppConfig {
 }
 
 impl AppConfig {
-    /// Loads and validates process configuration from the environment.
-    pub fn from_env() -> Result<Self, AppError> {
-        let pairs = std::env::vars_os()
-            .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)));
-        Self::from_pairs(pairs)
-    }
-
     /// Loads configuration from caller-supplied key/value pairs.
     ///
     /// This is public so embedders and integration tests can exercise exactly
@@ -146,7 +139,7 @@ impl AppConfig {
         &self.console_web
     }
     /// Returns upstream adapter configuration.
-    pub fn upstream(&self) -> &OpenCodeGoConfig {
+    pub(crate) fn upstream(&self) -> &OpenCodeGoConfig {
         &self.upstream
     }
     /// Returns console identity configuration.
@@ -239,53 +232,100 @@ fn parse_clerk_auth(
     vars: &HashMap<String, String>,
     base_web: WebConfig,
 ) -> Result<(WebConfig, ConsoleAuth), AppError> {
-    let publishable_key_raw = trimmed_optional(vars, ENV_CLERK_PUBLISHABLE_KEY);
-    let frontend_api_override = trimmed_optional(vars, ENV_CLERK_FRONTEND_API);
-
-    let publishable_key = match publishable_key_raw {
-        Some(raw) => Some(
-            PublishableKey::parse(&raw)
-                .map_err(|_| AppError::Config("invalid clerk publishable key"))?,
-        ),
-        None => None,
-    };
-
-    let frontend_api = match (frontend_api_override, publishable_key.as_ref()) {
-        (Some(override_url), _) => override_url,
-        (None, Some(pk)) => pk.frontend_api_url(),
-        (None, None) => return Err(AppError::Config("missing clerk publishable key")),
-    };
-
+    let publishable_key = parse_publishable_key(vars)?;
+    let frontend_api = resolve_frontend_api(vars, publishable_key.as_ref())?;
     let clerk_secret = required(vars, ENV_CLERK_SECRET_KEY, "missing clerk secret")?;
-    let secret_env =
-        parse_secret_key_env(&clerk_secret).ok_or(AppError::Config("invalid clerk secret"))?;
-    if let Some(pk) = publishable_key.as_ref()
-        && pk.env() != secret_env
-    {
-        return Err(AppError::Config("clerk key environment mismatch"));
-    }
+    check_key_env_match(publishable_key.as_ref(), &clerk_secret)?;
 
     let backend_api = optional(vars, ENV_CLERK_BACKEND_API, DEFAULT_CLERK_BACKEND_API);
     if !valid_service_url(&frontend_api) || !valid_service_url(&backend_api) {
         return Err(AppError::Config("invalid clerk api url"));
     }
 
+    let sign_in_url = resolve_sign_in_url(vars, &frontend_api, &base_web)?;
+    let clerk = build_clerk_config(vars, &frontend_api, backend_api, clerk_secret)?;
+    Ok((
+        base_web.with_clerk(&frontend_api, &sign_in_url),
+        ConsoleAuth::Clerk(clerk),
+    ))
+}
+
+/// Parses the optional publishable key, rejecting malformed values.
+fn parse_publishable_key(
+    vars: &HashMap<String, String>,
+) -> Result<Option<PublishableKey>, AppError> {
+    trimmed_optional(vars, ENV_CLERK_PUBLISHABLE_KEY)
+        .map(|raw| {
+            PublishableKey::parse(&raw)
+                .map_err(|_| AppError::Config("invalid clerk publishable key"))
+        })
+        .transpose()
+}
+
+/// Resolves the clerk frontend API URL: the explicit override wins, then the
+/// publishable key's encoded host.
+fn resolve_frontend_api(
+    vars: &HashMap<String, String>,
+    publishable_key: Option<&PublishableKey>,
+) -> Result<String, AppError> {
+    match (
+        trimmed_optional(vars, ENV_CLERK_FRONTEND_API),
+        publishable_key,
+    ) {
+        (Some(override_url), _) => Ok(override_url),
+        (None, Some(pk)) => Ok(pk.frontend_api_url()),
+        (None, None) => Err(AppError::Config("missing clerk publishable key")),
+    }
+}
+
+/// Validates the secret key shape and its environment match against the
+/// publishable key.
+fn check_key_env_match(
+    publishable_key: Option<&PublishableKey>,
+    clerk_secret: &str,
+) -> Result<(), AppError> {
+    let secret_env =
+        parse_secret_key_env(clerk_secret).ok_or(AppError::Config("invalid clerk secret"))?;
+    if let Some(pk) = publishable_key
+        && pk.env() != secret_env
+    {
+        return Err(AppError::Config("clerk key environment mismatch"));
+    }
+    Ok(())
+}
+
+/// Resolves the sign-in URL: the explicit override wins, then derivation
+/// from the frontend API and the console public base URL.
+fn resolve_sign_in_url(
+    vars: &HashMap<String, String>,
+    frontend_api: &str,
+    base_web: &WebConfig,
+) -> Result<String, AppError> {
     let sign_in_url = match trimmed_optional(vars, ENV_CLERK_SIGN_IN_URL) {
         Some(url) => url,
-        None => derive_sign_in_url(&frontend_api, base_web.public_base_url())
+        None => derive_sign_in_url(frontend_api, base_web.public_base_url())
             .ok_or(AppError::Config("missing clerk sign-in url"))?,
     };
     if !valid_sign_in_url(&sign_in_url) {
         return Err(AppError::Config("invalid clerk sign-in url"));
     }
+    Ok(sign_in_url)
+}
 
+/// Builds the validated clerk client configuration.
+fn build_clerk_config(
+    vars: &HashMap<String, String>,
+    frontend_api: &str,
+    backend_api: String,
+    clerk_secret: String,
+) -> Result<ClerkConfig, AppError> {
     let admins = required_list(
         vars,
         ENV_BOOTSTRAP_ADMIN_EMAILS,
         "missing bootstrap admin emails",
     )?;
-    let clerk = ClerkConfig::new(
-        frontend_api.clone(),
+    ClerkConfig::new(
+        frontend_api.to_owned(),
         backend_api,
         ClerkSecret::new(clerk_secret),
         admins,
@@ -297,11 +337,7 @@ fn parse_clerk_auth(
         ocp_console_clerk::ClerkConfigError::MissingBootstrapAdmin => {
             AppError::Config("missing bootstrap admin emails")
         }
-    })?;
-    Ok((
-        base_web.with_clerk(&frontend_api, &sign_in_url),
-        ConsoleAuth::Clerk(clerk),
-    ))
+    })
 }
 
 /// Parses an optional comma-separated list, rejecting empty entries.
@@ -336,25 +372,34 @@ pub(crate) fn parse_service_token(
 /// to `OCP_ACCOUNT_DB_PATH` for backward-compatible SQLite file paths.
 pub(crate) fn parse_database_url(vars: &HashMap<String, String>) -> Result<String, AppError> {
     if let Some(raw) = vars.get(ENV_DATABASE_URL) {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return Err(AppError::Config("invalid database url"));
-        }
-        ocp_storage_sql::parse_dialect(trimmed)
-            .map_err(|_| AppError::Config("invalid database url"))?;
-        if ocp_storage_sql::sqlite_file_path(trimmed).is_some_and(|path| path.is_dir()) {
-            return Err(AppError::Config("invalid database url"));
-        }
-        return Ok(trimmed.to_owned());
+        return validate_database_url(raw.trim());
     }
     if let Some(raw) = vars.get(ENV_ACCOUNT_DB_PATH) {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() || Path::new(trimmed).is_dir() {
-            return Err(AppError::Config("invalid account db path"));
-        }
-        return Ok(format!("sqlite:{trimmed}"));
+        return legacy_sqlite_url(raw.trim());
     }
     Ok(DEFAULT_DATABASE_URL.to_owned())
+}
+
+/// Validates one `OCP_DATABASE_URL` value: a parseable dialect and never a
+/// sqlite path pointing at a directory.
+fn validate_database_url(trimmed: &str) -> Result<String, AppError> {
+    if trimmed.is_empty() {
+        return Err(AppError::Config("invalid database url"));
+    }
+    ocp_storage_sql::parse_dialect(trimmed)
+        .map_err(|_| AppError::Config("invalid database url"))?;
+    if ocp_storage_sql::sqlite_file_path(trimmed).is_some_and(|path| path.is_dir()) {
+        return Err(AppError::Config("invalid database url"));
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Converts the legacy `OCP_ACCOUNT_DB_PATH` file path into a sqlite URL.
+fn legacy_sqlite_url(trimmed: &str) -> Result<String, AppError> {
+    if trimmed.is_empty() || Path::new(trimmed).is_dir() {
+        return Err(AppError::Config("invalid account db path"));
+    }
+    Ok(format!("sqlite:{trimmed}"))
 }
 
 /// Parses optional boot-seeding upstream keys.

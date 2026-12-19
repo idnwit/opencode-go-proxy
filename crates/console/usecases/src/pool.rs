@@ -16,7 +16,7 @@ use ocp_storage_contract::{KeyPoolStore, StoredUpstreamKey};
 use ocp_upstream_contract::UpstreamClient;
 
 use crate::ConsoleError;
-pub use crate::pool_meters::MeterCache;
+pub(crate) use crate::pool_meters::MeterCache;
 use crate::pool_meters::poll_meters;
 
 /// Meter cache TTL in seconds: `docs/specs/console/06-key-pool.md` rule 5

@@ -35,7 +35,7 @@ struct CacheState {
 }
 
 /// A caching JWKS key source for one Clerk frontend API origin.
-pub struct JwksCache {
+pub(crate) struct JwksCache {
     frontend_api: String,
     http: reqwest::Client,
     state: RwLock<CacheState>,
@@ -43,7 +43,7 @@ pub struct JwksCache {
 
 impl JwksCache {
     /// Creates an empty cache; the first lookup fetches over the network.
-    pub fn new(frontend_api: String, http: reqwest::Client) -> Self {
+    pub(crate) fn new(frontend_api: String, http: reqwest::Client) -> Self {
         Self {
             frontend_api,
             http,
@@ -55,14 +55,14 @@ impl JwksCache {
     }
 
     /// Returns the JWKS document URL for this frontend API.
-    pub fn document_url(&self) -> String {
+    pub(crate) fn document_url(&self) -> String {
         format!("{}/.well-known/jwks.json", self.frontend_api)
     }
 
     /// Looks up one key by id, fetching or refetching as needed.
     ///
     /// Refetch-on-unknown-kid implements key rotation without restart.
-    pub async fn key_for(&self, kid: &str) -> Option<Jwk> {
+    pub(crate) async fn key_for(&self, kid: &str) -> Option<Jwk> {
         if let Some(key) = self.lookup(kid) {
             return Some(key);
         }
@@ -93,7 +93,7 @@ impl JwksCache {
     }
 
     /// Fetches the JWKS document and replaces the cached key set.
-    pub async fn refetch(&self) -> Result<(), JwksError> {
+    pub(crate) async fn refetch(&self) -> Result<(), JwksError> {
         let response = self
             .http
             .get(self.document_url())
@@ -126,14 +126,4 @@ pub enum JwksError {
     FetchFailed,
     /// The document was malformed or empty.
     Malformed,
-}
-
-impl JwksError {
-    /// Returns the stable error code used at boundaries.
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::FetchFailed => "jwks_fetch_failed",
-            Self::Malformed => "malformed_jwks",
-        }
-    }
 }

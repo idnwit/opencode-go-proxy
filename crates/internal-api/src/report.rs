@@ -292,11 +292,6 @@ impl UsageReportRequest {
     pub fn record(&self) -> &UsageRecordWire {
         &self.record
     }
-
-    /// Consumes the request and returns the usage record.
-    pub fn into_record(self) -> UsageRecordWire {
-        self.record
-    }
 }
 
 /// Response of `POST /proxy/usage/report`.

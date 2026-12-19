@@ -29,22 +29,19 @@ use crate::{
 pub struct AppServices {
     edge: ProductionEdge,
     console_router: Router,
-    console_bind: String,
     storage: ProductionStorage,
 }
 
 impl AppServices {
     /// Creates wired services from concrete adapters chosen by this composition root.
-    pub fn new(
+    pub(crate) fn new(
         edge: ProductionEdge,
         console_router: Router,
-        console_bind: String,
         storage: ProductionStorage,
     ) -> Self {
         Self {
             edge,
             console_router,
-            console_bind,
             storage,
         }
     }
@@ -57,11 +54,6 @@ impl AppServices {
     /// Returns a clone of the server-rendered console router.
     pub fn console_router(&self) -> Router {
         self.console_router.clone()
-    }
-
-    /// Returns the console bind address.
-    pub fn console_bind(&self) -> &str {
-        &self.console_bind
     }
 
     /// Returns the shared in-memory storage handle for composition tests.
@@ -103,12 +95,7 @@ pub async fn build(config: &AppConfig) -> Result<AppServices, AppError> {
     let console_router = build_console(config, storage.clone(), upstream, Arc::clone(&forwarder))?;
     let edge_config = copy_edge_config(config.edge_http())?;
     let edge = HttpServer::new(edge_config, inference_router(Arc::clone(&forwarder)));
-    Ok(AppServices::new(
-        edge,
-        console_router,
-        config.console_web().bind().to_owned(),
-        storage,
-    ))
+    Ok(AppServices::new(edge, console_router, storage))
 }
 
 fn wire_forwarder(
@@ -163,19 +150,27 @@ fn assert_upstream_port<T: ocp_upstream_contract::UpstreamClient>() {}
 /// (`docs/specs/core/02-key-pool.md` key-states rule 2).
 pub(crate) fn boot_pool(stored: &[StoredUpstreamKey]) -> KeyPool {
     let mut pool = KeyPool::new(stored.iter().map(|key| key.id().clone()).collect());
+    // Every id comes from the same list the pool was built with, so the key
+    // is always known here; rejections are impossible by construction and
+    // logged rather than silently dropped.
     for key in stored.iter().filter(|key| !key.enabled()) {
-        // Every id comes from the same list the pool was built with, so the
-        // key is always known here.
         if let Err(error) = pool.set_enabled(key.id(), false) {
             tracing::warn!(code = error.code(), "boot pool seeding skipped a key");
         }
     }
+    seed_free_models_eligibility(&mut pool, stored);
+    pool
+}
+
+/// Applies stored free-model eligibility to the boot pool: records with
+/// free-models disabled seed disabled so the operator choice survives
+/// restarts.
+fn seed_free_models_eligibility(pool: &mut KeyPool, stored: &[StoredUpstreamKey]) {
     for key in stored.iter().filter(|key| !key.free_models_enabled()) {
         if let Err(error) = pool.set_free_models_enabled(key.id(), false) {
             tracing::warn!(code = error.code(), "boot pool seeding skipped a key");
         }
     }
-    pool
 }
 
 fn build_upstream(config: &AppConfig) -> Result<SharedUpstream, AppError> {

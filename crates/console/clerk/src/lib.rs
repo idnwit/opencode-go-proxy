@@ -16,18 +16,18 @@ pub use handshake::{
     HandshakeDecision, decide_handshake, decide_handshake_with_dev_browser, handshake_url,
     handshake_url_with_dev_browser, strip_clerk_query_params,
 };
-pub use jwks::JwksCache;
+pub(crate) use jwks::JwksCache;
 pub use key::{
     ClerkKeyEnv, PublishableKey, PublishableKeyError, derive_sign_in_url, parse_secret_key_env,
 };
-pub use verify::{Claims, VerifyOutcome};
+pub use verify::VerifyOutcome;
 
 use ocp_console_usecases::{ConsoleIdentity, SessionVerdict};
 
 /// Clock leeway in seconds accepted on `nbf` and `exp`.
 ///
 /// `docs/specs/console/01-identity.md` verification rule 2.
-pub const CLOCK_LEEWAY_SECS: u64 = 30;
+pub(crate) const CLOCK_LEEWAY_SECS: u64 = 30;
 
 /// Clerk backend secret used for profile lookup and session revocation.
 pub struct ClerkSecret {
@@ -144,16 +144,6 @@ pub enum ClerkConfigError {
     MissingBootstrapAdmin,
 }
 
-impl ClerkConfigError {
-    /// Returns the stable error code used at boundaries.
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::InvalidUrl => "invalid_clerk_url",
-            Self::MissingBootstrapAdmin => "missing_bootstrap_admin",
-        }
-    }
-}
-
 /// Total timeout of every Clerk HTTP call in seconds.
 ///
 /// Identity verification and lazy provisioning sit on user-facing navigation;
@@ -180,13 +170,8 @@ impl ClerkClient {
     }
 
     /// Returns adapter configuration.
-    pub fn config(&self) -> &ClerkConfig {
+    pub(crate) fn config(&self) -> &ClerkConfig {
         &self.config
-    }
-
-    /// Returns the JWKS cache.
-    pub fn jwks(&self) -> &JwksCache {
-        &self.jwks
     }
 
     /// Verifies one session token with expiry classification.

@@ -46,7 +46,7 @@ pub enum Dimension {
 
 impl Dimension {
     /// Returns whether a request for `model` can consume this dimension.
-    pub fn applies_to(&self, model: &ModelId) -> bool {
+    pub(crate) fn applies_to(&self, model: &ModelId) -> bool {
         match self {
             Self::TokensTotal | Self::CostTotal => true,
             Self::TokensModel(id) | Self::CostModel(id) => id == model,

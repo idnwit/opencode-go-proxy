@@ -14,10 +14,10 @@ use crate::error::ClientError;
 
 /// Bounded deadline of one validate call in seconds; spec rule 1 makes a
 /// timeout count as unreachable, and validation fails closed.
-pub const VALIDATE_DEADLINE_SECS: u64 = 5;
+pub(crate) const VALIDATE_DEADLINE_SECS: u64 = 5;
 
 /// Per-attempt deadline of usage report and pool sync calls in seconds.
-pub const OFFPATH_DEADLINE_SECS: u64 = 10;
+pub(crate) const OFFPATH_DEADLINE_SECS: u64 = 10;
 
 /// Maximum host length accepted in configuration; guards against
 /// degenerate URLs without constraining legitimate deployments.
@@ -65,13 +65,8 @@ impl InternalClient {
         })
     }
 
-    /// Returns the configured base URL.
-    pub fn base_url(&self) -> &str {
-        &self.base_url
-    }
-
     /// `POST /proxy/auth/validate` with the hot-path bounded deadline.
-    pub async fn validate(
+    pub(crate) async fn validate(
         &self,
         request: &ValidateRequest,
     ) -> Result<ValidateResponse, ClientError> {
@@ -80,7 +75,7 @@ impl InternalClient {
     }
 
     /// `POST /proxy/usage/report`; one attempt of the retry loop.
-    pub async fn report(
+    pub(crate) async fn report(
         &self,
         request: &UsageReportRequest,
     ) -> Result<UsageReportResponse, ClientError> {

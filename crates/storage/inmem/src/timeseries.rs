@@ -102,13 +102,7 @@ impl TimeSeriesStore for InMemoryStorage {
             .resolution
             .unwrap_or_else(|| auto_resolution(query.to_unix_s - query.from_unix_s));
 
-        let mut matching: HashMap<&str, LabelSet> = HashMap::new();
-        for (canonical, series) in &state.ts_series {
-            if matches_series(series, query) {
-                let projected = project_labels(series.labels(), &query.group_by)?;
-                matching.insert(canonical.as_str(), projected);
-            }
-        }
+        let matching = matching_series(&state, query)?;
         if matching.is_empty() {
             return Ok(Vec::new());
         }
@@ -128,26 +122,7 @@ impl TimeSeriesStore for InMemoryStorage {
             }
         }
 
-        let mut streams = Vec::new();
-        for (labels, buckets) in grouped {
-            let mut points = Vec::with_capacity(buckets.len());
-            for (timestamp_unix_s, samples) in buckets {
-                if let Some(value) = reduce_bucket(&samples, query.aggregation, resolution)? {
-                    points.push(DataPoint {
-                        timestamp_unix_s,
-                        value,
-                    });
-                }
-            }
-            if !points.is_empty() {
-                streams.push(TimeSeriesStream {
-                    metric: query.metric.clone(),
-                    labels: labels.clone(),
-                    points,
-                });
-            }
-        }
-        Ok(streams)
+        build_streams(grouped, query, resolution)
     }
 
     async fn compact_and_prune(
@@ -223,17 +198,76 @@ fn validate_query(query: &RangeQuery) -> Result<(), StorageError> {
     Ok(())
 }
 
+fn matching_series<'a>(
+    state: &'a State,
+    query: &RangeQuery,
+) -> Result<HashMap<&'a str, LabelSet>, StorageError> {
+    let mut matching: HashMap<&str, LabelSet> = HashMap::new();
+    for (canonical, series) in &state.ts_series {
+        if matches_series(series, query) {
+            let projected = project_labels(series.labels(), &query.group_by)?;
+            matching.insert(canonical.as_str(), projected);
+        }
+    }
+    Ok(matching)
+}
+
+fn build_streams(
+    grouped: BTreeMap<&LabelSet, BTreeMap<u64, Vec<&SampleValue>>>,
+    query: &RangeQuery,
+    resolution: Resolution,
+) -> Result<Vec<TimeSeriesStream>, StorageError> {
+    let mut streams = Vec::new();
+    for (labels, buckets) in grouped {
+        if let Some(stream) = build_stream(labels, buckets, query, resolution)? {
+            streams.push(stream);
+        }
+    }
+    Ok(streams)
+}
+
+fn build_stream(
+    labels: &LabelSet,
+    buckets: BTreeMap<u64, Vec<&SampleValue>>,
+    query: &RangeQuery,
+    resolution: Resolution,
+) -> Result<Option<TimeSeriesStream>, StorageError> {
+    let mut points = Vec::with_capacity(buckets.len());
+    for (timestamp_unix_s, samples) in buckets {
+        if let Some(value) = reduce_bucket(&samples, query.aggregation, resolution)? {
+            points.push(DataPoint {
+                timestamp_unix_s,
+                value,
+            });
+        }
+    }
+    if points.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(TimeSeriesStream {
+        metric: query.metric.clone(),
+        labels: labels.clone(),
+        points,
+    }))
+}
+
 fn matches_series(series: &SeriesKey, query: &RangeQuery) -> bool {
     if series.metric() != &query.metric {
         return false;
     }
-    query.matchers.iter().all(|matcher| match matcher {
-        LabelMatcher::Eq(key, value) => series.labels().get(key) == Some(value.as_str()),
-        LabelMatcher::In(key, values) => series
-            .labels()
+    query
+        .matchers
+        .iter()
+        .all(|matcher| matches_matcher(series.labels(), matcher))
+}
+
+fn matches_matcher(labels: &LabelSet, matcher: &LabelMatcher) -> bool {
+    match matcher {
+        LabelMatcher::Eq(key, value) => labels.get(key) == Some(value.as_str()),
+        LabelMatcher::In(key, values) => labels
             .get(key)
             .is_some_and(|actual| values.iter().any(|candidate| candidate == actual)),
-    })
+    }
 }
 
 fn project_labels(labels: &LabelSet, group_by: &[String]) -> Result<LabelSet, StorageError> {
@@ -311,25 +345,22 @@ fn reduce_avg(samples: &[&SampleValue]) -> Option<f64> {
     }
 }
 
-fn reduce_extremum(samples: &[&SampleValue], is_max: bool) -> Option<f64> {
-    let mut extremum: Option<f64> = None;
-    for sample in samples {
-        let candidate = match sample {
-            SampleValue::Counter(v) => Some(*v as f64),
-            SampleValue::Gauge(g) if g.count > 0 => Some(if is_max { g.max } else { g.min }),
-            SampleValue::Gauge(_) => None,
-            SampleValue::Histogram(h) if h.count() > 0 => Some(h.sum() as f64 / (h.count() as f64)),
-            SampleValue::Histogram(_) => None,
-        };
-        if let Some(val) = candidate {
-            extremum = Some(match extremum {
-                Some(cur) if is_max => cur.max(val),
-                Some(cur) => cur.min(val),
-                None => val,
-            });
-        }
+fn extremum_candidate(sample: &SampleValue, is_max: bool) -> Option<f64> {
+    match sample {
+        SampleValue::Counter(v) => Some(*v as f64),
+        SampleValue::Gauge(g) if g.count > 0 => Some(if is_max { g.max } else { g.min }),
+        SampleValue::Gauge(_) => None,
+        SampleValue::Histogram(h) if h.count() > 0 => Some(h.sum() as f64 / (h.count() as f64)),
+        SampleValue::Histogram(_) => None,
     }
-    extremum
+}
+
+fn reduce_extremum(samples: &[&SampleValue], is_max: bool) -> Option<f64> {
+    let pick = if is_max { f64::max } else { f64::min };
+    samples
+        .iter()
+        .filter_map(|sample| extremum_candidate(sample, is_max))
+        .reduce(pick)
 }
 
 fn reduce_quantile(samples: &[&SampleValue], q: f64) -> Result<Option<f64>, StorageError> {

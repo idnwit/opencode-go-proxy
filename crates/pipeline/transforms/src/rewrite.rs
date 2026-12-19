@@ -70,11 +70,6 @@ impl IngressRewrite {
     pub fn new(config: IngressRewriteConfig) -> Self {
         Self { config }
     }
-
-    /// Returns the transform configuration.
-    pub fn config(&self) -> &IngressRewriteConfig {
-        &self.config
-    }
 }
 
 impl Transform for IngressRewrite {
@@ -158,68 +153,102 @@ fn rewrite_head(
     out.push_str(version);
     out.push_str("\r\n");
 
-    let mut saw_session = false;
-    let mut saw_authorization = false;
+    let mut state = RewriteState::default();
     for line in lines {
-        if line.is_empty() {
-            continue;
-        }
-        let Some((name, value)) = line.split_once(':') else {
-            // Not a `name: value` header line; preserve verbatim.
-            out.push_str(line);
-            out.push_str("\r\n");
-            continue;
-        };
-        let name_lower = name.trim().to_ascii_lowercase();
-        match name_lower.as_str() {
-            "authorization" => {
-                if let Some(secret) = context.authorization() {
-                    saw_authorization = true;
-                    out.push_str(name);
-                    out.push_str(": ");
-                    out.push_str(secret.expose());
-                    out.push_str("\r\n");
-                }
-                // No upstream secret configured: the inbound header is
-                // stripped, never forwarded — downstream credentials must
-                // never leak upstream.
-            }
-            "user-agent" => {
-                out.push_str(name);
-                out.push_str(": ");
-                out.push_str(config.user_agent());
-                let client_agent = value.trim();
-                if !client_agent.is_empty() {
-                    // TBD in the spec: exact chained user-agent format.
-                    // Chosen: `<proxy-agent> <client-agent>` space-joined.
-                    out.push(' ');
-                    out.push_str(client_agent);
-                }
-                out.push_str("\r\n");
-            }
-            "x-opencode-session" => {
-                saw_session = true;
-                out.push_str(line);
-                out.push_str("\r\n");
-            }
-            _ => {
-                out.push_str(line);
-                out.push_str("\r\n");
-            }
-        }
+        rewrite_header_line(line, context, config, &mut out, &mut state);
     }
-    if !saw_authorization && let Some(secret) = context.authorization() {
+    if !state.saw_authorization
+        && let Some(secret) = context.authorization()
+    {
         out.push_str("Authorization: ");
         out.push_str(secret.expose());
         out.push_str("\r\n");
     }
-    if !saw_session && let Some(session) = context.session_id() {
+    if !state.saw_session
+        && let Some(session) = context.session_id()
+    {
         out.push_str("x-opencode-session: ");
         out.push_str(session);
         out.push_str("\r\n");
     }
     out.push_str("\r\n");
     Some(out.into_bytes())
+}
+
+/// Which managed headers the inbound head already carried.
+#[derive(Default)]
+struct RewriteState {
+    saw_session: bool,
+    saw_authorization: bool,
+}
+
+/// Rewrites or preserves one header line of the request head.
+///
+/// Managed headers follow the rules of `docs/specs/core/01-downstream-api.md`;
+/// everything else is preserved verbatim, in order.
+fn rewrite_header_line(
+    line: &str,
+    context: &TransformContext,
+    config: &IngressRewriteConfig,
+    out: &mut String,
+    state: &mut RewriteState,
+) {
+    if line.is_empty() {
+        return;
+    }
+    let Some((name, value)) = line.split_once(':') else {
+        // Not a `name: value` header line; preserve verbatim.
+        push_line(out, line);
+        return;
+    };
+    match name.trim().to_ascii_lowercase().as_str() {
+        "authorization" => rewrite_authorization(name, context, out, state),
+        "user-agent" => rewrite_user_agent(name, value, config, out),
+        "x-opencode-session" => {
+            state.saw_session = true;
+            push_line(out, line);
+        }
+        _ => push_line(out, line),
+    }
+}
+
+/// Appends one line plus its CRLF terminator.
+fn push_line(out: &mut String, line: &str) {
+    out.push_str(line);
+    out.push_str("\r\n");
+}
+
+/// Replaces `Authorization` with the upstream key, or strips it when no
+/// upstream key is configured — downstream credentials never leak upstream.
+fn rewrite_authorization(
+    name: &str,
+    context: &TransformContext,
+    out: &mut String,
+    state: &mut RewriteState,
+) {
+    let Some(secret) = context.authorization() else {
+        return;
+    };
+    state.saw_authorization = true;
+    out.push_str(name);
+    out.push_str(": ");
+    out.push_str(secret.expose());
+    out.push_str("\r\n");
+}
+
+/// Replaces `User-Agent` with the proxy agent plus the client's agent.
+fn rewrite_user_agent(name: &str, value: &str, config: &IngressRewriteConfig, out: &mut String) {
+    out.push_str(name);
+    out.push_str(": ");
+    out.push_str(config.user_agent());
+    let client_agent = value.trim();
+    if !client_agent.is_empty() {
+        // TBD in the spec: exact chained user-agent format.
+        // Chosen: `<proxy-agent> <client-agent>` space-joined.
+        out.push(' ');
+        out.push_str(client_agent);
+    }
+    out.push_str("\r\n");
 }
 
 /// Maps the downstream path suffix onto the upstream base path.

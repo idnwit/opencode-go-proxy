@@ -21,5 +21,5 @@ pub use sync::{
     AuthoritativeKeyWire, DisableCauseWire, FailureClassWire, KeyMaterial, MeterSnapshotWire,
     MeterStatusWire, MetersWire, PoolSyncRequest, PoolSyncResponse, RuntimeKeyStatusWire,
 };
-pub use token::{MIN_SERVICE_TOKEN_LEN, ServiceToken, ServiceTokenError, constant_time_eq};
+pub use token::{ServiceToken, ServiceTokenError};
 pub use validate::{KeyHash, QuotaVerdict, ValidateRequest, ValidateResponse};

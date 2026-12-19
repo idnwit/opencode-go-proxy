@@ -43,38 +43,53 @@ pub(crate) fn strip_hydration_artifacts(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'<' {
-            let rest = &html[i..];
-            let mut skipped_marker = false;
-            for marker in MARKERS {
-                if rest.starts_with(marker) {
-                    i += marker.len();
-                    skipped_marker = true;
-                    break;
-                }
-            }
-            if skipped_marker {
-                continue;
-            }
-            let end = find_tag_end(bytes, i);
-            let tag = &html[i..end];
-            out.push_str(&strip_data_hk_from_tag(tag));
-            i = end;
-            if let Some(name) = raw_text_tag_name(tag) {
-                let body_end = raw_text_end(html, i, name);
-                out.push_str(&html[i..body_end]);
-                i = body_end;
-            }
-        } else {
-            let next = bytes[i..]
-                .iter()
-                .position(|&byte| byte == b'<')
-                .map_or(bytes.len(), |offset| i + offset);
-            out.push_str(&html[i..next]);
-            i = next;
+        if bytes[i] != b'<' {
+            i = copy_text_chunk(html, i, &mut out);
+            continue;
         }
+        if let Some(len) = marker_len(&html[i..], &MARKERS) {
+            i += len;
+            continue;
+        }
+        i = copy_tag(html, i, &mut out);
     }
     out
+}
+
+/// Returns the marker length when `rest` starts with a hydration comment.
+fn marker_len(rest: &str, markers: &[&str]) -> Option<usize> {
+    markers
+        .iter()
+        .find(|marker| rest.starts_with(**marker))
+        .map(|marker| marker.len())
+}
+
+/// Copies the text chunk starting at `from` up to the next `<`, returning
+/// the index just past the copied chunk.
+fn copy_text_chunk(html: &str, from: usize, out: &mut String) -> usize {
+    let bytes = html.as_bytes();
+    let next = bytes[from..]
+        .iter()
+        .position(|&byte| byte == b'<')
+        .map_or(bytes.len(), |offset| from + offset);
+    out.push_str(&html[from..next]);
+    next
+}
+
+/// Copies one start or end tag without its `data-hk` attributes, plus the
+/// verbatim body when the tag opens a raw-text element. Returns the index
+/// just past everything consumed.
+fn copy_tag(html: &str, start: usize, out: &mut String) -> usize {
+    let bytes = html.as_bytes();
+    let end = find_tag_end(bytes, start);
+    let tag = &html[start..end];
+    out.push_str(&strip_data_hk_from_tag(tag));
+    if let Some(name) = raw_text_tag_name(tag) {
+        let body_end = raw_text_end(html, end, name);
+        out.push_str(&html[end..body_end]);
+        return body_end;
+    }
+    end
 }
 
 /// Returns the canonical raw-text element name when `tag` opens one.
@@ -151,53 +166,78 @@ fn find_tag_end(bytes: &[u8], start: usize) -> usize {
 
 /// Drops ` data-hk="<digits/dots>"` attributes from one tag slice.
 fn strip_data_hk_from_tag(tag: &str) -> std::borrow::Cow<'_, str> {
-    const PREFIX: &[u8] = b" data-hk=\"";
-    let bytes = tag.as_bytes();
+    let spans = data_hk_spans(tag.as_bytes());
+    if spans.is_empty() {
+        return std::borrow::Cow::Borrowed(tag);
+    }
     let mut out = String::new();
     let mut last = 0;
-    let mut i = 0;
-    let mut quote: Option<u8> = None;
-    let mut changed = false;
-    while i < bytes.len() {
-        let byte = bytes[i];
-        if let Some(open) = quote {
-            if byte == open {
-                quote = None;
-            }
-            i += 1;
-            continue;
-        }
-        if byte == b'"' || byte == b'\'' {
-            quote = Some(byte);
-            i += 1;
-            continue;
-        }
-        if bytes[i..].starts_with(PREFIX) {
-            let value_start = i + PREFIX.len();
-            let mut end = value_start;
-            let mut valid = true;
-            while end < bytes.len() && bytes[end] != b'"' {
-                if !(bytes[end].is_ascii_digit() || bytes[end] == b'.') {
-                    valid = false;
-                    break;
-                }
-                end += 1;
-            }
-            if valid && end < bytes.len() && bytes[end] == b'"' && end > value_start {
-                out.push_str(&tag[last..i]);
-                i = end + 1;
-                last = i;
-                changed = true;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    if !changed {
-        return std::borrow::Cow::Borrowed(tag);
+    for (start, end) in spans {
+        out.push_str(&tag[last..start]);
+        last = end;
     }
     out.push_str(&tag[last..]);
     std::borrow::Cow::Owned(out)
+}
+
+/// Locates the byte spans of every valid ` data-hk="..."` attribute outside
+/// quoted values. Quoted text is skipped so a `data-hk` shape inside an
+/// attribute value is never rewritten.
+fn data_hk_spans(bytes: &[u8]) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut quote: Option<u8> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        if consume_quote_step(bytes[i], &mut quote) {
+            i += 1;
+        } else if let Some(end) = data_hk_attr_end(bytes, i) {
+            spans.push((i, end));
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    spans
+}
+
+/// Advances the quote state machine for one byte, returning whether the
+/// byte was quote bookkeeping (an opener, or inside/closing a quoted run).
+fn consume_quote_step(byte: u8, quote: &mut Option<u8>) -> bool {
+    match quote {
+        Some(open) => {
+            if byte == *open {
+                *quote = None;
+            }
+            true
+        }
+        None if byte == b'"' || byte == b'\'' => {
+            *quote = Some(byte);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Returns the end index (just past the closing quote) when a valid
+/// ` data-hk="<digits/dots>"` attribute starts at `start`.
+fn data_hk_attr_end(bytes: &[u8], start: usize) -> Option<usize> {
+    const PREFIX: &[u8] = b" data-hk=\"";
+    if !bytes[start..].starts_with(PREFIX) {
+        return None;
+    }
+    let value_start = start + PREFIX.len();
+    let mut end = value_start;
+    while end < bytes.len() && bytes[end] != b'"' {
+        if !(bytes[end].is_ascii_digit() || bytes[end] == b'.') {
+            return None;
+        }
+        end += 1;
+    }
+    if end < bytes.len() && bytes[end] == b'"' && end > value_start {
+        Some(end + 1)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
