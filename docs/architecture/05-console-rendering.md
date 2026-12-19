@@ -3,7 +3,7 @@
 Status: draft
 Owns: console HTML rendering with sycamore SSR, htmx boundary, SSR helper, typed design-system components, escaping
 
-Abstract: The console renders HTML on the server with sycamore 0.9.4 in native SSR mode. It ships no client WASM and never hydrates; htmx remains the sole interaction model. Typed Rust components implement the design-system catalog in `.generated/console-design/DESIGN.md`. One helper strips sycamore's hydration artifacts and relies on sycamore escaping for every dynamic value.
+Abstract: The console renders HTML on the server with sycamore 0.9.4 in native SSR mode. It ships no client WASM and never hydrates; htmx remains the sole interaction model. Typed Rust components implement the design-system catalog in `docs/design/DESIGN.md`. One helper strips sycamore's hydration artifacts and relies on sycamore escaping for every dynamic value.
 
 ## Dependencies
 
@@ -46,7 +46,7 @@ flowchart LR
 ## Typed component catalog
 
 Location: `crates/console/web/src/components/` plus shell components in `crates/console/web/src/shell.rs`.
-Components mirror `.generated/console-design/DESIGN.md` names and stable class contracts.
+Components mirror `docs/design/DESIGN.md` names and stable class contracts.
 
 | Component | Module | Contract |
 |---|---|---|

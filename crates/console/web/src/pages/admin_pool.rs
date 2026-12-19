@@ -1,4 +1,4 @@
-//! Admin key-pool page, copying `.generated/console-design/admin-pool.html`
+//! Admin key-pool page, copying `docs/design/admin-pool.html`
 //! (reference-only design mock): KPI row, one row per upstream key with state
 //! pills and quota-tier meters, the add-key modal, and the table note.
 
