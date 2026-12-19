@@ -437,6 +437,89 @@ async fn delete_sample_row(
     Ok(())
 }
 
+/// Applies one deduplicated ingest batch inside the caller's transaction.
+///
+/// Returns `Ok(false)` without mutating when `batch_id` was already applied.
+/// Splitting the body from [`TimeSeriesStore::ingest_batch`] lets the ops
+/// checkpoint port join the same transaction: batch row, sample merges, and
+/// checkpoint upserts commit or roll back as one unit per
+/// `docs/specs/core/06-account-service.md` sync rule 3.
+pub(crate) async fn ingest_batch_tx(
+    tx: &mut dyn toasty::Executor,
+    batch_id: &str,
+    now_unix_s: u64,
+    points: &[IngestPoint],
+) -> Result<bool, StorageError> {
+    if batch_id.is_empty() || batch_id.len() > MAX_BATCH_ID_LEN {
+        return Err(StorageError::InvalidInput);
+    }
+    let existing_batch = TsBatchRow::filter_by_batch_id(batch_id)
+        .first()
+        .exec(&mut *tx)
+        .await
+        .map_err(map_error)?;
+    if existing_batch.is_some() {
+        return Ok(false);
+    }
+
+    let mut series_by_id: BTreeMap<String, &SeriesKey> = BTreeMap::new();
+    let mut folded: BTreeMap<(String, u64), SampleValue> = BTreeMap::new();
+    for point in points {
+        let sid = series_id_for(&point.series);
+        series_by_id.entry(sid.clone()).or_insert(&point.series);
+        let bucket_ts = align_bucket_start(point.timestamp_unix_s, Resolution::Minute);
+        match folded.get_mut(&(sid.clone(), bucket_ts)) {
+            Some(existing) => {
+                *existing =
+                    merge_sample(existing, &point.value).map_err(|_| StorageError::InvalidInput)?;
+            }
+            None => {
+                folded.insert((sid, bucket_ts), point.value.clone());
+            }
+        }
+    }
+
+    TsBatchRow::create()
+        .batch_id(batch_id)
+        .ingested_at_unix_s(now_unix_s)
+        .point_count(points.len() as u64)
+        .exec(&mut *tx)
+        .await
+        .map_err(map_error)?;
+
+    for (sid, series) in series_by_id {
+        let existing_series = TsSeriesRow::filter_by_series_id(&sid)
+            .first()
+            .exec(&mut *tx)
+            .await
+            .map_err(map_error)?;
+        if existing_series.is_none() {
+            TsSeriesRow::create()
+                .series_id(&sid)
+                .metric(series.metric().as_str())
+                .canonical_key(series.canonical_key())
+                .labels_encoded(encode_labels(series.labels()))
+                .exec(&mut *tx)
+                .await
+                .map_err(map_error)?;
+        }
+    }
+
+    for ((sid, bucket_ts), value) in folded {
+        upsert_sample(
+            tx,
+            Resolution::Minute,
+            bucket_ts,
+            &sid,
+            &value,
+            StorageError::InvalidInput,
+        )
+        .await?;
+    }
+
+    Ok(true)
+}
+
 impl TimeSeriesStore for SqlStorage {
     async fn ingest_batch(
         &self,
@@ -444,77 +527,11 @@ impl TimeSeriesStore for SqlStorage {
         now_unix_s: u64,
         points: &[IngestPoint],
     ) -> Result<bool, StorageError> {
-        if batch_id.is_empty() || batch_id.len() > MAX_BATCH_ID_LEN {
-            return Err(StorageError::InvalidInput);
-        }
         let mut db = self.db();
         let mut tx = db.transaction().await.map_err(map_error)?;
-        let existing_batch = TsBatchRow::filter_by_batch_id(batch_id)
-            .first()
-            .exec(&mut tx)
-            .await
-            .map_err(map_error)?;
-        if existing_batch.is_some() {
-            return Ok(false);
-        }
-
-        let mut series_by_id: BTreeMap<String, &SeriesKey> = BTreeMap::new();
-        let mut folded: BTreeMap<(String, u64), SampleValue> = BTreeMap::new();
-        for point in points {
-            let sid = series_id_for(&point.series);
-            series_by_id.entry(sid.clone()).or_insert(&point.series);
-            let bucket_ts = align_bucket_start(point.timestamp_unix_s, Resolution::Minute);
-            match folded.get_mut(&(sid.clone(), bucket_ts)) {
-                Some(existing) => {
-                    *existing = merge_sample(existing, &point.value)
-                        .map_err(|_| StorageError::InvalidInput)?;
-                }
-                None => {
-                    folded.insert((sid, bucket_ts), point.value.clone());
-                }
-            }
-        }
-
-        TsBatchRow::create()
-            .batch_id(batch_id)
-            .ingested_at_unix_s(now_unix_s)
-            .point_count(points.len() as u64)
-            .exec(&mut tx)
-            .await
-            .map_err(map_error)?;
-
-        for (sid, series) in series_by_id {
-            let existing_series = TsSeriesRow::filter_by_series_id(&sid)
-                .first()
-                .exec(&mut tx)
-                .await
-                .map_err(map_error)?;
-            if existing_series.is_none() {
-                TsSeriesRow::create()
-                    .series_id(&sid)
-                    .metric(series.metric().as_str())
-                    .canonical_key(series.canonical_key())
-                    .labels_encoded(encode_labels(series.labels()))
-                    .exec(&mut tx)
-                    .await
-                    .map_err(map_error)?;
-            }
-        }
-
-        for ((sid, bucket_ts), value) in folded {
-            upsert_sample(
-                &mut tx,
-                Resolution::Minute,
-                bucket_ts,
-                &sid,
-                &value,
-                StorageError::InvalidInput,
-            )
-            .await?;
-        }
-
+        let applied = ingest_batch_tx(&mut tx, batch_id, now_unix_s, points).await?;
         tx.commit().await.map_err(map_error)?;
-        Ok(true)
+        Ok(applied)
     }
 
     async fn query_range(&self, query: &RangeQuery) -> Result<Vec<TimeSeriesStream>, StorageError> {

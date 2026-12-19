@@ -70,6 +70,9 @@ pub(crate) struct State {
     pub(crate) ts_samples: BTreeMap<(Resolution, u64, String), SampleValue>,
     /// Applied time-series ingest batch ids mapped to their ingestion timestamp.
     pub(crate) ts_batches: BTreeMap<String, u64>,
+    /// Last-seen cumulative ops-counter checkpoints keyed by upstream key id,
+    /// valued by `(boot_id, opaque payload)` of the owning proxy boot.
+    pub(crate) ops_checkpoints: BTreeMap<String, (String, String)>,
 }
 
 impl State {
@@ -89,6 +92,7 @@ impl State {
             ts_series: BTreeMap::new(),
             ts_samples: BTreeMap::new(),
             ts_batches: BTreeMap::new(),
+            ops_checkpoints: BTreeMap::new(),
         }
     }
 }

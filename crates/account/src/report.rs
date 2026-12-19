@@ -11,6 +11,7 @@
 use parking_lot::Mutex;
 use std::collections::{HashSet, VecDeque};
 
+use crate::emit::push_counter_point;
 use ocp_internal_api::{
     ProtocolWire, UsageRecordWire, UsageReportResponse, UsageRollupEntryWire, UsageRollupRequest,
     UsageRollupResponse, UsageStatusWire,
@@ -18,7 +19,7 @@ use ocp_internal_api::{
 use ocp_kernel_accounts::{DownstreamKeyId, UserId};
 use ocp_kernel_keypool::KeyId;
 use ocp_kernel_metering::UsageStatus;
-use ocp_metrics_engine::{IngestPoint, Label, LabelSet, MetricName, SampleValue, SeriesKey};
+use ocp_metrics_engine::IngestPoint;
 use ocp_pipeline_core::ProtocolFamily;
 use ocp_storage_contract::{DEFAULT_PROVIDER, TimeSeriesStore, UsageRollupDelta, UsageStore};
 
@@ -28,7 +29,6 @@ use crate::ring_buffer::{LiveRequestEntry, RequestRingBuffer};
 /// Bounded dedupe window: distinct record ids remembered for effectively-once
 /// ingestion. Sized far above the retry budget times expected report rate.
 const DEDUPE_CAPACITY: usize = 100_000;
-const MAX_LABEL_VALUE_LEN: usize = 128;
 
 /// Combined dedupe state behind one lock: the id set plus the FIFO order
 /// used for capacity eviction. One lock keeps the two halves consistent —
@@ -274,71 +274,6 @@ fn build_timeseries_points(now_unix_s: u64, entries: &[UsageRollupEntryWire]) ->
         );
     }
     points
-}
-
-fn push_counter_point(
-    out: &mut Vec<IngestPoint>,
-    metric_name: &str,
-    raw_labels: &[(&str, &str)],
-    timestamp_unix_s: u64,
-    value: u64,
-) {
-    if value == 0 {
-        return;
-    }
-    let metric = match MetricName::new(metric_name) {
-        Ok(metric) => metric,
-        Err(error) => {
-            tracing::warn!(metric = metric_name, error = %error, "skipping invalid time-series metric");
-            return;
-        }
-    };
-    let mut labels = Vec::with_capacity(raw_labels.len());
-    for (key, raw_value) in raw_labels {
-        let sanitized = sanitize_label_value(raw_value);
-        match Label::new(key, sanitized) {
-            Ok(label) => labels.push(label),
-            Err(error) => {
-                tracing::warn!(
-                    metric = metric_name,
-                    label_key = key,
-                    error = %error,
-                    "skipping time-series point with invalid label"
-                );
-                return;
-            }
-        }
-    }
-    let label_set = match LabelSet::new(labels) {
-        Ok(set) => set,
-        Err(error) => {
-            tracing::warn!(
-                metric = metric_name,
-                error = %error,
-                "skipping time-series point with invalid label set"
-            );
-            return;
-        }
-    };
-    out.push(IngestPoint {
-        series: SeriesKey::new(metric, label_set),
-        timestamp_unix_s,
-        value: SampleValue::Counter(value),
-    });
-}
-
-fn sanitize_label_value(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len().min(MAX_LABEL_VALUE_LEN));
-    for ch in raw.chars() {
-        if ch.is_control() {
-            continue;
-        }
-        if out.len() + ch.len_utf8() > MAX_LABEL_VALUE_LEN {
-            break;
-        }
-        out.push(ch);
-    }
-    out
 }
 
 #[cfg(test)]

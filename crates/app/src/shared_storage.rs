@@ -15,8 +15,8 @@ use ocp_kernel_metering::UsageRecord;
 use ocp_kernel_quota::QuotaPolicy;
 use ocp_metrics_engine::{CompactionReport, IngestPoint, RangeQuery, TimeSeriesStream};
 use ocp_storage_contract::{
-    AccountStore, KeyPoolStore, QuotaStore, StorageError, StoredUpstreamKey, TimeSeriesStore,
-    UsageAggregate, UsageQuery, UsageRollupDelta, UsageStore,
+    AccountStore, KeyPoolStore, OpsCheckpoint, OpsCheckpointStore, QuotaStore, StorageError,
+    StoredUpstreamKey, TimeSeriesStore, UsageAggregate, UsageQuery, UsageRollupDelta, UsageStore,
 };
 use ocp_storage_inmem::InMemoryStorage;
 
@@ -239,6 +239,24 @@ impl KeyPoolStore for SharedStorage {
 
     async fn delete_upstream_key(&self, id: &KeyId) -> Result<(), StorageError> {
         self.inner.delete_upstream_key(id).await
+    }
+}
+
+impl OpsCheckpointStore for SharedStorage {
+    async fn load_ops_checkpoints(&self) -> Result<Vec<OpsCheckpoint>, StorageError> {
+        self.inner.load_ops_checkpoints().await
+    }
+
+    async fn ingest_ops_batch(
+        &self,
+        batch_id: &str,
+        now_unix_s: u64,
+        points: &[IngestPoint],
+        checkpoints: &[OpsCheckpoint],
+    ) -> Result<bool, StorageError> {
+        self.inner
+            .ingest_ops_batch(batch_id, now_unix_s, points, checkpoints)
+            .await
     }
 }
 

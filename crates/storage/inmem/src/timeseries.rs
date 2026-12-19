@@ -13,9 +13,9 @@ use crate::{InMemoryStorage, state::State};
 
 type SampleKey = (Resolution, u64, String);
 
-struct StagedBatch {
-    series: BTreeMap<String, SeriesKey>,
-    samples: BTreeMap<SampleKey, SampleValue>,
+pub(crate) struct StagedBatch {
+    pub(crate) series: BTreeMap<String, SeriesKey>,
+    pub(crate) samples: BTreeMap<SampleKey, SampleValue>,
 }
 
 struct CompactionOverlay {
@@ -177,7 +177,10 @@ impl TimeSeriesStore for InMemoryStorage {
     }
 }
 
-fn stage_batch(state: &State, points: &[IngestPoint]) -> Result<StagedBatch, StorageError> {
+pub(crate) fn stage_batch(
+    state: &State,
+    points: &[IngestPoint],
+) -> Result<StagedBatch, StorageError> {
     let mut staged_series = BTreeMap::new();
     let mut staged_samples: BTreeMap<SampleKey, SampleValue> = BTreeMap::new();
 

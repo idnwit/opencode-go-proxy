@@ -12,7 +12,9 @@ use ocp_internal_api::{
     UsageRollupResponse, ValidateRequest, ValidateResponse,
 };
 use ocp_kernel_accounts::UserId;
-use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, TimeSeriesStore, UsageStore};
+use ocp_storage_contract::{
+    AccountStore, KeyPoolStore, OpsCheckpointStore, QuotaStore, TimeSeriesStore, UsageStore,
+};
 
 use crate::error::AccountError;
 use crate::null_upstream::NullUpstream;
@@ -167,9 +169,17 @@ pub async fn sync_round<S>(
     request: &PoolSyncRequest,
 ) -> Result<PoolSyncResponse, AccountError>
 where
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Clone + Send + Sync + 'static,
+    S: AccountStore
+        + UsageStore
+        + QuotaStore
+        + KeyPoolStore
+        + OpsCheckpointStore
+        + Clone
+        + Send
+        + Sync
+        + 'static,
 {
-    sync::sync(&core.storage, &core.registry, request).await
+    sync::sync(&core.storage, &core.registry, request, (core.clock)()).await
 }
 
 /// Shared first-sign-in provisioning helper used in process by the console.

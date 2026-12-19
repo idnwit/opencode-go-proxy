@@ -2,10 +2,13 @@
 #![forbid(unsafe_code)]
 
 mod core;
+mod emit;
 mod error;
 mod null_upstream;
 mod ops;
 mod ops_core;
+mod ops_gauge;
+mod ops_ingest;
 mod proxy;
 mod registry_pool;
 mod report;
