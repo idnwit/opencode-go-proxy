@@ -26,4 +26,4 @@ Admin-only visibility and management of the upstream key pool, per `core/02-key-
 
 ## Open questions
 
-- `TBD:` key detail drawer (meter history, recent requests per key) — deferred from v1.
+- ~~TBD: key detail~~ — resolved: the per-key usage screen is specified in `04-usage-views.md` (unified usage screen anatomy), including the quality panel fed by ops counters.

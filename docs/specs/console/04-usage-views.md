@@ -33,6 +33,32 @@ Abstract: Members see their own usage dashboard and request history. Admins see 
 4. History contains metadata only by default; when admin trace mode is enabled for a member, downstream token, or upstream key, the in-memory detail drawer also shows the captured full `request_body` and `response_body` (never stored on disk).
 5. Retention: the console keeps only the **1000 most recent requests** in an in-memory ring buffer; older requests evict automatically and the buffer clears on restart. Durable stats come from SQLite rollups flushed every 60 seconds.
 
+## Unified usage screen anatomy
+
+One screen anatomy serves every usage subject — member, downstream token, team, upstream pool key — mounted at `/` (member self), `/tokens/{id}`, `/admin/members/{id}`, `/admin/teams/{id}`, and `/admin/pool/keys/{id}`. The anatomy is shared; the data is not unified: billing subjects (member, token, team) read billing metrics, the pool key reads ops metrics, and the two axes never mix (`../core/07-timeseries-metrics.md` pool-key ops rule 1).
+
+1. Shared sections, in order:
+   - subject header: name, kind badge, period selector (`24h`/`7d`/`30d`/month-to-date, default month-to-date, URL-persisted);
+   - filters: model (catalog-bounded), applying to traffic, breakdown, and quality charts;
+   - KPI row: requests, tokens in/out, cache-read share, estimated cost where meaningful;
+   - traffic over time: stacked per model, toggleable requests/tokens/cost, resolution selected by the rolling ladder of `../core/07-timeseries-metrics.md`;
+   - model breakdown table: requests, tokens in/out, cache-read tokens with hit share, estimated cost, share of total;
+   - a subject-specific panel (below);
+   - recent requests linking to the request history filtered by the subject's matchers.
+2. Derived numbers — rates, cache-hit ratio, error rate, tokens-per-second, failover rate — are computed at query time from stored counters and histograms, never stored as their own series.
+3. Teams are honest about derivation: every aggregate on the team screen carries the `derived · current members` label because membership is mutable and no team id is stamped on usage records; removing a member retroactively changes team burn.
+4. Token screens deliberately omit quota progress — quota belongs to the member, not the credential; the token screen answers "which machine or harness is burning the owner's quota" and shows the token's share of the owner's usage.
+
+## Pool-key quality panel
+
+The pool-key subject panel renders provider-unit quality — the operator questions are "is this key flaky", "is it about to rate-limit", and "is failover masking a sick key".
+
+1. KPI additions over the shared row: lifecycle state, error rate versus pool median, 429 incidents, failover events, share of fleet traffic.
+2. Charts: errors by `error_class` over time; ttft/duration quantiles against the pool median; upstream quota window levels (`rolling`/`weekly`/`monthly`) from `ocp_upstream_quota_remaining`.
+3. Lifecycle facts: state, sticky session count, last-known cooldown and disable cause from the pool runtime registry.
+4. Error rate is `ocp_upstream_errors_total / ocp_upstream_requests_total` per key; failover rate likewise. Model-filtered quality charts use the `model` label that exists only on `ocp_upstream_5xx_errors_total` and the latency histograms — rate-limit and invalid-credential series are key-level and do not respond to the model filter; the UI states this rather than implying a breakdown that does not exist.
+5. Cooldown and failover history before the first ops-counter report is simply absent; restart behavior follows `../core/02-key-pool.md` (runtime-only) and the UI never fabricates history.
+
 ## Admin views
 
 1. Fleet dashboard: same anatomy as the member dashboard, aggregated across all members, plus a per-member ranked table with member names and emails (falling back to id only when no member record exists) and tokens, est. cost, requests, share of total. Every clickable row link is keyboard accessible.
@@ -57,4 +83,4 @@ Abstract: Members see their own usage dashboard and request history. Admins see 
 ## Open questions
 
 - TBD: export formats for finance (CSV) — first milestone?
-- TBD: should members see their cache-hit rate or cache-read tokens separately?
+- ~~TBD: cache-hit visibility~~ — resolved: cache-read tokens and hit share are first-class in the unified anatomy (coding-agent traffic is cache-dominated; hiding them misrepresents cost structure).

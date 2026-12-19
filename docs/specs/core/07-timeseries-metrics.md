@@ -25,19 +25,24 @@ Abstract: Durable metric storage must scale with time windows and active metric 
 
 ## Resolutions and default retention
 
-| Resolution | Bucket alignment (UTC) | Default retention | Source for compaction |
-|---|---|---|---|
-| `1m` | `floor(ts / 60) * 60` | `48h` (`172_800s`) | raw ingested points |
-| `1h` | `floor(ts / 3600) * 3600` | `90d` (`7_776_000s`) | closed `1m` buckets |
-| `1d` | `floor(ts / 86400) * 86400` | `730d` (`63_072_000s`) | closed `1h` buckets |
-| `1mo` | UTC calendar month start (`YYYY-MM-01T00:00:00Z`) | unlimited (`TBD:` optional cap) | closed `1d` buckets |
+The resolution ladder is a rolling budget: every tier except the coarsest holds a fixed number of buckets per series, so per-series storage is constant regardless of traffic or age. Only the `1d` tier accumulates — one point per series per day, forever.
 
-1. Retention is configurable via policy; defaults above apply when unconfigured.
-2. Only **closed** buckets (`bucket_end <= compaction_cutoff`) are compacted upward into the next coarser resolution.
+| Resolution | Bucket alignment (UTC) | Covers age | Fixed buckets per series | Source for compaction |
+|---|---|---|---|---|
+| `1m` | `floor(ts / 60) * 60` | `<= 15m` | 15 | raw ingested points |
+| `5m` | `floor(ts / 300) * 300` | `<= 1h` | 12 | closed `1m` buckets (5:1) |
+| `30m` | `floor(ts / 1800) * 1800` | `<= 24h` | 48 | closed `5m` buckets (6:1) |
+| `1h` | `floor(ts / 3600) * 3600` | `<= 30d` | 720 | closed `30m` buckets (2:1) |
+| `1d` | `floor(ts / 86400) * 86400` | unlimited | accumulating (`365`/year) | closed `1h` buckets (24:1) |
+
+1. Compaction ratios are integer-aligned: every coarse bucket boundary coincides with fine bucket boundaries, so compaction never splits a source bucket.
+2. Only **closed** buckets (`bucket_end <= compaction_cutoff`) are compacted upward into the next coarser resolution; once compacted, the expired fine buckets are pruned.
+3. Retention is a fixed consequence of the ladder, not a configurable policy: an operator who needs longer fine-grained history changes this spec, not a config file. `TBD: whether any deployment ever needs a config escape.`
+4. There is no monthly tier: queries longer than 30 days read `1d` points, which at self-hosted series counts is cheap enough that a coarse monthly tier would only add machinery.
 
 ## Compaction and merge rules
 
-1. Periodic compaction executes `1m -> 1h -> 1d -> 1mo` over closed buckets, then prunes expired buckets per resolution and expired `batch_id` rows older than `batch_ttl_s`.
+1. Periodic compaction executes `1m -> 5m -> 30m -> 1h -> 1d` over closed buckets, then prunes expired buckets per resolution and expired `batch_id` rows older than `batch_ttl_s`.
 2. Merge rules when combining `(existing, incoming)` samples of the same series and bucket:
    - `counter`: `existing.saturating_add(incoming)`.
    - `gauge`: `count` sums saturatingly, `sum` sums, `min = min(a, b)`, `max = max(a, b)`, and `last` comes from whichever sample has the greater `last_ts_unix_s` (tie breaks to `incoming`).
@@ -50,7 +55,7 @@ Abstract: Durable metric storage must scale with time windows and active metric 
    - `metric`: required `MetricName`.
    - `matchers`: zero or more label filters (`Eq(key, value)` or `In(key, values)`).
    - `from_unix_s`, `to_unix_s`: strict half-open time window (`from_unix_s < to_unix_s`).
-   - `resolution`: optional override; when absent, automatically selected from `span = to_unix_s - from_unix_s`: `<= 48h -> 1m`, `<= 90d -> 1h`, `<= 730d -> 1d`, `> 730d -> 1mo`.
+   - `resolution`: optional override; when absent, automatically selected from `span = to_unix_s - from_unix_s` as the finest resolution covering the whole span: `<= 15m -> 1m`, `<= 1h -> 5m`, `<= 24h -> 30m`, `<= 30d -> 1h`, `> 30d -> 1d`.
    - `group_by`: optional label keys for cross-series aggregation.
    - `aggregation`: `sum`, `avg`, `min`, `max`, `rate` (per second over bucket duration), or `quantile(q)` (`0.0 <= q <= 1.0`, linear interpolation inside histogram buckets).
 2. Queries return ordered `TimeSeriesStream` items (`metric`, `labels`, time-ordered `points` of `(timestamp_unix_s, value: f64)`).
@@ -65,12 +70,28 @@ Abstract: Durable metric storage must scale with time windows and active metric 
 | `ocp_ttft_ms` | `histogram` | `provider`, `model`, `protocol` | milliseconds |
 | `ocp_request_duration_ms` | `histogram` | `provider`, `model`, `protocol`, `status` | milliseconds |
 | `ocp_upstream_pool_keys` | `gauge` | `provider`, `state` (`ready`/`rate_limited`/`disabled`) | keys |
+| `ocp_upstream_requests_total` | `counter` | `upstream_key_id`, `provider`, `model`, `status` | requests |
+| `ocp_upstream_errors_total` | `counter` | `upstream_key_id`, `provider`, `error_class` | errors |
+| `ocp_upstream_5xx_errors_total` | `counter` | `upstream_key_id`, `provider`, `model` | errors |
+| `ocp_failover_events_total` | `counter` | `upstream_key_id`, `provider`, `reason` (`rate_limited`/`upstream_5xx`/`network`) | events |
+| `ocp_upstream_quota_remaining` | `gauge` | `upstream_key_id`, `provider`, `window` (`rolling`/`weekly`/`monthly`) | fraction 0..1 |
+| `ocp_sticky_sessions` | `gauge` | `upstream_key_id` | sessions |
+| `ocp_generation_ms` | `histogram` | `provider`, `model`, `upstream_key_id` | milliseconds |
+
+Pool-key ops metric rules:
+
+1. **Axis separation is normative**: billing metrics (`ocp_requests_total`, `ocp_tokens_total`, `ocp_cost_micro_usd_total`) never carry `upstream_key_id`; ops metrics (`ocp_upstream_*`) never carry `user_id` or `downstream_key_id`. The two axes join only at query-render time inside the console. Rationale: crossing the axes multiplies series by the product of both entity sets for zero additional information — per-key-per-member usage is not an operator question.
+2. `error_class` is a closed set: `rate_limited` (upstream 429), `upstream_5xx`, `upstream_4xx`, `network`, `invalid_credential`, `client_abort`.
+3. Only `upstream_5xx` errors additionally emit into `ocp_upstream_5xx_errors_total` with a `model` label: rate limits and invalid credentials are key-level properties independent of model, while 5xx attribution per model answers "is one model broken upstream or is the key weak". All other classes stay model-free.
+4. Ops counters derive from cumulative-since-boot per-key counters reported on pool sync (`06-account-service.md`); the console computes deltas between successive reports and emits counter points bucketed at the report minute. A proxy restart resets counters to zero — detected by `boot_id` change — and the delta for that round is the post-restart value itself.
+5. `ocp_upstream_quota_remaining` derives from the upstream meter snapshots already crossing pool sync; one gauge point per meter poll per window.
 
 ## Migration plan
 
 - **Phase 1 (done):** Normative contract (`07-timeseries-metrics.md`), pure metric/bucket math, and storage port stubs. Existing `usage_rollups` behavior stays unchanged.
 - **Phase 2 (done):** Multi-dialect SQL and in-memory time-series backends, 5-minute background compaction loop, and contract tests.
 - **Phase 3 (active):** Dual-write `POST /proxy/usage/rollup` into the time-series store and hydrate progressive-enhancement `uPlot` charts with SVG fallback. `usage_rollups` stays the read and quota source until a dedicated deprecation change removes it.
+- **Phase 4:** Rolling retention ladder (`1m/15m -> 5m/1h -> 30m/24h -> 1h/30d -> 1d/unlimited`) replaces the original fixed retention table; minute-grain dual-write replaces day-midnight timestamps. Pool-key ops metrics land via cumulative counters on pool sync, feeding the unified usage screens of `../console/04-usage-views.md`.
 
 ## Invariants
 
@@ -79,9 +100,10 @@ Abstract: Durable metric storage must scale with time windows and active metric 
 | Durable storage size is independent of request count for fixed active series | compaction & retention test |
 | Counter and histogram merges are associative and saturating | kernel unit test |
 | Same-kind merge mismatches (`bounds_ms` or `MetricKind`) fail closed | kernel unit test |
-| `1mo` bucket alignment always lands on UTC month boundaries, including leap years | calendar alignment test |
+| Every coarse bucket boundary coincides with fine bucket boundaries at all ladder ratios (5:1, 6:1, 2:1, 24:1) | bucket alignment test |
+| Fixed tiers (`1m`/`5m`/`30m`/`1h`) hold at most their fixed bucket count per series after compaction | rolling retention test |
 
 ## Open questions
 
-- Should `ocp_upstream_pool_keys` capture periodic gauges per proxy instance or cluster-deduplicated snapshots? `TBD`
-- What finite retention cap (if any) should `1mo` use in hosted deployments? `TBD`
+- Should `ocp_upstream_pool_keys` capture periodic gauges per proxy instance or cluster-deduplicated snapshots? `TBD` — single-proxy deployments make this moot until multi-proxy exists; when it does, ops metrics gain a `proxy_instance` label as a new parallel series set rather than a migration.
+- What finite retention cap (if any) should the accumulating `1d` tier use? `TBD` — at one point per series per day, a year costs ~365 points per series, so the question is storage-cosmetic rather than structural.

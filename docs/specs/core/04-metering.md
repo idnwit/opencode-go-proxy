@@ -51,6 +51,13 @@ Abstract: Every inference response is metered by parsing token and cost data out
 2. Malformed events are skipped for metering but still forwarded.
 3. Missing usage data yields a record with `status` set and token fields absent.
 
+## Attempt-level ops metering
+
+1. Billing metering records terminal outcomes: one usage record per inference request, attributed to the upstream key that finally served it. Pool-quality metering is a separate concern and lives in **ops counters**, not in usage records.
+2. The proxy maintains cumulative-since-boot per-key counters: requests served per `(key, model, status)`, upstream errors per `(key, error_class)` — closed set `rate_limited`/`upstream_5xx`/`upstream_4xx`/`network`/`invalid_credential`/`client_abort` — with `upstream_5xx` additionally broken down per model, failover events per `(key, reason)`, and ttft/generation latency observations per `(key, model)` as fixed-boundary histogram bucket counts.
+3. A failover chain A -> B increments: one failover event and one error against key A (the attempt that failed), and one request-served against key B (the terminal outcome). Attempt-level errors therefore exist in ops counters even though no usage record exists for the failed attempt — this asymmetry is deliberate, since billing must never see attempts and quality must never miss them.
+4. Counters reset only on proxy restart; they are never decremented or cleared on sync success or failure. Reporting rides pool sync per `06-account-service.md` sync rule 3.
+
 ## Aggregation
 
 1. Stats queries group usage records by user, model, protocol, quota scope, and UTC day.
