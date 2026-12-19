@@ -58,10 +58,11 @@ Prebuilt binaries (`opencode-go-{proxy,console}-v*-x86_64-unknown-linux-musl.tar
 | `OCP_CONSOLE_BIND` | `127.0.0.1:8081` | Listen address |
 | `OCP_PUBLIC_BASE_URL` | `http://127.0.0.1:8081` | Public console origin |
 | `OCP_BOOTSTRAP_ADMIN_EMAILS` | Clerk mode | Comma-separated initial admin emails |
-| `OCP_CLERK_{PUBLISHABLE_KEY,SECRET_KEY}` | Clerk mode | Required pair (`pk_test_`/`sk_test_` or `pk_live_`/`sk_live_`) |
-| `OCP_CLERK_FRONTEND_API` | optional override | Overrides Frontend API origin decoded from publishable key |
+| `OCP_CLERK_PUBLISHABLE_KEY` | Clerk mode, unless `OCP_CLERK_FRONTEND_API` set | `pk_test_`/`pk_live_` key encoding the Frontend API host |
+| `OCP_CLERK_SECRET_KEY` | Clerk mode | `sk_test_`/`sk_live_` key matching the publishable key environment |
+| `OCP_CLERK_FRONTEND_API` | derived from publishable key | Frontend API origin override; replaces the publishable key when set |
 | `OCP_CLERK_BACKEND_API` | `https://api.clerk.com/v1` | Optional Clerk Backend API override |
-| `OCP_CLERK_SIGN_IN_URL` | derived from standard FAPI | Optional Account Portal sign-in URL override |
+| `OCP_CLERK_SIGN_IN_URL` | derived from standard FAPI | Optional Account Portal sign-in URL override; required for non-standard FAPI hosts |
 | `OCP_DEV_AUTH_EMAIL` | dev only | Bypass Clerk as this email (never use in production) |
 
 ### `opencode-go-proxy`
