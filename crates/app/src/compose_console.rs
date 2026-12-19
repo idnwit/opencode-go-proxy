@@ -110,6 +110,7 @@ impl ConsoleBinConfig {
         let database_url = parse_database_url(&vars)?;
         let upstream_keys = parse_optional_upstream_keys(&vars)?;
         let (web, auth) = parse_console_auth(&vars, base_web)?;
+        let web = crate::config::apply_edge_public_url(&vars, web)?;
         Ok(Self {
             web,
             auth,

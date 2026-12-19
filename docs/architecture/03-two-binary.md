@@ -47,7 +47,7 @@ flowchart LR
 - Hot path gains one network hop per request in v1. Accepted for simplicity and correctness; caching replication is a deliberate TBD in the spec, not an accident.
 - Quota and token changes are effectively immediate because validation is synchronous per request; key pool mutations lag one sync interval.
 - Usage records survive retry but not proxy crash; the crash window is accepted in v1 and named in the spec.
-- Key material distribution over `/proxy/pool/sync` makes the service channel security-critical: TLS or loopback only. The console UI never renders key material.
+- Key material distribution over `/proxy/pool/sync` makes the service channel security-critical: deployments must protect it (TLS termination, private network); the binaries accept any structurally valid base URL. The console UI never renders key material.
 - Local development keeps the single-process composition; two processes reduce deployment surface compared with the three-service split.
 
 ## Realized composition

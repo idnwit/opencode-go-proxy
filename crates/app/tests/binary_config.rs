@@ -317,18 +317,18 @@ fn proxy_console_url_and_interval_validation() {
         "https://console.example.test",
         "case=https-console"
     );
-    for value in ["http://10.0.0.5:8081", "not-a-url"] {
-        let error = parse_proxy(&[
-            (ENV_SERVICE_TOKEN_PROXY, TOKEN),
-            (ENV_CONSOLE_SERVICE_URL, value),
-        ])
-        .expect_err("invalid console url");
-        assert_eq!(
-            error.detail(),
-            "invalid console service url",
-            "case=invalid-url {value}"
-        );
-    }
+    let plaintext = parse_proxy(&[
+        (ENV_SERVICE_TOKEN_PROXY, TOKEN),
+        (ENV_CONSOLE_SERVICE_URL, "http://10.0.0.5:8081"),
+    ])
+    .expect("plaintext console url is deployer concern");
+    assert_eq!(plaintext.console_url(), "http://10.0.0.5:8081");
+    let error = parse_proxy(&[
+        (ENV_SERVICE_TOKEN_PROXY, TOKEN),
+        (ENV_CONSOLE_SERVICE_URL, "not-a-url"),
+    ])
+    .expect_err("invalid console url");
+    assert_eq!(error.detail(), "invalid console service url");
     for (key, case) in [
         (ENV_POOL_SYNC_INTERVAL_SECS, "sync interval"),
         (ENV_METER_POLL_INTERVAL_SECS, "meter interval"),

@@ -16,44 +16,19 @@ fn config_accepts_https_base_url() {
 }
 
 #[test]
-fn config_rejects_non_loopback_http() {
-    let config =
-        OpenCodeGoConfig::new("http://example.com".to_string(), "ocp-test/1.0".to_string());
-    assert_eq!(
-        config.err(),
-        Some(OpenCodeGoConfigError::InvalidBaseUrl),
-        "case=http_non_loopback"
-    );
-}
-
-#[test]
-fn config_accepts_loopback_http_for_fake_upstreams() {
+fn config_accepts_cleartext_http_as_deployer_concern() {
+    // Transport security is the deployer's responsibility: cleartext HTTP is
+    // structurally valid for any host, whether loopback, LAN, or hostname.
     for url in [
+        "http://example.com",
         "http://127.0.0.1:8080",
-        "http://127.0.0.2:9",
         "http://[::1]:9",
-    ] {
-        let config = OpenCodeGoConfig::new(url.to_string(), "ocp-test/1.0".to_string());
-        assert!(config.is_ok(), "case=loopback url={url}");
-    }
-}
-
-#[test]
-fn config_rejects_cleartext_hostnames_even_localhost() {
-    // Name resolution is environment-dependent, so cleartext HTTP is only
-    // ever valid for exact loopback IP literals; `localhost` does not qualify.
-    for url in [
         "http://localhost:9",
-        "http://localhost.localdomain",
-        "http://[0:0:0:0:0:0:0:1].example.com",
+        "http://10.0.0.5:8080",
         "http://opencode.ai",
     ] {
         let config = OpenCodeGoConfig::new(url.to_string(), "ocp-test/1.0".to_string());
-        assert_eq!(
-            config.err(),
-            Some(OpenCodeGoConfigError::InvalidBaseUrl),
-            "case=cleartext_hostname url={url}"
-        );
+        assert!(config.is_ok(), "case=cleartext url={url}");
     }
 }
 

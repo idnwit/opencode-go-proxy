@@ -63,7 +63,7 @@ sequenceDiagram
 1. The proxy polls at a fixed interval — 10 seconds by default, configurable per deployment; pool changes made through the console `/admin/pool` page propagate within one interval. `TBD: push-channel alternative`. A failed sync round leaves the last-known pool in place; inference continues because validate is the fail-closed gate.
 2. Upstream: the proxy reports per-key runtime state — cooldown, sticky session counts, last error class, and meter snapshots it observes. An `invalid_credential` failure report must carry the unix-seconds instant at which the proxy observed that failure.
 3. Downstream: the console service returns the full authoritative key set, including key material, operator enablement, per-key `free_models_enabled` (additive optional field, defaulting to `true`), and per-key `trace_enabled` (defaulting to `false`); the proxy reconciles its runtime pool to match. A sticky mapping whose key is removed fails over on the next request exactly as if the key had reported an upstream failure.
-4. Key material crosses this channel; it requires TLS or loopback and follows the redaction rules of `03-accounts.md`. The console UI never renders key material; only the masked form appears.
+4. Key material crosses this channel and follows the redaction rules of `03-accounts.md`. The console UI never renders key material; only the masked form appears. Transport protection (TLS termination, private network) is the deployer's responsibility; configuration validation is structural only.
 5. Disable-cause ownership is explicit:
    - operator disable: console-service authoritative; sync applies it.
    - invalid-credential disable: latched — the proxy reports it with its observation instant, the console service records it as disabled with cause `invalid_credential`, and sync never resurrects the key by itself. The cause persists in storage across restarts; the console service latches a report only when the failure observation instant is later than the key's last enablement instant, preventing a stale report generated before an operator re-enable from latching the key again. While storage says enabled and the latch is still tracked, the sync response carries per-key `clear_invalid_credential`; the console service repeats that signal until the proxy's report no longer carries the stale invalid-credential failure. The proxy then clears only its local invalid-credential disable reason. Operator-manual disable state is unaffected.
@@ -88,7 +88,7 @@ sequenceDiagram
 1. Every `/proxy/` call carries the static bearer proxy service token from `OCP_SERVICE_TOKEN_PROXY`, at least 32 characters, compared in constant time. It is the only required service secret and the only service pair; no legacy fallback exists.
 2. The proxy targets the console service base URL from `OCP_CONSOLE_SERVICE_URL`, optional with default `http://127.0.0.1:8081`; `/proxy/*` is appended.
 3. Service tokens never appear in logs, error bodies, or metrics labels.
-4. Inter-service traffic requires HTTPS or loopback HTTP; plaintext over a network is a config error. `TBD: mTLS`.
+4. Inter-service transport protection is the deployer's responsibility: TLS termination, private networks, or mTLS as the deployment requires. The services accept any structurally valid `http`/`https` base URL.
 
 ## Boot key seeding
 

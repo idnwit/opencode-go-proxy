@@ -62,7 +62,7 @@ fn valid_config_loads() {
 
 #[test]
 fn invalid_config_table_fails_closed() {
-    let cases: [(&str, &str, Option<&str>, &str); 11] = [
+    let cases: [(&str, &str, Option<&str>, &str); 9] = [
         (
             "missing upstream keys",
             ENV_UPSTREAM_KEYS,
@@ -76,21 +76,9 @@ fn invalid_config_table_fails_closed() {
             "malformed upstream key",
         ),
         (
-            "insecure nonloopback public url",
-            ENV_PUBLIC_BASE_URL,
-            Some("http://console.example.test"),
-            "invalid public base url",
-        ),
-        (
             "bad upstream url",
             ENV_UPSTREAM_BASE_URL,
             Some("not-a-url"),
-            "invalid upstream base url",
-        ),
-        (
-            "insecure nonloopback upstream url",
-            ENV_UPSTREAM_BASE_URL,
-            Some("http://upstream.example.test"),
             "invalid upstream base url",
         ),
         (

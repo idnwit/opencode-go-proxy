@@ -39,39 +39,20 @@ pub struct OpenCodeGoConfig {
 impl OpenCodeGoConfig {
     /// Creates validated client configuration.
     ///
-    /// The base URL must be an HTTPS URL: the provider serves
-    /// `https://opencode.ai` (docs/specs/providers/01-opencode-go.md) and
-    /// upstream credentials must never travel in cleartext.
-    ///
-    /// Plain HTTP is accepted only when the host is exactly a loopback IP
-    /// literal (`127.0.0.0/8` or `::1`) so in-process fake upstreams and local
-    /// development rigs can run without TLS. This exception is intentionally
-    /// narrow: host *names* — including `localhost`, whose resolution is
-    /// environment-dependent — do not qualify, and neither do userinfo,
-    /// query, or fragment components, which never belong in a service base
-    /// URL. `TBD: an explicit operator opt-in flag for cleartext loopback in
-    /// the application config layer`.
+    /// Validation is structural only: `http` and `https` are both accepted
+    /// because transport security is the deployer's concern (TLS
+    /// termination, private networks), not config enforcement. Userinfo,
+    /// query, and fragment components never belong in a service base URL.
     pub fn new(base_url: String, user_agent: String) -> Result<Self, OpenCodeGoConfigError> {
         let Ok(url) = reqwest::Url::parse(&base_url) else {
             return Err(OpenCodeGoConfigError::InvalidBaseUrl);
         };
-        // `host_str` keeps the square brackets of IPv6 literals, which
-        // `IpAddr` parsing does not; strip them before the literal check.
-        let exact_loopback = url
-            .host_str()
-            .map(|h| h.trim_start_matches('[').trim_end_matches(']'))
-            .and_then(|h| h.parse::<std::net::IpAddr>().ok())
-            .is_some_and(|ip| ip.is_loopback());
-        let host_ok = match url.scheme() {
-            "https" => true,
-            "http" => exact_loopback,
-            _ => false,
-        };
+        let scheme_ok = matches!(url.scheme(), "http" | "https");
         let surprises = !url.username().is_empty()
             || url.password().is_some()
             || url.query().is_some()
             || url.fragment().is_some();
-        if !host_ok || url.host_str().is_none() || surprises {
+        if !scheme_ok || url.host_str().is_none() || surprises {
             return Err(OpenCodeGoConfigError::InvalidBaseUrl);
         }
         if user_agent.is_empty()
