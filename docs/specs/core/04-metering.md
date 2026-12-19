@@ -40,8 +40,8 @@ Abstract: Every inference response is metered by parsing token and cost data out
 
 ## Cost normalization
 
-1. Cost comes from upstream-reported `usage.opencode.cost` (falling back to top-level `usage.cost`, then `usage.opencode.list_cost`); the proxy uses it as-is and never computes prices itself.
-2. Cost is stored as integer micro-USD (1/1,000,000 dollar); floating point never enters metering or quota paths.
+1. Cost comes from upstream-reported `usage.opencode.cost` (falling back to top-level `usage.cost`, then `usage.opencode.list_cost`); the proxy uses it as-is and never computes prices itself. Zero is not always truthful: under subscription billing (`billing_source` of `go` or `go-plus`) upstream reports `cost` as `0` because nothing is billed to the balance — the consumption measure then lives in `list_cost`. When `cost` resolves to zero under subscription billing and `list_cost` is non-zero, `list_cost` is the recorded cost. Under `free` or `byok` billing a zero cost is truthful and never falls back.
+2. Cost is stored as integer micro-USD (1/1,000,000 dollar); floating point never enters metering or quota paths. `allowance` is upstream-reported fractional-dollar subscription consumption and normalizes to integer micro-USD by the same exact decimal conversion. `TBD: confirm upstream allowance units beyond the observed fractional-dollar shape`
 3. A response without upstream cost data records tokens only; cost fields stay absent.
 4. TODO: if a future provider does not report per-request cost, compute it from a price list derived from its catalog. Out of scope for the opencode-go adapter.
 

@@ -121,7 +121,11 @@ pub fn record_full(
         ObservedTokens::new(Some(input), Some(output), None, None, None),
         Some(cost),
         Some("allowance-source".to_owned()),
-        Some(input + output),
+        Some(ObservedCost::from_decimal_lexeme(format!(
+            "{}.{:06}",
+            (input + output) / 1_000_000,
+            (input + output) % 1_000_000
+        ))),
     );
     let attribution = Attribution::new(
         UserId::new(user),

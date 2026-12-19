@@ -216,6 +216,7 @@ impl TransformContext {
 }
 
 /// The exact decimal cost representation observed on the wire.
+#[derive(Clone, Debug)]
 pub struct ObservedCost {
     decimal: String,
 }
@@ -292,7 +293,7 @@ pub struct UsageObservation {
     tokens: ObservedTokens,
     cost: Option<ObservedCost>,
     billing_source: Option<String>,
-    allowance: Option<u64>,
+    allowance: Option<ObservedCost>,
 }
 
 impl UsageObservation {
@@ -303,7 +304,7 @@ impl UsageObservation {
         tokens: ObservedTokens,
         cost: Option<ObservedCost>,
         billing_source: Option<String>,
-        allowance: Option<u64>,
+        allowance: Option<ObservedCost>,
     ) -> Self {
         Self {
             protocol,
@@ -366,8 +367,8 @@ impl UsageObservation {
     }
 
     /// Returns upstream allowance consumption when present.
-    pub fn allowance(&self) -> Option<u64> {
-        self.allowance
+    pub fn allowance(&self) -> Option<&ObservedCost> {
+        self.allowance.as_ref()
     }
 }
 

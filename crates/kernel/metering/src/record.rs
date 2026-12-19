@@ -41,7 +41,10 @@ pub fn record_from_observation(
         cache_write_tokens: observation.cache_write_tokens(),
         cost,
         billing_source: observation.billing_source().map(str::to_owned),
-        allowance: observation.allowance(),
+        allowance: observation
+            .allowance()
+            .and_then(|observed| normalize_cost(observed).ok())
+            .map(|micro| micro.value()),
         status,
         first_byte_ms: timing.first_byte_ms(),
         total_ms: timing.total_ms(),

@@ -105,19 +105,21 @@ fn build(
     let opencode = usage.get("opencode");
     let oc_tokens = opencode.and_then(|oc| oc.get("tokens"));
     let tokens = extract_tokens(protocol, usage, oc_tokens);
-    let cost = opencode
-        .and_then(|oc| oc.get("cost"))
-        .or_else(|| usage.get("cost"))
-        .or_else(|| opencode.and_then(|oc| oc.get("list_cost")))
-        .and_then(cost_lexeme)
-        .map(|lexeme| ObservedCost::from_decimal_lexeme(lexeme.to_owned()));
     let billing_source = opencode
         .and_then(|oc| oc.get("billing_source"))
         .and_then(Value::as_str)
         .map(str::to_owned);
+    let oc_cost = opencode.and_then(|oc| oc.get("cost")).and_then(cost_lexeme);
+    let top_cost = usage.get("cost").and_then(cost_lexeme);
+    let list_cost = opencode
+        .and_then(|oc| oc.get("list_cost"))
+        .and_then(cost_lexeme);
+    let cost = resolve_cost(oc_cost, top_cost, list_cost, billing_source.as_deref())
+        .map(|lexeme| ObservedCost::from_decimal_lexeme(lexeme.to_owned()));
     let allowance = opencode
         .and_then(|oc| oc.get("allowance"))
-        .and_then(Value::as_u64);
+        .and_then(cost_lexeme)
+        .map(|lexeme| ObservedCost::from_decimal_lexeme(lexeme.to_owned()));
     Some(UsageObservation::new(
         protocol,
         model,
@@ -134,6 +136,36 @@ fn cost_lexeme(value: &Value) -> Option<&str> {
         Value::Number(number) => Some(number.as_str()),
         _ => None,
     }
+}
+
+/// Whether a decimal lexeme carries any non-zero digit — `"0"`, `"0.0"`, and
+/// `"0.00"` are all zero regardless of formatting.
+fn lexeme_nonzero(lexeme: &str) -> bool {
+    lexeme.bytes().any(|b| (b'1'..=b'9').contains(&b))
+}
+
+/// Resolves the recorded cost per `docs/specs/core/04-metering.md` cost
+/// normalization rule 1: the first non-zero of `opencode.cost` then top-level
+/// `cost` wins; under subscription billing (`go`/`go-plus`) a zero `cost` is a
+/// billing-routing artifact rather than consumption truth, so a non-zero
+/// `list_cost` is recorded instead. Under `free`/`byok` or absent billing
+/// source the zero is truthful and the plain fallback chain applies.
+fn resolve_cost<'a>(
+    oc_cost: Option<&'a str>,
+    top_cost: Option<&'a str>,
+    list_cost: Option<&'a str>,
+    billing_source: Option<&str>,
+) -> Option<&'a str> {
+    for candidate in [oc_cost, top_cost].into_iter().flatten() {
+        if lexeme_nonzero(candidate) {
+            return Some(candidate);
+        }
+    }
+    let subscription = matches!(billing_source, Some("go") | Some("go-plus"));
+    if subscription && let Some(list) = list_cost.filter(|l| lexeme_nonzero(l)) {
+        return Some(list);
+    }
+    oc_cost.or(top_cost).or(list_cost)
 }
 
 fn extract_tokens(

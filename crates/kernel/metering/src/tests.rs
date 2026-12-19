@@ -31,7 +31,7 @@ fn observation(
         tokens,
         cost_lexeme.map(|c| ObservedCost::from_decimal_lexeme(c.to_owned())),
         Some("go".to_owned()),
-        Some(2),
+        Some(ObservedCost::from_decimal_lexeme("0.000002".to_owned())),
     )
 }
 
