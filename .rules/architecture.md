@@ -63,14 +63,20 @@ Leaf crates follow [BRICKIE.md](../BRICKIE.md) › Leaf crate shape. Crate roots
 5. Features are additive. `--all-features` must build.
 6. Name implementations after their mechanism: `provider-opencode-go`, not `provider-impl`.
 
-## Ownership: no locks
+## Ownership: scope-local locks
 
-1. Every piece of mutable state has exactly one owner: one task or thread that reaches it through `&mut`.
-2. Others reach state only by message: a bounded channel to the owner, a `oneshot` for the reply.
-3. Forbidden in project code unless explicitly approved: `std::sync::{Mutex, RwLock, Condvar, Barrier}`, `tokio::sync::{Mutex, RwLock}`, `RefCell`, `UnsafeCell`, lock-free shared mutable maps, and unbounded channels.
-4. Allowed channels: bounded `tokio::sync::mpsc`, `oneshot`, `watch`, and `broadcast` when the semantics fit.
-5. `Arc<T>` is allowed only for immutable `T`.
-6. Dependencies may lock internally. Wrap them behind narrow interfaces when they cross our ownership boundaries.
+1. Every piece of mutable state has exactly one owner: one task or thread that reaches it through `&mut`, or one scope-local lock.
+2. A scope-local lock is used in exactly one way: the guard is acquired and released inside a single synchronous function body. Since the guard must drop when the function returns, it inherently may never:
+   - be held across an `.await` point,
+   - be held across I/O or network calls,
+   - escape the function: no returning guards, no storing guards in structs or collections, no passing guards to other functions. Guard-returning helpers are forbidden; expose closure-scoped access (`with_x(|x| ...)`) instead.
+3. Scope-local locks suit trivially non-blocking state — in-memory data structures, small caches. When the owner must perform async I/O inside a mutation, use message passing instead.
+4. Forbidden in project code: `std::sync::{Condvar, Barrier}`, `tokio::sync::{Mutex, RwLock}` (their purpose is cross-await holding), `RefCell`, `UnsafeCell` in shared state, lock-free shared mutable maps, and unbounded channels.
+5. Allowed sharing: scope-local `std::sync::{Mutex, RwLock}` per rule 2, and bounded `tokio::sync::mpsc`, `oneshot`, `watch`, and `broadcast` channels when the semantics fit.
+6. `Arc<T>` is allowed only for immutable `T`, or for `T` shared solely through scope-local locks per rule 2.
+7. Dependencies may lock internally. Wrap them behind narrow interfaces when they cross our ownership boundaries.
+8. Every lock in project code must be registered in `docs/architecture/lock-registry.md` in the same commit that introduces it. Each entry records: the state protected, the call sites, why a lock is the correct mechanism, and why no simpler alternative (single owner, message passing, `watch` snapshot, immutable `Arc`) fits. An entry removed from the registry means the lock is removed too — the registry is exhaustive, never aspirational.
+9. Enforcement: clippy `await_holding_lock` in workspace lints, plus review for guard escape and cross-I/O holding (no lint covers those). Review also checks the registry stays exhaustive: any lock in code without an entry, or any entry without a lock, fails review.
 
 ## Budgets
 
