@@ -15,11 +15,10 @@ use state::State;
 
 /// In-memory storage adapter implementing all four persistence ports.
 ///
-/// Interior mutability uses one `std::sync::RwLock`: every port method is
-/// trivially non-blocking, so no lock is ever held across an await point.
-/// The lock is an explicit, approved exception to the workspace no-locks
-/// rule for this bootstrap adapter; the first durable adapter must use an
-/// owner-task design instead.
+/// Interior mutability uses one scope-local `std::sync::RwLock` per
+/// `.rules/architecture.md` §Ownership: every port method is trivially
+/// non-blocking, so each guard acquires and releases inside a single
+/// synchronous function and never crosses an await point or I/O.
 ///
 /// A poisoned lock means a writer panicked mid-update, so the state is no
 /// longer trustworthy: every subsequent access fails with

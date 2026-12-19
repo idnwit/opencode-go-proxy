@@ -7,10 +7,10 @@
 //! to the next key → return the direct-pull exchange.
 //!
 //! Key-pool ownership: `KeyPool` is a pure state machine needing `&mut`, while
-//! `open` is shared `&self`. v1 guards it with one `std::sync::Mutex` never
-//! held across an await point — an approved exception to the workspace
-//! no-locks rule, documented in the crate README. The upgrade path is a
-//! key-pool owner task answering bounded-channel selection messages.
+//! `open` is shared `&self`. It is guarded by one scope-local
+//! `std::sync::Mutex` per `.rules/architecture.md` §Ownership: every guard
+//! acquires and releases inside a single synchronous function, never across
+//! an await point or I/O.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -152,8 +152,11 @@ where
         ))
     }
 
-    pub(crate) fn pool(&self) -> std::sync::MutexGuard<'_, KeyPool> {
-        self.keypool.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Runs `f` with exclusive access to the pool, the guard never escaping
+    /// the closure scope — scope-local locking per `.rules/architecture.md`.
+    pub(crate) fn with_pool<R>(&self, f: impl FnOnce(&mut KeyPool) -> R) -> R {
+        let mut pool = self.keypool.lock().unwrap_or_else(PoisonError::into_inner);
+        f(&mut pool)
     }
 
     /// Returns one runtime key status for composition-root pool wiring.
@@ -161,7 +164,7 @@ where
     /// The guard is synchronous and never crosses an await point, preserving
     /// the single-owner mutation rules documented for the forwarding pool.
     pub fn pool_status(&self, key: &KeyId, now: u64) -> Option<KeyStatus> {
-        self.pool().status(key, now).ok()
+        self.with_pool(|pool| pool.status(key, now).ok())
     }
 
     /// Propagates operator-controlled key enablement to the live pool.
@@ -172,7 +175,7 @@ where
     /// a disabled key stops receiving selections, so pretending success
     /// while the pool never applied it would violate the invariant).
     pub fn set_pool_enabled(&self, key: &KeyId, enabled: bool) -> Result<(), KeyPoolError> {
-        self.pool().set_enabled(key, enabled)
+        self.with_pool(|pool| pool.set_enabled(key, enabled))
     }
 
     /// Propagates operator-controlled free-model eligibility to the live pool.
@@ -181,7 +184,7 @@ where
         key: &KeyId,
         enabled: bool,
     ) -> Result<(), KeyPoolError> {
-        self.pool().set_free_models_enabled(key, enabled)
+        self.with_pool(|pool| pool.set_free_models_enabled(key, enabled))
     }
 
     /// Adds one key to the live pool in the active state.
@@ -190,7 +193,7 @@ where
     /// enters the pool immediately. `DuplicateKey` means the pool already
     /// carries the id — callers treat it as idempotent success.
     pub fn add_pool_key(&self, key: KeyId) -> Result<(), KeyPoolError> {
-        self.pool().add_key(key)
+        self.with_pool(|pool| pool.add_key(key))
     }
 
     /// Removes one key from the live pool entirely.
@@ -200,7 +203,7 @@ where
     /// sessions rebind on their next request exactly as if the key had
     /// failed upstream.
     pub fn remove_pool_key(&self, key: &KeyId) -> Result<(), KeyPoolError> {
-        self.pool().remove_key(key)
+        self.with_pool(|pool| pool.remove_key(key))
     }
 
     /// Pushes one polled meter snapshot into the live pool.
@@ -210,7 +213,7 @@ where
     /// console-polled meters must reach the pool that selects. An unknown
     /// key is dropped with a log: the meter simply never applies.
     pub fn update_pool_meters(&self, key: &KeyId, meters: UpstreamMeters) {
-        if let Err(error) = self.pool().update_meters(key, meters) {
+        if let Err(error) = self.with_pool(|pool| pool.update_meters(key, meters)) {
             tracing::info!(
                 code = error.code(),
                 "meter update for unknown pool key dropped"
@@ -220,7 +223,7 @@ where
 
     /// Returns operator-visible status for every key in the live pool.
     pub fn pool_statuses(&self, now: u64) -> Vec<KeyStatus> {
-        self.pool().statuses(now)
+        self.with_pool(|pool| pool.statuses(now))
     }
 
     pub(crate) fn meter_policy_for_model(&self, model: Option<&str>) -> MeterPolicy {
@@ -315,9 +318,10 @@ where
         policy: MeterPolicy,
         now: u64,
     ) -> Result<KeySelection, ProxyError> {
-        self.pool()
-            .select_with_policy(session, policy, now)
-            .map_err(|error| map_pool_error(&error))
+        self.with_pool(|pool| {
+            pool.select_with_policy(session, policy, now)
+                .map_err(|error| map_pool_error(&error))
+        })
     }
 
     pub(crate) fn failover(
@@ -329,9 +333,7 @@ where
         now: u64,
     ) -> Option<KeySelection> {
         let failed = selection.key_id().clone();
-        match self
-            .pool()
-            .failover_with_policy(session, &failed, kind, policy, now)
+        match self.with_pool(|pool| pool.failover_with_policy(session, &failed, kind, policy, now))
         {
             Ok(next) => Some(next),
             Err(error) => {

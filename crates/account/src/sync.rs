@@ -39,9 +39,10 @@ struct AuthoritativeEntry {
 
 /// Last-known runtime pool state reported by the proxy, for console rendering.
 ///
-/// Interior mutability is a `Mutex` held only for trivially non-blocking map
-/// operations, never across an await; same bootstrap exception as the
-/// in-memory storage adapter. Cloning shares one registry so the sync writer
+/// Interior mutability uses scope-local `Mutex`es per
+/// `.rules/architecture.md` §Ownership: guards acquire and release inside
+/// single synchronous functions, never across an await point or I/O.
+/// Cloning shares one registry so the sync writer
 /// and pool inspector observe the same owner state.
 #[derive(Clone)]
 pub struct RuntimeRegistry {

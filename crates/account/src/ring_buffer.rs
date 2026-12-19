@@ -65,8 +65,9 @@ pub struct LiveRequestEntry {
 
 /// Bounded FIFO ring buffer of recent [`LiveRequestEntry`] values.
 ///
-/// Interior mutability uses a `Mutex` held only for non-blocking `VecDeque`
-/// operations, never across an `.await`.
+/// Interior mutability uses a scope-local `Mutex` per `.rules/architecture.md`
+/// §Ownership: guards acquire and release inside single synchronous
+/// functions, never across an await point or I/O.
 pub struct RequestRingBuffer {
     capacity: usize,
     entries: Mutex<VecDeque<LiveRequestEntry>>,

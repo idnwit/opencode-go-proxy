@@ -6,3 +6,6 @@ edition.workspace = true
 
 [dependencies]
 ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
+
+[lints]
+workspace = true

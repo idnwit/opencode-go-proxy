@@ -11,3 +11,6 @@ ocp-kernel-metering = { path = "../../../crates/kernel/metering" }
 ocp-kernel-quota = { path = "../../../crates/kernel/quota" }
 ocp-kernel-timeseries = { path = "../../../crates/kernel/timeseries" }
 ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
+
+[lints]
+workspace = true

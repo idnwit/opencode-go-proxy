@@ -26,3 +26,6 @@ ocp-storage-inmem = { path = "../../../crates/storage/inmem" }
 ocp-upstream-contract = { path = "../../../crates/upstream/contract" }
 reqwest = { version = "0.12.12", default-features = false, features = ["stream", "json"] }
 tokio = { version = "1.41", features = ["macros", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true

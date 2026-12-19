@@ -13,3 +13,6 @@ ocp-kernel-timeseries = { path = "../../../crates/kernel/timeseries" }
 ocp-storage-contract = { path = "../../../crates/storage/contract" }
 ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
 
+
+[lints]
+workspace = true

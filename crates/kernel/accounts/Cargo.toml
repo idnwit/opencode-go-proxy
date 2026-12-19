@@ -7,3 +7,6 @@ edition.workspace = true
 [dependencies]
 ocp-kernel-quota = { path = "../../../crates/kernel/quota" }
 sha2 = "0.10"
+
+[lints]
+workspace = true

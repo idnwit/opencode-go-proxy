@@ -25,3 +25,6 @@ tokio = { version = "1.41", features = [
     "io-util",
     "sync",
 ] }
+
+[lints]
+workspace = true

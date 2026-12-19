@@ -33,13 +33,15 @@ The forwarding lifecycle of one request:
    byte-identical in order while a shadow copy feeds the SSE splitter and
    `EgressMetering` transform. Metering never influences forwarding.
 
-### Ownership and the no-locks rule
+### Ownership and scope-local locks
 
-- `KeyPool` needs `&mut` while `open` is shared `&self`. v1 guards it with one
-  `std::sync::Mutex` never held across an await point — an approved exception
-  per the wave-3 tasking. Upgrade path: a key-pool owner task answering
-  bounded-channel selection messages, replacing lock acquisition with one
-  send/await pair at exactly the same call sites.
+- `KeyPool` needs `&mut` while `open` is shared `&self`. It is guarded by one
+  `std::sync::Mutex` used scope-locally per `.rules/architecture.md`
+  §Ownership: every guard acquires and releases inside a single synchronous
+  function, never across an await point or I/O. Guards never escape their
+  function — access goes through closure-scoped helpers, not guard returns.
+  If pool mutations ever need async I/O inside them, the upgrade is a
+  key-pool owner task answering bounded-channel selection messages.
 - The exchange itself is the single owner of upstream stream state: `&mut` on
   `next_chunk`, consumed by `cancel`. No pump task exists; port futures use
   `+ Send` RPITIT contracts, not generic async-trait futures.
