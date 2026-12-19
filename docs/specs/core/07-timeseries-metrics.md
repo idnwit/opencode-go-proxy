@@ -67,7 +67,7 @@ The resolution ladder is a rolling budget: every tier except the coarsest holds 
 | `ocp_requests_total` | `counter` | `user_id`, `downstream_key_id`, `provider`, `model`, `protocol`, `status` | requests |
 | `ocp_tokens_total` | `counter` | `user_id`, `provider`, `model`, `token_kind` (`input`/`output`/`reasoning`/`cache_read`/`cache_write`) | tokens |
 | `ocp_cost_micro_usd_total` | `counter` | `user_id`, `provider`, `model`, `billing_source` | micro-USD |
-| `ocp_ttft_ms` | `histogram` | `provider`, `model`, `protocol` | milliseconds |
+| `ocp_ttft_ms` | `histogram` | `provider`, `model`, `protocol`, `upstream_key_id` (present on ops-ingested observations) | milliseconds |
 | `ocp_request_duration_ms` | `histogram` | `provider`, `model`, `protocol`, `status` | milliseconds |
 | `ocp_upstream_pool_keys` | `gauge` | `provider`, `state` (`ready`/`rate_limited`/`disabled`) | keys |
 | `ocp_upstream_requests_total` | `counter` | `upstream_key_id`, `provider`, `model`, `status` | requests |
