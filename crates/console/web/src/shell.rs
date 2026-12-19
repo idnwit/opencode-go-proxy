@@ -146,6 +146,7 @@ pub(crate) enum Nav {
     Dashboard,
     Tokens,
     Requests,
+    HowToUse,
     AdminUsage,
     AdminMembers,
     AdminTeams,
@@ -196,6 +197,7 @@ pub(crate) fn Sidebar(props: SidebarProps) -> View {
                 NavItem(active=active == Nav::Dashboard, href="/", label="Dashboard")
                 NavItem(active=active == Nav::Tokens, href="/tokens", label="Tokens")
                 NavItem(active=active == Nav::Requests, href="/requests", label="Requests")
+                NavItem(active=active == Nav::HowToUse, href="/how-to-use", label="How to use")
             }
             (admin_section)
             div(class="fe-nav__foot") {

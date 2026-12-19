@@ -50,6 +50,37 @@ fn htmx_delete(path: &str) -> Request<axum::body::Body> {
 }
 
 #[tokio::test]
+async fn how_to_use_renders_guide_with_placeholder_edge() {
+    let router = harness(VerdictKind::Member);
+    let response = router
+        .oneshot(authed("/how-to-use"))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK, "case=renders");
+    let body = body_string(response).await;
+    let cases = [
+        ("How to use", "page title"),
+        (
+            "fe-nav__item\" href=\"/how-to-use\" aria-current=\"page\"",
+            "active nav item",
+        ),
+        ("Get a token", "token section"),
+        ("/anthropic/v1/messages", "anthropic path"),
+        ("/openai/v1/responses", "responses path"),
+        ("/openai/v1/chat/completions", "chat completions path"),
+        ("/openai/v1/models", "catalog path"),
+        ("ANTHROPIC_BASE_URL", "claude code config"),
+        ("wire_api", "codex config"),
+        ("x-opencode-session", "session header"),
+        ("&lt;edge-url&gt;", "placeholder present when unconfigured"),
+        ("does not know where the proxy edge", "placeholder note"),
+    ];
+    for (needle, case) in cases {
+        assert!(body.contains(needle), "case={case}");
+    }
+}
+
+#[tokio::test]
 async fn dashboard_renders_shell_structure_for_member() {
     let router = harness(VerdictKind::Member);
     let response = router.oneshot(authed("/")).await.expect("response");

@@ -291,6 +291,28 @@ pub(crate) async fn disable_token_trace<B: ConsoleOperations>(
     set_token_trace(&state, &headers, &uri, id, false).await
 }
 
+/// Renders the static integration guide
+/// (`docs/specs/console/07-integration-guide.md`): no member data beyond the
+/// display-only edge URL interpolation.
+pub(crate) async fn how_to_use_page<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Result<Response, Response> {
+    let identity = authenticate(&state, &headers, &uri).await?;
+    let (edge, configured) = match state.config.edge_public_url() {
+        Some(url) => (url.to_owned(), true),
+        None => ("<edge-url>".to_owned(), false),
+    };
+    Ok(respond(
+        &headers,
+        &identity,
+        "How to use",
+        shell::Nav::HowToUse,
+        move || pages::how_to_use::render(&edge, configured),
+    ))
+}
+
 pub(crate) async fn requests_page<B: ConsoleOperations>(
     State(state): State<Shared<B>>,
     headers: HeaderMap,
