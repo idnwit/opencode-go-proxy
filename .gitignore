@@ -3,3 +3,6 @@
 .dev.env
 .playwright-cli/
 .generated/
+.env
+.env.*
+!.env.example

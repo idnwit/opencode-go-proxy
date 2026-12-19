@@ -1,0 +1,21 @@
+# Caddy reverse proxy: TLS termination for LAN/dev access to the console.
+#
+# `tls internal` issues a self-signed certificate from Caddy's local CA.
+# Browsers will warn until the CA is trusted once per machine:
+#   docker cp ocp-dev-caddy-1:/data/caddy/pki/authorities/local/root.crt .
+# then install/trust root.crt in the client OS or browser.
+#
+# OCP_LAN_HOST is the host name or IP clients use to reach this machine,
+# interpolated from the compose environment. Caddy always listens on 8443
+# inside the container; remap on the host through OCP_HTTPS_PORT if needed.
+
+{
+	# Clients connecting by IP literal send no SNI; fall back to the LAN
+	# host so certificate selection still succeeds.
+	default_sni {$OCP_LAN_HOST}
+}
+
+{$OCP_LAN_HOST}:8443 {
+	tls internal
+	reverse_proxy console:8081
+}

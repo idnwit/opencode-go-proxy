@@ -1,0 +1,6 @@
+# Per-Dockerfile ignore file for dev-compose/Dockerfile: the build
+# context is the repo root, but only the two compiled binaries are needed.
+# This keeps the context tiny even with a multi-GB target/ directory.
+*
+!target/release/opencode-go-proxy
+!target/release/opencode-go-console
