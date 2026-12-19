@@ -263,20 +263,37 @@ impl<'de> Deserialize<'de> for RuntimeKeyStatusWire {
 }
 
 /// Request of `POST /proxy/pool/sync`: runtime status of every pool key.
+///
+/// The ops-counter payload of docs/specs/core/06-account-service.md sync
+/// rule 3 is additive-optional: receivers that predate it ignore it and
+/// proxies that predate it omit it, so neither side breaks the other.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PoolSyncRequest {
     keys: Vec<RuntimeKeyStatusWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ops: Option<crate::OpsReportWire>,
 }
 
 impl PoolSyncRequest {
     /// Creates a sync request from per-key runtime status reports.
     pub fn new(keys: Vec<RuntimeKeyStatusWire>) -> Self {
-        Self { keys }
+        Self { keys, ops: None }
+    }
+
+    /// Attaches the cumulative ops-counter payload of this sync round.
+    pub fn with_ops(mut self, ops: Option<crate::OpsReportWire>) -> Self {
+        self.ops = ops;
+        self
     }
 
     /// Returns the per-key runtime reports.
     pub fn keys(&self) -> &[RuntimeKeyStatusWire] {
         &self.keys
+    }
+
+    /// Returns the cumulative ops-counter payload when the proxy reported it.
+    pub fn ops(&self) -> Option<&crate::OpsReportWire> {
+        self.ops.as_ref()
     }
 }
 

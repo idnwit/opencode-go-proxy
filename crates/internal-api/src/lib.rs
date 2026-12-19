@@ -2,12 +2,17 @@
 #![forbid(unsafe_code)]
 
 mod error;
+mod ops;
 mod report;
 mod sync;
 mod token;
 mod validate;
 
 pub use error::WireError;
+pub use ops::{
+    ErrorClassWire, ErrorCountWire, FailoverCountWire, FailoverReasonWire, KeyOpsWire,
+    ModelCountWire, OpsHistogramWire, OpsReportWire, ServedCountWire, ServedStatusWire,
+};
 pub use report::{
     ProtocolWire, UsageRecordWire, UsageReportRequest, UsageReportResponse, UsageRollupEntryWire,
     UsageRollupRequest, UsageRollupResponse, UsageStatusWire,

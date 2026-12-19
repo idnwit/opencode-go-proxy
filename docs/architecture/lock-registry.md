@@ -88,6 +88,14 @@ All locks are `parking_lot` types per `.rules/architecture.md` §Ownership rule 
 - **Why a lock**: the adapter backs single-process dev/test composition behind async port traits; every operation is trivially non-blocking in-memory work, so no guard ever crosses an await point inside the implementation.
 - **Why nothing simpler**: an owner-actor per store would mean rewriting all four port traits as command enums with oneshot plumbing — a large mechanical cost borne by a dev/test adapter whose production counterpart (SQL) is already lock-free. The exception is time-bounded: it expires if in-memory state ever grows operations that are not trivially non-blocking.
 
+### 11. Per-key ops counters — `crates/edge/forward/src/ops.rs`
+
+- **Lock**: one `parking_lot::Mutex<HashMap<KeyId, KeyOps>>` inside `OpsCounters` — write-frequent: a few bounded increments per request.
+- **State protected**: the cumulative-since-boot per-key ops counters of `docs/specs/core/04-metering.md` (requests served, errors, failover events, latency histogram bucket counts).
+- **Call sites**: `record_error`/`record_failover` in the failover loop, `record_ttft` at first-byte observation, `record_served`/`record_generation` inside the synchronous usage `finalize` fan-in (including `Drop` paths), `snapshot` per pool-sync round.
+- **Why a lock**: recording must be callable from synchronous, possibly non-async contexts — stream finalization runs from `Drop` where no `.await` exists, the exact constraint of entry 9. Every operation is a bounded CPU increment; key cardinality is bounded by pool size.
+- **Why nothing simpler**: a channel `send().await` is impossible in `Drop` and `try_send` would silently drop quality data under burst load; a `watch` snapshot cannot perform atomic multi-field increments. No mutation performs I/O, so no cross-await hazard exists to justify an owner actor.
+
 ## Review checklist
 
 When a PR touches any entry's file:

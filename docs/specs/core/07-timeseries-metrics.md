@@ -73,7 +73,7 @@ The resolution ladder is a rolling budget: every tier except the coarsest holds 
 | `ocp_upstream_requests_total` | `counter` | `upstream_key_id`, `provider`, `model`, `status` | requests |
 | `ocp_upstream_errors_total` | `counter` | `upstream_key_id`, `provider`, `error_class` | errors |
 | `ocp_upstream_5xx_errors_total` | `counter` | `upstream_key_id`, `provider`, `model` | errors |
-| `ocp_failover_events_total` | `counter` | `upstream_key_id`, `provider`, `reason` (`rate_limited`/`upstream_5xx`/`network`) | events |
+| `ocp_failover_events_total` | `counter` | `upstream_key_id`, `provider`, `reason` (`rate_limited`/`upstream_5xx`/`network`/`invalid_credential`) | events |
 | `ocp_upstream_quota_remaining` | `gauge` | `upstream_key_id`, `provider`, `window` (`rolling`/`weekly`/`monthly`) | fraction 0..1 |
 | `ocp_sticky_sessions` | `gauge` | `upstream_key_id` | sessions |
 | `ocp_generation_ms` | `histogram` | `provider`, `model`, `upstream_key_id` | milliseconds |

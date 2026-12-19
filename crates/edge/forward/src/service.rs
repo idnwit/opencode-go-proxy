@@ -67,6 +67,7 @@ where
     pub(crate) clock: ClockFn,
     pub(crate) ids: IdGenFn,
     pub(crate) sink: UsageSink,
+    pub(crate) ops: std::sync::Arc<crate::ops::OpsCounters>,
 }
 
 pub(crate) fn is_sse(head: &UpstreamResponseHead) -> bool {
@@ -121,6 +122,10 @@ where
         ids: IdGenFn,
         sink: UsageSink,
     ) -> Self {
+        // The boot id is minted once at composition time from the same
+        // secure-random id generator usage records use, so it is unique
+        // per process start in every composition that mints random ids.
+        let boot_id = format!("boot-{}", ids());
         Self {
             upstream,
             validator,
@@ -132,7 +137,18 @@ where
             clock,
             ids,
             sink,
+            ops: std::sync::Arc::new(crate::ops::OpsCounters::new(boot_id)),
         }
+    }
+
+    /// Returns the forwarder-owned cumulative ops counters.
+    pub fn ops_counters(&self) -> &std::sync::Arc<crate::ops::OpsCounters> {
+        &self.ops
+    }
+
+    /// Clones the full cumulative ops-counter state plus the boot id.
+    pub fn ops_snapshot(&self) -> crate::ops::OpsSnapshot {
+        self.ops.snapshot()
     }
 
     /// Returns the upstream port.
