@@ -91,7 +91,9 @@ fn filter_bar(view: &PoolKeyUsageView) -> View {
     }
     let options = View::from(options);
     let period_label = view.period.as_str().to_owned();
-    let action = format!("{base}?period={period_label}");
+    // The action stays param-free: the hidden period input below carries the
+    // value, so native GET and htmx serialization never duplicate `period`.
+    let action = base.to_owned();
     let hx_action = action.clone();
     view! {
         div(class="fe-filterbar") {
