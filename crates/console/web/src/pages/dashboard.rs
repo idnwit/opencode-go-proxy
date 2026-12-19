@@ -265,7 +265,7 @@ pub(crate) fn sections_of(
 
 /// Renders the full `<main>` fragment for the dashboard.
 pub(crate) fn render(view: &DashboardView) -> View {
-    let sections = sections_of(view, "");
+    let sections = sections_of(view, "/");
     let header = dashboard_header();
     let banner = quota_banner(view);
     let quota_card = quota_meter_card(view);
