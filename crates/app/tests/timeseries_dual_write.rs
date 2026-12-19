@@ -11,7 +11,7 @@ use axum::Router;
 use ocp_app::{ConsoleBinConfig, build_console};
 use ocp_internal_api::{ProtocolWire, UsageRollupEntryWire, UsageRollupRequest};
 use ocp_kernel_accounts::UserId;
-use ocp_kernel_timeseries::{Aggregation, LabelMatcher, MetricName, RangeQuery, Resolution};
+use ocp_metrics_engine::{Aggregation, LabelMatcher, MetricName, RangeQuery, Resolution};
 use ocp_storage_contract::{TimeSeriesStore, UsageGroup, UsageQuery, UsageStore};
 
 const SERVICE_TOKEN_PROXY: &str = "ts-dual-write-proxy-token-32-chars!";
@@ -156,6 +156,8 @@ async fn assert_dual_written_state<S: UsageStore + TimeSeriesStore>(
     user_id: &str,
     day_start_s: u64,
     day_end_s: u64,
+    ts_from_s: u64,
+    ts_to_s: u64,
 ) {
     let usage_query = UsageQuery::new(
         Some(UserId::new(user_id)),
@@ -186,17 +188,11 @@ async fn assert_dual_written_state<S: UsageStore + TimeSeriesStore>(
     assert_eq!(row.cost_micro_usd(), 450, "case=usage-cost-micro-usd");
     assert_eq!(row.allowance(), 2, "case=usage-allowance");
 
-    let req_total = query_scalar_sum(
-        storage,
-        "ocp_requests_total",
-        user_id,
-        day_start_s,
-        day_end_s,
-    )
-    .await;
+    let req_total =
+        query_scalar_sum(storage, "ocp_requests_total", user_id, ts_from_s, ts_to_s).await;
     assert_eq!(req_total, 5.0, "case=ts-requests-total");
 
-    let tokens_by_kind = query_token_kinds(storage, user_id, day_start_s, day_end_s).await;
+    let tokens_by_kind = query_token_kinds(storage, user_id, ts_from_s, ts_to_s).await;
     assert_eq!(
         tokens_by_kind.get("input").copied(),
         Some(100.0),
@@ -227,8 +223,8 @@ async fn assert_dual_written_state<S: UsageStore + TimeSeriesStore>(
         storage,
         "ocp_cost_micro_usd_total",
         user_id,
-        day_start_s,
-        day_end_s,
+        ts_from_s,
+        ts_to_s,
     )
     .await;
     assert_eq!(cost_total, 450.0, "case=ts-cost-micro-usd-total");
@@ -266,6 +262,16 @@ async fn proxy_usage_rollup_dual_writes_and_dedupes_replayed_batch() {
     .with_extended_metrics(1, 1, 300, 4, 2400, 1800, 190, 3);
     let request = UsageRollupRequest::new("batch-ts-dual-write-1".to_owned(), vec![entry]);
 
+    // Minute-grain dual-write stamps points at the batch wall-clock minute,
+    // so time-series queries scan a window around the real clock instead of
+    // the rollup's utc_day.
+    let ts_from_s = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_secs()
+        .saturating_sub(120);
+    let ts_to_s = ts_from_s + 7_200;
+
     let first = client
         .post(format!("{url}/proxy/usage/rollup"))
         .bearer_auth(SERVICE_TOKEN_PROXY)
@@ -275,7 +281,15 @@ async fn proxy_usage_rollup_dual_writes_and_dedupes_replayed_batch() {
         .expect("first rollup response");
     assert_eq!(first.status(), 200, "case=first-rollup-http-200");
 
-    assert_dual_written_state(services.storage(), user_id, day_start_s, day_end_s).await;
+    assert_dual_written_state(
+        services.storage(),
+        user_id,
+        day_start_s,
+        day_end_s,
+        ts_from_s,
+        ts_to_s,
+    )
+    .await;
 
     let replay = client
         .post(format!("{url}/proxy/usage/rollup"))
@@ -286,7 +300,15 @@ async fn proxy_usage_rollup_dual_writes_and_dedupes_replayed_batch() {
         .expect("replay rollup response");
     assert_eq!(replay.status(), 200, "case=replay-rollup-http-200");
 
-    assert_dual_written_state(services.storage(), user_id, day_start_s, day_end_s).await;
+    assert_dual_written_state(
+        services.storage(),
+        user_id,
+        day_start_s,
+        day_end_s,
+        ts_from_s,
+        ts_to_s,
+    )
+    .await;
 
     stop(handle).await;
 }

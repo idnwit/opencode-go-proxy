@@ -9,21 +9,24 @@ Abstract: Time-series normalization, bucketing, compaction math, and columnar ch
 
 ```mermaid
 flowchart LR
-    K[ocp-kernel-timeseries] --> SC[ocp-storage-contract]
+    K[ocp-metrics-engine] --> SC[ocp-storage-contract]
     SC --> INMEM[ocp-storage-inmem]
     SC --> SQL[ocp-storage-sql]
     SC --> CON[console / account]
     K --> WEB[ocp-console-web + uPlot]
 ```
 
-1. `crates/kernel/timeseries` (`ocp-kernel-timeseries`, `kit`, `independent = true`, zero I/O, zero external deps):
-   - Validated `MetricName`, `LabelSet`, `SeriesKey`, `MetricKind`, `SampleValue`, `Resolution`, `RetentionPolicy`.
-   - UTC bucket alignment (including integer calendar `Month` alignment), `auto_resolution`, `merge_sample`, `estimate_quantile`.
-   - `RangeQuery`, `TimeSeriesStream`, `IngestPoint`, `CompactionReport`, and `to_columnar` alignment for charting.
-2. `crates/storage/contract` (`TimeSeriesStore` trait):
+1. `crates/metrics-engine` (`ocp-metrics-engine`, `kit`, `independent = true`, zero I/O, zero async, zero external deps):
+   - Validated `MetricName`, `LabelSet`, `SeriesKey`, `MetricKind`, `SampleValue`.
+   - Rolling retention resolution ladder (`resolution.rs`): `1m`/15 buckets -> `5m`/12 -> `30m`/48 -> `1h`/720 -> `1d` accumulating, integer-aligned compaction ratios (5:1, 6:1, 2:1, 24:1), fixed-width UTC bucket alignment, `auto_resolution` span selection, `retention_cutoff` scheduling.
+   - Merge math (`merge.rs`): `merge_sample` (saturating, kind-checked), `estimate_quantile`.
+   - Compaction scheduling (`compaction.rs`): `plan_compaction(now)` yields the ordered `1m -> 5m -> 30m -> 1h -> 1d` steps with per-tier cutoffs as a pure function of time.
+   - Query contract (`query.rs`): `RangeQuery`, `TimeSeriesStream`, `IngestPoint`, `CompactionReport`, `plan_range_query`, and `to_columnar` alignment for charting.
+   - Persistence boundary (`storage.rs`): the `MetricsStorage` trait (batch dedupe, series catalog, merge-upsert, compaction scan/delete, window scan) that future toasty ORM persistence implements; the engine owns all merge/alignment/scheduling decisions so implementations only store and retrieve rows.
+2. `crates/storage/contract` (`TimeSeriesStore` trait — current hexagonal port, to be adapted onto `MetricsStorage`):
    - `ingest_batch(batch_id, now_unix_s, points) -> Result<bool, StorageError>` (idempotent by `batch_id`).
    - `query_range(query) -> Result<Vec<TimeSeriesStream>, StorageError>`.
-   - `compact_and_prune(now_unix_s, policy, batch_ttl_s) -> Result<CompactionReport, StorageError>`.
+   - `compact_and_prune(now_unix_s, batch_ttl_s) -> Result<CompactionReport, StorageError>` (retention is the fixed ladder, not a configurable policy).
 3. `crates/storage/sql` (Toasty over SQLite, PostgreSQL, MySQL):
    - Phase 1: stubbed `TimeSeriesStore` implementation (`StorageError::Unavailable`).
    - Phase 2 (done): durable `ts_series` (canonical series dictionary), `ts_samples` (bucketed resolution rows keyed by `(resolution, bucket_ts, series_id)`), and `ts_batches` (TTL-bounded dedupe table), plus a 5-minute (`300s`) background `compact_and_prune` loop in `crates/app`.

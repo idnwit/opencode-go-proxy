@@ -1,8 +1,6 @@
 use std::future::Future;
 
-use ocp_kernel_timeseries::{
-    CompactionReport, IngestPoint, RangeQuery, RetentionPolicy, TimeSeriesStream,
-};
+use ocp_metrics_engine::{CompactionReport, IngestPoint, RangeQuery, TimeSeriesStream};
 
 use crate::StorageError;
 
@@ -25,12 +23,12 @@ pub trait TimeSeriesStore {
         query: &RangeQuery,
     ) -> impl Future<Output = Result<Vec<TimeSeriesStream>, StorageError>> + Send;
 
-    /// Rolls up closed finer buckets into coarser windows and prunes expired
-    /// samples and batch deduplication entries.
+    /// Rolls up closed finer buckets into coarser windows per the fixed
+    /// rolling retention ladder and prunes expired batch deduplication
+    /// entries older than `batch_ttl_s`.
     fn compact_and_prune(
         &self,
         now_unix_s: u64,
-        policy: &RetentionPolicy,
         batch_ttl_s: u64,
     ) -> impl Future<Output = Result<CompactionReport, StorageError>> + Send;
 }

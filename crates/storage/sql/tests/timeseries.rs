@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ocp_kernel_timeseries::{
-    Aggregation, DataPoint, GaugeAggregate, HistogramValue, IngestPoint, Label, LabelMatcher,
-    LabelSet, MetricName, RangeQuery, Resolution, RetentionPolicy, SampleValue, SeriesKey,
+use ocp_metrics_engine::{
+    Aggregation, CompactionReport, DataPoint, GaugeAggregate, HistogramValue, IngestPoint, Label,
+    LabelMatcher, LabelSet, MetricName, RangeQuery, Resolution, SampleValue, SeriesKey,
 };
 use ocp_storage_contract::{StorageError, TimeSeriesStore};
 use ocp_storage_sql::SqlStorage;
@@ -589,12 +589,10 @@ async fn query_range_filters_groups_and_reduces_all_aggregations() {
 async fn compact_and_prune_rolls_up_multi_window_and_prunes_retention_and_batches() {
     let storage = SqlStorage::in_memory().await.expect("in-memory sqlite");
 
-    // 2024-02-01T00:00:00Z = 1_706_745_600
+    // 2024-02-01T00:00:00Z = 1_706_745_600 (aligned to every tier width).
     let feb_01 = 1_706_745_600_u64;
-    let feb_02 = feb_01 + 86_400;
-    let mar_05 = 1_709_596_800_u64; // 2024-03-05T00:00:00Z (after leap-year Feb 2024)
 
-    // Two 1m buckets in hour 0, one 1m bucket in hour 1, plus one open 1m bucket at feb_01 + 7_200
+    // Two 1m buckets in hour 0, one 1m bucket in hour 1, plus one recent 1m bucket at feb_01 + 7_200.
     let pts1 = vec![
         counter_pt("ocp_requests_total", &[("provider", "p1")], feb_01, 10),
         counter_pt("ocp_requests_total", &[("provider", "p1")], feb_01 + 60, 15),
@@ -658,21 +656,22 @@ async fn compact_and_prune_rolls_up_multi_window_and_prunes_retention_and_batche
             .expect("ingest b-fresh")
     );
 
-    // Step 1: Compact 1m -> 1h at now = feb_01 + 7_200 with minute_secs = 0 (hours >= 7_200s stays open for 1m at 7_200).
-    let policy_1m = RetentionPolicy {
-        minute_secs: 0,
-        hour_secs: 100_000,
-        day_secs: 100_000_000,
-        month_secs: None,
-    };
+    // Pass 1 at now1 = feb_01 + 7_260 with batch_ttl_s = 3_600.
+    // minute cutoff = align(feb_01+7_260) - 14*60 = feb_01+6_420:
+    //   7 closed 1m rows (3 counter + 2 gauge + 2 hist) roll up; the minute
+    //   bucket at +7_200 stays.
+    // 5m cutoff = align300(feb_01+7_260) - 11*300 = feb_01+3_900: the 4 freshly
+    //   created 5m rows (counter/gauge/hist at feb_01, counter at +3_600) are
+    //   already outside the 1h window and cascade into 30m in the same pass.
+    // 30m cutoff is ~1 day back, so nothing reaches 1h yet.
+    // "b-old" (ingested at +100 <= now1 - 3_600) is pruned; "b-fresh" kept.
+    let now1 = feb_01 + 7_260;
     let report1 = storage
-        .compact_and_prune(feb_01 + 7_200, &policy_1m, 3_600)
+        .compact_and_prune(now1, 3_600)
         .await
-        .expect("compact 1m -> 1h");
-    // 7 closed 1m rows rolled up (3 counter + 2 gauge + 2 hist), open counter at +7_200 kept!
-    assert_eq!(report1.rolled_up, 7);
-    assert_eq!(report1.pruned_samples, 7);
-    // "b-old" (ingested at +100 <= +7_200 - 3_600) was pruned; "b-fresh" kept.
+        .expect("compact pass 1");
+    assert_eq!(report1.rolled_up, 11);
+    assert_eq!(report1.pruned_samples, 11);
     assert_eq!(report1.pruned_batches, 1);
 
     // "b-old" was pruned so ingesting with id "b-old" is accepted again; "b-fresh" still dedupes.
@@ -689,21 +688,21 @@ async fn compact_and_prune_rolls_up_multi_window_and_prunes_retention_and_batche
             .expect("b-old pruned from dedupe table")
     );
 
-    // Verify 1h buckets exist and merged properly, and open 1m bucket at +7_200 remained at 1m.
-    let hourly = storage
+    // 30m tier holds the compacted data; the recent minute bucket stayed at 1m.
+    let thirty_min = storage
         .query_range(&query(
             "ocp_requests_total",
             vec![],
             feb_01,
             feb_01 + 10_000,
-            Some(Resolution::Hour),
+            Some(Resolution::ThirtyMinutes),
             vec!["provider"],
             Aggregation::Sum,
         ))
         .await
-        .expect("hourly query");
+        .expect("30m query");
     assert_eq!(
-        hourly[0].points,
+        thirty_min[0].points,
         vec![
             DataPoint {
                 timestamp_unix_s: feb_01,
@@ -736,25 +735,26 @@ async fn compact_and_prune_rolls_up_multi_window_and_prunes_retention_and_batche
         }]
     );
 
-    // Step 2: Advance to feb_02 so 1h buckets roll up into 1d.
-    let policy_1h = RetentionPolicy {
-        minute_secs: 0,
-        hour_secs: 0,
-        day_secs: 100_000_000,
-        month_secs: None,
-    };
+    // Pass 2: advance 31 days so every rolling window is exceeded and all
+    // data cascades 1m -> 5m -> 30m -> 1h -> 1d in a single pass.
+    // minute: 1 row (+7_200); 5m: 1 row; 30m: 5 rows (3 counter + gauge +
+    // hist); 1h: 5 rows -> rolled_up = 12. Huge batch ttl prunes nothing.
+    let now2 = feb_01 + 7_260 + 31 * 86_400;
     let report2 = storage
-        .compact_and_prune(feb_02, &policy_1h, 100_000)
+        .compact_and_prune(now2, 10_000_000)
         .await
-        .expect("compact 1h -> 1d");
-    assert!(report2.rolled_up >= 5);
+        .expect("compact pass 2");
+    assert_eq!(report2.rolled_up, 12);
+    assert_eq!(report2.pruned_samples, 12);
+    assert_eq!(report2.pruned_batches, 0);
 
+    // Everything merged into one accumulating day bucket at feb_01.
     let daily = storage
         .query_range(&query(
             "ocp_requests_total",
             vec![],
             feb_01,
-            feb_02 + 86_400,
+            now2,
             Some(Resolution::Day),
             vec!["provider"],
             Aggregation::Sum,
@@ -769,78 +769,40 @@ async fn compact_and_prune_rolls_up_multi_window_and_prunes_retention_and_batche
         }]
     );
 
-    // Step 3: Advance to mar_05 (after leap-year Feb 2024) so 1d rolls up into 1mo (feb_01).
-    let policy_1d = RetentionPolicy {
-        minute_secs: 0,
-        hour_secs: 0,
-        day_secs: 0,
-        month_secs: None,
-    };
-    storage
-        .compact_and_prune(mar_05, &policy_1d, 10_000_000)
-        .await
-        .expect("compact 1d -> 1mo");
-
-    let monthly = storage
-        .query_range(&query(
-            "ocp_requests_total",
-            vec![],
-            feb_01,
-            mar_05,
-            Some(Resolution::Month),
-            vec!["provider"],
-            Aggregation::Sum,
-        ))
-        .await
-        .expect("monthly query");
-    assert_eq!(
-        monthly[0].points,
-        vec![DataPoint {
-            timestamp_unix_s: feb_01,
-            value: 145.0
-        }]
-    );
-
-    let monthly_hist = storage
+    let daily_hist = storage
         .query_range(&query(
             "ocp_ttft_ms",
             vec![],
             feb_01,
-            mar_05,
-            Some(Resolution::Month),
+            now2,
+            Some(Resolution::Day),
             vec!["provider"],
             Aggregation::Quantile(0.5),
         ))
         .await
-        .expect("monthly hist");
-    assert!((monthly_hist[0].points[0].value - 100.0).abs() < 1e-6);
+        .expect("daily hist");
+    assert!((daily_hist[0].points[0].value - 100.0).abs() < 1e-6);
 
-    // Step 4: Prune 1mo with finite month_secs
-    let policy_prune_month = RetentionPolicy {
-        minute_secs: 0,
-        hour_secs: 0,
-        day_secs: 0,
-        month_secs: Some(60),
-    };
-    let report4 = storage
-        .compact_and_prune(mar_05, &policy_prune_month, 10_000_000)
+    // The day tier accumulates forever: repeated passes never prune it and a
+    // repeated pass at the same instant is a no-op.
+    let report3 = storage
+        .compact_and_prune(now2, 10_000_000)
         .await
-        .expect("prune 1mo");
-    assert_eq!(report4.pruned_samples, 3); // counter + gauge + hist at 1mo
-
-    let after_prune = storage
+        .expect("noop pass");
+    assert_eq!(report3, CompactionReport::default());
+    let still_there = storage
         .query_range(&query(
             "ocp_requests_total",
             vec![],
             feb_01,
-            mar_05,
-            Some(Resolution::Month),
+            now2,
+            Some(Resolution::Day),
             vec!["provider"],
             Aggregation::Sum,
         ))
         .await
-        .expect("monthly after prune");
-    assert!(after_prune.is_empty());
+        .expect("daily after noop");
+    assert_eq!(still_there[0].points.len(), 1);
 }
 
 #[tokio::test]

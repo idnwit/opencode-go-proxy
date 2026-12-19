@@ -4,7 +4,7 @@ use ocp_internal_api::{
     ProtocolWire, UsageRecordWire, UsageRollupEntryWire, UsageRollupRequest, UsageStatusWire,
 };
 use ocp_kernel_accounts::UserId;
-use ocp_kernel_timeseries::{Aggregation, LabelMatcher, MetricName, RangeQuery, Resolution};
+use ocp_metrics_engine::{Aggregation, LabelMatcher, MetricName, RangeQuery, Resolution};
 use ocp_storage_contract::{DEFAULT_PROVIDER, TimeSeriesStore, UsageGroup, UsageQuery, UsageStore};
 use ocp_storage_inmem::InMemoryStorage;
 
@@ -202,8 +202,11 @@ async fn rollup_dual_writes_timeseries_metrics_and_is_idempotent() {
     let batch_1 = UsageRollupRequest::new("ts-batch-1".to_owned(), vec![entry.clone()]);
     rollup(&storage, 1_700_050_000, &batch_1).await.unwrap();
     // Replay of the same batch_id must not double count in TimeSeriesStore.
-    rollup(&storage, 1_700_050_010, &batch_1).await.unwrap();
+    rollup(&storage, 1_700_050_005, &batch_1).await.unwrap();
 
+    // Minute-grain dual-write: all points land in the 1m bucket of the batch
+    // wall-clock time, not at utc_day midnight.
+    let bucket_s = (1_700_050_000 / 60) * 60;
     // 2023-11-15T00:00:00Z .. 2023-11-16T00:00:00Z
     let from_s = 1_700_006_400;
     let to_s = 1_700_092_800;
@@ -231,7 +234,7 @@ async fn rollup_dual_writes_timeseries_metrics_and_is_idempotent() {
         assert_eq!(stream.labels.get("model"), Some("model-a"));
         assert_eq!(stream.labels.get("protocol"), Some("messages"));
         assert_eq!(stream.points.len(), 1);
-        assert_eq!(stream.points[0].timestamp_unix_s, from_s);
+        assert_eq!(stream.points[0].timestamp_unix_s, bucket_s);
         assert_eq!(stream.points[0].value, expected, "case=req-{status}");
     }
 
@@ -282,9 +285,9 @@ async fn rollup_dual_writes_timeseries_metrics_and_is_idempotent() {
     assert_eq!(cost_streams[0].labels.get("model"), Some("model-a"));
     assert_eq!(cost_streams[0].points[0].value, 500.0, "case=cost-value");
 
-    // A second distinct batch_id accumulates onto the same series & day bucket.
+    // A second distinct batch_id accumulates onto the same series & minute bucket.
     let batch_2 = UsageRollupRequest::new("ts-batch-2".to_owned(), vec![entry]);
-    rollup(&storage, 1_700_050_020, &batch_2).await.unwrap();
+    rollup(&storage, 1_700_050_010, &batch_2).await.unwrap();
 
     let cost_after = storage.query_range(&cost_query).await.unwrap();
     assert_eq!(
@@ -294,7 +297,7 @@ async fn rollup_dual_writes_timeseries_metrics_and_is_idempotent() {
 }
 
 #[tokio::test]
-async fn rollup_timeseries_skips_zeroes_falls_back_on_bad_day_and_sanitizes_labels() {
+async fn rollup_timeseries_skips_zeroes_and_sanitizes_labels() {
     let storage = InMemoryStorage::new();
     let noisy_user = format!("u-\n{}", "a".repeat(140));
     let entry = UsageRollupEntryWire::new(

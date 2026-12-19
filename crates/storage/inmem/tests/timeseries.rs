@@ -2,10 +2,9 @@
 
 mod util;
 
-use ocp_kernel_timeseries::{
+use ocp_metrics_engine::{
     Aggregation, CompactionReport, DataPoint, GaugeAggregate, HistogramValue, IngestPoint, Label,
-    LabelMatcher, LabelSet, MetricName, RangeQuery, Resolution, RetentionPolicy, SampleValue,
-    SeriesKey,
+    LabelMatcher, LabelSet, MetricName, RangeQuery, Resolution, SampleValue, SeriesKey,
 };
 use ocp_storage_contract::{StorageError, TimeSeriesStore};
 use ocp_storage_inmem::InMemoryStorage;
@@ -414,53 +413,28 @@ fn query_aggregates_histograms_and_computes_quantiles() {
 #[test]
 fn compacts_across_resolutions_prunes_expired_buckets_and_evicts_batches() {
     let storage = InMemoryStorage::new();
-    // 2024-01-15T00:00:00Z = 1_705_276_800
-    // 2024-01-01T00:00:00Z = 1_704_067_200
-    let jan15_00_00 = 1_705_276_800_u64;
-    let jan01_month = 1_704_067_200_u64;
+    // t0 is aligned to every tier width (day/hour/30m/5m/minute all divide 86_400).
+    let t0 = 86_400_u64;
 
-    // Two closed minute buckets inside the same hour, plus one open minute bucket at `now`.
-    let old_m1 = counter_pt(
-        "ocp_requests_total",
-        &[("model", "m1")],
-        jan15_00_00 + 60,
-        4,
-    );
-    let old_m2 = counter_pt(
-        "ocp_requests_total",
-        &[("model", "m1")],
-        jan15_00_00 + 120,
-        6,
-    );
-    // Open bucket at t = jan15_00_00 + 180 when now = jan15_00_00 + 195.
-    let open_m = counter_pt(
-        "ocp_requests_total",
-        &[("model", "m1")],
-        jan15_00_00 + 195,
-        2,
-    );
+    // Two minute buckets in batch-old (t0+60, t0+120), one later minute point in batch-open.
+    let old_m1 = counter_pt("ocp_requests_total", &[("model", "m1")], t0 + 60, 4);
+    let old_m2 = counter_pt("ocp_requests_total", &[("model", "m1")], t0 + 120, 6);
+    let open_m = counter_pt("ocp_requests_total", &[("model", "m1")], t0 + 1_560, 2);
 
     assert_eq!(
-        block_on(storage.ingest_batch("batch-old", jan15_00_00 + 130, &[old_m1, old_m2])),
+        block_on(storage.ingest_batch("batch-old", t0 + 130, &[old_m1, old_m2])),
         Ok(true)
     );
     assert_eq!(
-        block_on(storage.ingest_batch("batch-open", jan15_00_00 + 195, &[open_m])),
+        block_on(storage.ingest_batch("batch-open", t0 + 1_560, &[open_m])),
         Ok(true)
     );
 
-    // Compact with minute_secs=0 at now = jan15_00_00 + 195, batch_ttl_s=30:
-    // - old_m1 (60) and old_m2 (120) roll up into Hour(jan15_00_00) = 10.
-    // - open_m (180) stays in Minute because its bucket is still open at 195.
-    // - batch-old (ingested 130 <= 195 - 30) is pruned; batch-open (195) is retained.
-    let policy_min_only = RetentionPolicy {
-        minute_secs: 0,
-        hour_secs: 365 * 86_400,
-        day_secs: 730 * 86_400,
-        month_secs: None,
-    };
-    let report = block_on(storage.compact_and_prune(jan15_00_00 + 195, &policy_min_only, 30))
-        .expect("compaction");
+    // Compact at t0+1590 with batch_ttl_s=100:
+    // - minute cutoff = align(t0+1590) - 14*60 = t0+720, so minute buckets +60/+120
+    //   roll up into the 5m bucket at t0 (value 10); the bucket at +1560 stays.
+    // - batch-old (ingested t0+130 <= t0+1490) is pruned; batch-open (t0+1560) is kept.
+    let report = block_on(storage.compact_and_prune(t0 + 1_590, 100)).expect("compaction");
     assert_eq!(
         report,
         CompactionReport {
@@ -471,25 +445,25 @@ fn compacts_across_resolutions_prunes_expired_buckets_and_evicts_batches() {
     );
 
     let metric = MetricName::new("ocp_requests_total").expect("metric");
-    let hour_streams = block_on(
+    let five_min_streams = block_on(
         storage.query_range(
             &RangeQuery::new(
                 metric.clone(),
                 Vec::new(),
-                jan15_00_00,
-                jan15_00_00 + 3_600,
-                Some(Resolution::Hour),
+                t0,
+                t0 + 3_600,
+                Some(Resolution::FiveMinutes),
                 Vec::new(),
                 Aggregation::Sum,
             )
             .expect("q"),
         ),
     )
-    .expect("hour query");
+    .expect("5m query");
     assert_eq!(
-        hour_streams[0].points,
+        five_min_streams[0].points,
         vec![DataPoint {
-            timestamp_unix_s: jan15_00_00,
+            timestamp_unix_s: t0,
             value: 10.0,
         }]
     );
@@ -499,8 +473,8 @@ fn compacts_across_resolutions_prunes_expired_buckets_and_evicts_batches() {
             &RangeQuery::new(
                 metric.clone(),
                 Vec::new(),
-                jan15_00_00,
-                jan15_00_00 + 3_600,
+                t0,
+                t0 + 3_600,
                 Some(Resolution::Minute),
                 Vec::new(),
                 Aggregation::Sum,
@@ -512,106 +486,93 @@ fn compacts_across_resolutions_prunes_expired_buckets_and_evicts_batches() {
     assert_eq!(
         min_streams[0].points,
         vec![DataPoint {
-            timestamp_unix_s: jan15_00_00 + 180,
+            timestamp_unix_s: t0 + 1_560,
             value: 2.0,
         }]
     );
 
     // Re-ingesting the evicted batch_id ("batch-old") succeeds again; "batch-open" is still deduped.
-    let replay_open = counter_pt(
-        "ocp_requests_total",
-        &[("model", "m1")],
-        jan15_00_00 + 195,
-        99,
-    );
+    let replay_old = counter_pt("ocp_requests_total", &[("model", "m1")], t0 + 1_570, 5);
     assert_eq!(
-        block_on(storage.ingest_batch("batch-open", jan15_00_00 + 196, &[replay_open])),
-        Ok(false)
-    );
-    let replay_old = counter_pt(
-        "ocp_requests_total",
-        &[("model", "m1")],
-        jan15_00_00 + 60,
-        5,
-    );
-    assert_eq!(
-        block_on(storage.ingest_batch("batch-old", jan15_00_00 + 200, &[replay_old])),
+        block_on(storage.ingest_batch("batch-old", t0 + 1_570, &[replay_old])),
         Ok(true)
     );
-
-    // Advance well past default 730d retention so remaining Minute -> Hour -> Day -> Month all cascade.
-    // 2027-01-01T00:00:00Z = 1_798_761_600
-    let year_2027 = 1_798_761_600_u64;
-    let default_policy = RetentionPolicy::default();
-    let cascade_report =
-        block_on(storage.compact_and_prune(year_2027, &default_policy, 7 * 86_400))
-            .expect("cascade");
-    // Minute had 2 buckets (60 and 180) -> rolled to Hour(jan15_00_00): +2.
-    // Hour(jan15_00_00) now has 10 + 5 + 2 = 17 -> rolled to Day(jan15_00_00): +1.
-    // Day(jan15_00_00) -> rolled to Month(jan01_month): +1.
-    // Batches "batch-open" and "batch-old" both expired: pruned_batches = 2.
+    let replay_open = counter_pt("ocp_requests_total", &[("model", "m1")], t0 + 1_575, 99);
     assert_eq!(
-        cascade_report,
+        block_on(storage.ingest_batch("batch-open", t0 + 1_580, &[replay_open])),
+        Ok(false)
+    );
+
+    // Advance 31 days: every rolling tier window is exceeded, so all data
+    // cascades 1m -> 5m -> 30m -> 1h -> 1d inside one pass.
+    // minute: bucket t0+1560 (2+5=7) -> 5m bucket t0+1500: +1.
+    // 5m: buckets t0 (10) and t0+1500 (7) -> 30m bucket t0 (17): +2.
+    // 30m: bucket t0 (17) -> 1h bucket t0: +1.
+    // 1h: bucket t0 (17) -> 1d bucket t0: +1.
+    // Both batches are far beyond the 7d ttl: pruned_batches = 2.
+    let now2 = t0 + 1_590 + 31 * 86_400;
+    let cascade = block_on(storage.compact_and_prune(now2, 7 * 86_400)).expect("cascade");
+    assert_eq!(
+        cascade,
         CompactionReport {
-            rolled_up: 4,
-            pruned_samples: 4,
+            rolled_up: 5,
+            pruned_samples: 5,
             pruned_batches: 2,
         }
     );
 
-    let month_streams = block_on(
+    let day_streams = block_on(
         storage.query_range(
             &RangeQuery::new(
                 metric.clone(),
                 Vec::new(),
-                jan01_month,
-                year_2027,
-                Some(Resolution::Month),
+                t0,
+                now2,
+                Some(Resolution::Day),
                 Vec::new(),
                 Aggregation::Sum,
             )
             .expect("q"),
         ),
     )
-    .expect("month query");
+    .expect("day query");
     assert_eq!(
-        month_streams[0].points,
+        day_streams[0].points,
         vec![DataPoint {
-            timestamp_unix_s: jan01_month,
+            timestamp_unix_s: t0,
             value: 17.0,
         }]
     );
 
-    // Now prune Month buckets with finite month_secs TTL.
-    let prune_month_policy = RetentionPolicy {
-        month_secs: Some(365 * 86_400),
-        ..RetentionPolicy::default()
-    };
-    let month_prune =
-        block_on(storage.compact_and_prune(year_2027, &prune_month_policy, 7 * 86_400))
-            .expect("month prune");
-    assert_eq!(
-        month_prune,
-        CompactionReport {
-            rolled_up: 0,
-            pruned_samples: 1,
-            pruned_batches: 0,
-        }
-    );
-    let empty = block_on(
-        storage.query_range(
-            &RangeQuery::new(
-                metric,
-                Vec::new(),
-                jan01_month,
-                year_2027,
-                Some(Resolution::Month),
-                Vec::new(),
-                Aggregation::Sum,
-            )
-            .expect("q"),
-        ),
-    )
-    .expect("empty month query");
-    assert!(empty.is_empty());
+    // The fixed tiers are empty and the day tier accumulates without pruning:
+    // a repeated pass at the same time is a no-op.
+    for resolution in [
+        Resolution::Minute,
+        Resolution::FiveMinutes,
+        Resolution::ThirtyMinutes,
+        Resolution::Hour,
+    ] {
+        let empty = block_on(
+            storage.query_range(
+                &RangeQuery::new(
+                    metric.clone(),
+                    Vec::new(),
+                    t0,
+                    now2,
+                    Some(resolution),
+                    Vec::new(),
+                    Aggregation::Sum,
+                )
+                .expect("q"),
+            ),
+        )
+        .expect("empty query");
+        assert!(
+            empty.is_empty(),
+            "tier {} must be empty",
+            resolution.as_str()
+        );
+    }
+    let noop = block_on(storage.compact_and_prune(now2, 7 * 86_400)).expect("noop pass");
+    assert_eq!(noop, CompactionReport::default());
 }

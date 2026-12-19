@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, HashMap};
 
-use ocp_kernel_timeseries::{
+use ocp_metrics_engine::{
     Aggregation, CompactionReport, DataPoint, GaugeAggregate, HistogramValue, IngestPoint, Label,
-    LabelMatcher, LabelSet, MetricKind, MetricName, RangeQuery, Resolution, RetentionPolicy,
-    SampleValue, SeriesKey, TimeSeriesStream, TimeseriesError, align_bucket_start, auto_resolution,
-    estimate_quantile, merge_sample,
+    LabelMatcher, LabelSet, MetricKind, MetricName, RangeQuery, Resolution, SampleValue, SeriesKey,
+    TimeSeriesStream, TimeseriesError, align_bucket_start, auto_resolution, bucket_end_unix_s,
+    estimate_quantile, merge_sample, plan_compaction,
 };
 use ocp_storage_contract::{StorageError, TimeSeriesStore};
 use sha2::{Digest, Sha256};
@@ -327,9 +327,7 @@ fn reduce_counters(
         Aggregation::Avg => Ok(Some((sum as f64) / (samples.len() as f64))),
         Aggregation::Min => Ok(Some(min as f64)),
         Aggregation::Max => Ok(Some(max as f64)),
-        Aggregation::Rate => Ok(Some(
-            (sum as f64) / (resolution.duration_hint_secs() as f64),
-        )),
+        Aggregation::Rate => Ok(Some((sum as f64) / (resolution.duration_secs() as f64))),
         Aggregation::Quantile(_) => Err(StorageError::InvalidInput),
     }
 }
@@ -365,7 +363,7 @@ fn reduce_gauges(
         }
         Aggregation::Min => Ok(Some(min_val)),
         Aggregation::Max => Ok(Some(max_val)),
-        Aggregation::Rate => Ok(Some(total_last / (resolution.duration_hint_secs() as f64))),
+        Aggregation::Rate => Ok(Some(total_last / (resolution.duration_secs() as f64))),
         Aggregation::Quantile(_) => Err(StorageError::InvalidInput),
     }
 }
@@ -411,21 +409,9 @@ fn reduce_histograms(
         Aggregation::Min => Ok(Some(min_sum as f64)),
         Aggregation::Max => Ok(Some(max_sum as f64)),
         Aggregation::Rate => Ok(Some(
-            (total_count as f64) / (resolution.duration_hint_secs() as f64),
+            (total_count as f64) / (resolution.duration_secs() as f64),
         )),
         Aggregation::Quantile(_) => unreachable!("handled above"),
-    }
-}
-
-fn bucket_end_unix_s(bucket_ts: u64, resolution: Resolution) -> u64 {
-    match resolution {
-        Resolution::Minute => bucket_ts.saturating_add(60),
-        Resolution::Hour => bucket_ts.saturating_add(3_600),
-        Resolution::Day => bucket_ts.saturating_add(86_400),
-        Resolution::Month => {
-            let month_start = align_bucket_start(bucket_ts, Resolution::Month);
-            align_bucket_start(month_start.saturating_add(32 * 86_400), Resolution::Month)
-        }
     }
 }
 
@@ -617,20 +603,16 @@ impl TimeSeriesStore for SqlStorage {
     async fn compact_and_prune(
         &self,
         now_unix_s: u64,
-        policy: &RetentionPolicy,
         batch_ttl_s: u64,
     ) -> Result<CompactionReport, StorageError> {
         let mut db = self.db();
         let mut tx = db.transaction().await.map_err(map_error)?;
         let mut report = CompactionReport::default();
 
-        for (src_res, retention_secs) in [
-            (Resolution::Minute, policy.minute_secs),
-            (Resolution::Hour, policy.hour_secs),
-            (Resolution::Day, policy.day_secs),
-        ] {
-            let dst_res = src_res.next_coarser().expect("finer resolution has target");
-            let cutoff = now_unix_s.saturating_sub(retention_secs);
+        for step in plan_compaction(now_unix_s) {
+            let src_res = step.source;
+            let dst_res = step.target;
+            let cutoff = step.cutoff_unix_s;
             let fields = TsSampleRow::fields();
             let candidates = TsSampleRow::all()
                 .filter(
@@ -680,33 +662,6 @@ impl TimeSeriesStore for SqlStorage {
                 delete_sample_row(&mut tx, src_res.as_str(), bucket_ts, &sid).await?;
                 report.rolled_up = report.rolled_up.saturating_add(1);
                 report.pruned_samples = report.pruned_samples.saturating_add(1);
-            }
-        }
-
-        if let Some(month_secs) = policy.month_secs {
-            let cutoff = now_unix_s.saturating_sub(month_secs);
-            let fields = TsSampleRow::fields();
-            let month_candidates = TsSampleRow::all()
-                .filter(
-                    fields
-                        .resolution()
-                        .eq(Resolution::Month.as_str())
-                        .and(fields.bucket_ts().lt(cutoff)),
-                )
-                .exec(&mut tx)
-                .await
-                .map_err(map_error)?;
-            for row in month_candidates {
-                if bucket_end_unix_s(row.bucket_ts, Resolution::Month) <= cutoff {
-                    delete_sample_row(
-                        &mut tx,
-                        Resolution::Month.as_str(),
-                        row.bucket_ts,
-                        &row.series_id,
-                    )
-                    .await?;
-                    report.pruned_samples = report.pruned_samples.saturating_add(1);
-                }
             }
         }
 

@@ -20,7 +20,6 @@ use ocp_console_usecases::{LiveRequest, LiveRequestLog};
 use ocp_console_web::{WebConfig, console_router as build_console_router};
 use ocp_internal_api::ServiceToken;
 use ocp_kernel_accounts::UserId;
-use ocp_kernel_timeseries::RetentionPolicy;
 use ocp_storage_sql::SqlStorage;
 
 use crate::AppError;
@@ -183,7 +182,6 @@ pub async fn run_console(config: ConsoleBinConfig) -> Result<(), AppError> {
     let compaction = crate::ts_compact::spawn_ts_compaction(
         services.storage().clone(),
         Duration::from_secs(300),
-        RetentionPolicy::default(),
         7 * 86_400,
     );
     let result =

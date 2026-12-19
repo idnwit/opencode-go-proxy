@@ -6,7 +6,7 @@ use ocp_kernel_accounts::{DownstreamKeyId, DownstreamToken, Member, Team, TeamId
 use ocp_kernel_keypool::KeyId;
 use ocp_kernel_metering::UsageRecord;
 use ocp_kernel_quota::QuotaPolicy;
-use ocp_kernel_timeseries::{Resolution, SampleValue, SeriesKey};
+use ocp_metrics_engine::{Resolution, SampleValue, SeriesKey};
 use ocp_storage_contract::StoredUpstreamKey;
 
 /// Maximum retained usage records; oldest records are evicted beyond this

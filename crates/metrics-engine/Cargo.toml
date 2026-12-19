@@ -1,5 +1,5 @@
 [package]
-name = "ocp-kernel-timeseries"
+name = "ocp-metrics-engine"
 publish = false
 readme = "README.md"
 version.workspace = true

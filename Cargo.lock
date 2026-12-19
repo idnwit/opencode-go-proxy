@@ -1318,7 +1318,7 @@ dependencies = [
  "ocp-kernel-keypool",
  "ocp-kernel-metering",
  "ocp-kernel-quota",
- "ocp-kernel-timeseries",
+ "ocp-metrics-engine",
  "ocp-pipeline-core",
  "ocp-storage-contract",
  "ocp-storage-inmem",
@@ -1351,7 +1351,7 @@ dependencies = [
  "ocp-kernel-keypool",
  "ocp-kernel-metering",
  "ocp-kernel-quota",
- "ocp-kernel-timeseries",
+ "ocp-metrics-engine",
  "ocp-pipeline-transforms",
  "ocp-storage-contract",
  "ocp-storage-inmem",
@@ -1410,7 +1410,7 @@ dependencies = [
  "ocp-kernel-keypool",
  "ocp-kernel-metering",
  "ocp-kernel-quota",
- "ocp-kernel-timeseries",
+ "ocp-metrics-engine",
  "ocp-pipeline-core",
  "ocp-storage-contract",
  "ocp-storage-inmem",
@@ -1532,7 +1532,7 @@ name = "ocp-kernel-quota"
 version = "0.2.0"
 
 [[package]]
-name = "ocp-kernel-timeseries"
+name = "ocp-metrics-engine"
 version = "0.2.0"
 
 [[package]]
@@ -1562,7 +1562,7 @@ dependencies = [
  "ocp-kernel-keypool",
  "ocp-kernel-metering",
  "ocp-kernel-quota",
- "ocp-kernel-timeseries",
+ "ocp-metrics-engine",
  "ocp-pipeline-core",
 ]
 
@@ -1574,7 +1574,7 @@ dependencies = [
  "ocp-kernel-keypool",
  "ocp-kernel-metering",
  "ocp-kernel-quota",
- "ocp-kernel-timeseries",
+ "ocp-metrics-engine",
  "ocp-pipeline-core",
  "ocp-storage-contract",
  "parking_lot",
@@ -1588,7 +1588,7 @@ dependencies = [
  "ocp-kernel-keypool",
  "ocp-kernel-metering",
  "ocp-kernel-quota",
- "ocp-kernel-timeseries",
+ "ocp-metrics-engine",
  "ocp-pipeline-core",
  "ocp-storage-contract",
  "openssl",

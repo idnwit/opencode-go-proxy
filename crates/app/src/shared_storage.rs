@@ -13,9 +13,7 @@ use ocp_kernel_accounts::{
 use ocp_kernel_keypool::KeyId;
 use ocp_kernel_metering::UsageRecord;
 use ocp_kernel_quota::QuotaPolicy;
-use ocp_kernel_timeseries::{
-    CompactionReport, IngestPoint, RangeQuery, RetentionPolicy, TimeSeriesStream,
-};
+use ocp_metrics_engine::{CompactionReport, IngestPoint, RangeQuery, TimeSeriesStream};
 use ocp_storage_contract::{
     AccountStore, KeyPoolStore, QuotaStore, StorageError, StoredUpstreamKey, TimeSeriesStore,
     UsageAggregate, UsageQuery, UsageRollupDelta, UsageStore,
@@ -261,11 +259,8 @@ impl TimeSeriesStore for SharedStorage {
     async fn compact_and_prune(
         &self,
         now_unix_s: u64,
-        policy: &RetentionPolicy,
         batch_ttl_s: u64,
     ) -> Result<CompactionReport, StorageError> {
-        self.inner
-            .compact_and_prune(now_unix_s, policy, batch_ttl_s)
-            .await
+        self.inner.compact_and_prune(now_unix_s, batch_ttl_s).await
     }
 }

@@ -18,7 +18,7 @@ use ocp_internal_api::{
 use ocp_kernel_accounts::{DownstreamKeyId, UserId};
 use ocp_kernel_keypool::KeyId;
 use ocp_kernel_metering::UsageStatus;
-use ocp_kernel_timeseries::{IngestPoint, Label, LabelSet, MetricName, SampleValue, SeriesKey};
+use ocp_metrics_engine::{IngestPoint, Label, LabelSet, MetricName, SampleValue, SeriesKey};
 use ocp_pipeline_core::ProtocolFamily;
 use ocp_storage_contract::{DEFAULT_PROVIDER, TimeSeriesStore, UsageRollupDelta, UsageStore};
 
@@ -28,7 +28,6 @@ use crate::ring_buffer::{LiveRequestEntry, RequestRingBuffer};
 /// Bounded dedupe window: distinct record ids remembered for effectively-once
 /// ingestion. Sized far above the retry budget times expected report rate.
 const DEDUPE_CAPACITY: usize = 100_000;
-const DAY_SECS: u64 = 86_400;
 const MAX_LABEL_VALUE_LEN: usize = 128;
 
 /// Combined dedupe state behind one lock: the id set plus the FIFO order
@@ -201,9 +200,12 @@ fn protocol_label(protocol: ProtocolWire) -> &'static str {
 }
 
 fn build_timeseries_points(now_unix_s: u64, entries: &[UsageRollupEntryWire]) -> Vec<IngestPoint> {
+    // docs/specs/core/07-timeseries-metrics.md phase 4: dual-write is
+    // minute-grain. Points are stamped at the batch wall-clock minute, not
+    // the rollup's utc_day midnight; ingestion aligns them into 1m buckets.
+    let timestamp_unix_s = now_unix_s;
     let mut points = Vec::new();
     for entry in entries {
-        let timestamp_unix_s = parse_utc_day_unix_s(entry.utc_day()).unwrap_or(now_unix_s);
         let user_id = entry.user_id();
         let downstream_key_id = entry.downstream_key_id();
         let provider = if entry.provider().is_empty() {
@@ -337,58 +339,6 @@ fn sanitize_label_value(raw: &str) -> String {
         out.push(ch);
     }
     out
-}
-
-/// Parses `YYYY-MM-DD` into midnight UTC Unix seconds using pure integer calendar math.
-fn parse_utc_day_unix_s(utc_day: &str) -> Option<u64> {
-    let bytes = utc_day.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
-        return None;
-    }
-    let (year_str, rest) = utc_day.split_at(4);
-    let (month_str, day_str) = (&rest[1..3], &rest[4..6]);
-    if !year_str.bytes().all(|b| b.is_ascii_digit())
-        || !month_str.bytes().all(|b| b.is_ascii_digit())
-        || !day_str.bytes().all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
-    let year: i64 = year_str.parse().ok()?;
-    let month: u32 = month_str.parse().ok()?;
-    let day: u32 = day_str.parse().ok()?;
-    if !(1..=12).contains(&month) {
-        return None;
-    }
-    let max_day = days_in_month(year, month);
-    if !(1..=max_day).contains(&day) {
-        return None;
-    }
-    let days = days_from_civil(year, month, day);
-    u64::try_from(days).ok()?.checked_mul(DAY_SECS)
-}
-
-fn days_in_month(year: i64, month: u32) -> u32 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-            if is_leap { 29 } else { 28 }
-        }
-        _ => 0,
-    }
-}
-
-/// Howard Hinnant's civil-to-days integer conversion (days since 1970-01-01).
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let m = i64::from(month);
-    let d = i64::from(day);
-    let y = year - if m <= 2 { 1 } else { 0 };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 #[cfg(test)]

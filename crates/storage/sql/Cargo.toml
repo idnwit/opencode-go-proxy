@@ -16,7 +16,7 @@ ocp-kernel-accounts = { path = "../../../crates/kernel/accounts" }
 ocp-kernel-keypool = { path = "../../../crates/kernel/keypool" }
 ocp-kernel-metering = { path = "../../../crates/kernel/metering" }
 ocp-kernel-quota = { path = "../../../crates/kernel/quota" }
-ocp-kernel-timeseries = { path = "../../../crates/kernel/timeseries" }
+ocp-metrics-engine = { path = "../../../crates/metrics-engine" }
 ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
 ocp-storage-contract = { path = "../../../crates/storage/contract" }
 sha2 = "0.10"
