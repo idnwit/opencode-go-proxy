@@ -2,6 +2,7 @@
 
 mod accounts;
 mod keypool;
+mod ops;
 mod quota;
 mod rebuild;
 mod state;

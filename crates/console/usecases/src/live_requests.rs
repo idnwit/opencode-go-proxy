@@ -60,6 +60,20 @@ pub trait LiveRequestLog: Send + Sync {
     fn recent_all(&self) -> Vec<LiveRequest>;
     /// Returns up to `limit` buffered requests for `user` in newest-first order.
     fn recent_for_user(&self, user: &UserId, limit: usize) -> Vec<LiveRequest>;
+
+    /// Returns up to `limit` buffered requests routed through upstream `key`,
+    /// newest first.
+    ///
+    /// Additive default over [`LiveRequestLog::recent_all`] so existing
+    /// ring-buffer implementors need no change; the scan is bounded by the
+    /// buffer itself (`04-usage-views.md` retention rule: 1000 entries).
+    fn recent_for_key(&self, key: &KeyId, limit: usize) -> Vec<LiveRequest> {
+        self.recent_all()
+            .into_iter()
+            .filter(|entry| entry.upstream_key_id == *key)
+            .take(limit)
+            .collect()
+    }
 }
 
 /// No-op live request log returning empty results when no ring buffer is wired.

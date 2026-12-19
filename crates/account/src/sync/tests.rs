@@ -47,7 +47,7 @@ async fn response_carries_full_authoritative_set_with_material() {
     seed_key(&storage, "uk-a", "oc_sk_alpha0000000000000", true).await;
     seed_key(&storage, "uk-b", "oc_sk_bravo0000000000000", false).await;
     let registry = RuntimeRegistry::new();
-    let response = sync(&storage, &registry, &PoolSyncRequest::default())
+    let response = sync(&storage, &registry, &PoolSyncRequest::default(), NOW)
         .await
         .unwrap();
     assert_eq!(response.keys().len(), 2, "case=full-set");
@@ -78,7 +78,7 @@ async fn invalid_credential_report_latches_disable() {
         "uk-a",
         Some(FailureClassWire::InvalidCredential),
     )]);
-    let response = sync(&storage, &registry, &request).await.unwrap();
+    let response = sync(&storage, &registry, &request, NOW).await.unwrap();
     let key = &response.keys()[0];
     assert!(!key.enabled(), "case=latched-disabled");
     assert_eq!(
@@ -87,7 +87,7 @@ async fn invalid_credential_report_latches_disable() {
         "case=latched-cause"
     );
     // Sync never resurrects the key by itself: repeated rounds keep it disabled.
-    let response = sync(&storage, &registry, &PoolSyncRequest::default())
+    let response = sync(&storage, &registry, &PoolSyncRequest::default(), NOW)
         .await
         .unwrap();
     assert!(!response.keys()[0].enabled(), "case=never-resurrected");
@@ -103,7 +103,9 @@ async fn stale_report_after_operator_reenable_signals_clear_and_key_recovers() {
         Some(FailureClassWire::InvalidCredential),
         100,
     )]);
-    sync(&storage, &registry, &stale_request).await.unwrap();
+    sync(&storage, &registry, &stale_request, NOW)
+        .await
+        .unwrap();
 
     // Explicit operator re-enable at t=200. The stale proxy report at t=100 is
     // still in flight and must not latch again.
@@ -111,7 +113,9 @@ async fn stale_report_after_operator_reenable_signals_clear_and_key_recovers() {
         .set_upstream_key_enabled(&KeyId::new("uk-a"), true, 200)
         .await
         .unwrap();
-    let response = sync(&storage, &registry, &stale_request).await.unwrap();
+    let response = sync(&storage, &registry, &stale_request, NOW)
+        .await
+        .unwrap();
     let key = &response.keys()[0];
     assert!(key.enabled(), "case=stale-report-not-relatched");
     assert_eq!(key.disable_cause(), None, "case=enabled-cause-clear");
@@ -119,7 +123,9 @@ async fn stale_report_after_operator_reenable_signals_clear_and_key_recovers() {
 
     // Repeating the same stale round (as after a lost response) repeats the
     // clear signal instead of flapping back to disabled.
-    let response = sync(&storage, &registry, &stale_request).await.unwrap();
+    let response = sync(&storage, &registry, &stale_request, NOW)
+        .await
+        .unwrap();
     assert!(
         response.keys()[0].enabled() && response.keys()[0].clear_invalid_credential(),
         "case=clear-repeated-until-proxy-recovers"
@@ -128,7 +134,9 @@ async fn stale_report_after_operator_reenable_signals_clear_and_key_recovers() {
     // Once the proxy applied the signal it stops reporting invalid credential;
     // the account retires the recovery signal and the key serves normally.
     let recovered_report = PoolSyncRequest::new(vec![report_for("uk-a", None)]);
-    let response = sync(&storage, &registry, &recovered_report).await.unwrap();
+    let response = sync(&storage, &registry, &recovered_report, NOW)
+        .await
+        .unwrap();
     let key = &response.keys()[0];
     assert!(key.enabled(), "case=key-serves-again");
     assert!(!key.clear_invalid_credential(), "case=clear-signal-retired");
@@ -148,7 +156,7 @@ async fn new_invalid_credential_after_reenable_latches_again() {
         Some(FailureClassWire::InvalidCredential),
         201,
     )]);
-    let response = sync(&storage, &registry, &request).await.unwrap();
+    let response = sync(&storage, &registry, &request, NOW).await.unwrap();
     assert!(!response.keys()[0].enabled(), "case=new-failure-latches");
     assert_eq!(
         response.keys()[0].disable_cause(),
@@ -165,7 +173,7 @@ async fn runtime_reports_are_recorded_as_last_known() {
     let report = report_for("uk-a", Some(FailureClassWire::RateLimited))
         .with_cooldown_until(Some(1_700_000_300));
     let request = PoolSyncRequest::new(vec![report]);
-    sync(&storage, &registry, &request).await.unwrap();
+    sync(&storage, &registry, &request, NOW).await.unwrap();
     let status = registry.status("uk-a").unwrap();
     assert_eq!(
         status.cooldown_until_unix(),
@@ -186,7 +194,7 @@ async fn reports_for_unknown_keys_never_latch() {
         "uk-ghost",
         Some(FailureClassWire::InvalidCredential),
     )]);
-    let response = sync(&storage, &registry, &request).await.unwrap();
+    let response = sync(&storage, &registry, &request, NOW).await.unwrap();
     assert!(response.keys().is_empty(), "case=empty-set");
 }
 
@@ -199,7 +207,7 @@ async fn disable_cause_and_latch_survive_restart() {
         "uk-a",
         Some(FailureClassWire::InvalidCredential),
     )]);
-    let response = sync(&storage, &first_run, &invalid).await.unwrap();
+    let response = sync(&storage, &first_run, &invalid, NOW).await.unwrap();
     assert_eq!(
         response.keys()[0].disable_cause(),
         Some(DisableCauseWire::InvalidCredential),
@@ -214,7 +222,7 @@ async fn disable_cause_and_latch_survive_restart() {
 
     // New registry over the same storage models a console-service restart.
     let restarted = RuntimeRegistry::new();
-    let response = sync(&storage, &restarted, &PoolSyncRequest::default())
+    let response = sync(&storage, &restarted, &PoolSyncRequest::default(), NOW)
         .await
         .unwrap();
     let key = &response.keys()[0];
@@ -233,7 +241,7 @@ async fn disable_cause_and_latch_survive_restart() {
 
     // Another restart round still reports the persisted cause.
     let restarted_again = RuntimeRegistry::new();
-    let response = sync(&storage, &restarted_again, &PoolSyncRequest::default())
+    let response = sync(&storage, &restarted_again, &PoolSyncRequest::default(), NOW)
         .await
         .unwrap();
     assert_eq!(
@@ -252,12 +260,12 @@ async fn operator_manual_disable_overrides_invalid_credential_cause() {
         "uk-a",
         Some(FailureClassWire::InvalidCredential),
     )]);
-    sync(&storage, &registry, &invalid).await.unwrap();
+    sync(&storage, &registry, &invalid, NOW).await.unwrap();
     storage
         .set_upstream_key_enabled(&KeyId::new("uk-a"), false, 350)
         .await
         .unwrap();
-    let response = sync(&storage, &registry, &PoolSyncRequest::default())
+    let response = sync(&storage, &registry, &PoolSyncRequest::default(), NOW)
         .await
         .unwrap();
     assert_eq!(
@@ -283,7 +291,7 @@ async fn continuing_invalid_report_never_restores_invalid_cause_over_manual_disa
         Some(FailureClassWire::InvalidCredential),
         100,
     )]);
-    sync(&storage, &registry, &invalid).await.unwrap();
+    sync(&storage, &registry, &invalid, NOW).await.unwrap();
     storage
         .set_upstream_key_enabled(&KeyId::new("uk-a"), false, 350)
         .await
@@ -296,7 +304,7 @@ async fn continuing_invalid_report_never_restores_invalid_cause_over_manual_disa
         Some(FailureClassWire::InvalidCredential),
         400,
     )]);
-    let response = sync(&storage, &registry, &continuing).await.unwrap();
+    let response = sync(&storage, &registry, &continuing, NOW).await.unwrap();
     let key = &response.keys()[0];
     assert!(!key.enabled(), "case=remains-disabled");
     assert_eq!(
@@ -333,7 +341,9 @@ async fn stale_report_after_restart_and_operator_reenable_signals_clear() {
         Some(FailureClassWire::InvalidCredential),
         100,
     )]);
-    sync(&storage, &first_run, &stale_request).await.unwrap();
+    sync(&storage, &first_run, &stale_request, NOW)
+        .await
+        .unwrap();
     storage
         .set_upstream_key_enabled(&KeyId::new("uk-a"), true, 200)
         .await
@@ -343,12 +353,14 @@ async fn stale_report_after_restart_and_operator_reenable_signals_clear() {
     // no latch memory, but an enabled key reporting invalid credential still
     // triggers the clear signal until the proxy recovers.
     let restarted = RuntimeRegistry::new();
-    let response = sync(&storage, &restarted, &stale_request).await.unwrap();
+    let response = sync(&storage, &restarted, &stale_request, NOW)
+        .await
+        .unwrap();
     let key = &response.keys()[0];
     assert!(key.enabled(), "case=stored-enabled");
     assert!(key.clear_invalid_credential(), "case=clear-signalled");
     let recovered = PoolSyncRequest::new(vec![report_for("uk-a", None)]);
-    let response = sync(&storage, &restarted, &recovered).await.unwrap();
+    let response = sync(&storage, &restarted, &recovered, NOW).await.unwrap();
     assert!(
         !response.keys()[0].clear_invalid_credential(),
         "case=clear-retired"
@@ -360,7 +372,7 @@ async fn manual_disable_of_unlatched_key_reports_manual_cause_after_restart() {
     let storage = InMemoryStorage::new();
     seed_key(&storage, "uk-a", "oc_sk_alpha0000000000000", false).await;
     let restarted = RuntimeRegistry::new();
-    let response = sync(&storage, &restarted, &PoolSyncRequest::default())
+    let response = sync(&storage, &restarted, &PoolSyncRequest::default(), NOW)
         .await
         .unwrap();
     assert_eq!(
@@ -386,9 +398,95 @@ async fn sync_propagates_trace_enabled_on_authoritative_keys() {
         .await
         .unwrap();
     let registry = RuntimeRegistry::new();
-    let response = sync(&storage, &registry, &PoolSyncRequest::default())
+    let response = sync(&storage, &registry, &PoolSyncRequest::default(), NOW)
         .await
         .unwrap();
     assert!(!response.keys()[0].trace_enabled(), "case=uk-a-false");
     assert!(response.keys()[1].trace_enabled(), "case=uk-b-true");
+}
+
+// --- pool-key ops ingestion through the sync round ---
+
+fn ops_request(boot: &str, key_id: &str, served: u64) -> PoolSyncRequest {
+    use ocp_internal_api::{KeyOpsWire, OpsReportWire, ServedCountWire, ServedStatusWire};
+    let ops = OpsReportWire::new(
+        boot.to_owned(),
+        vec![100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000],
+        vec![KeyOpsWire::new(
+            key_id.to_owned(),
+            vec![ServedCountWire::new(
+                "muse-large".to_owned(),
+                ServedStatusWire::Completed,
+                served,
+            )],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+        )],
+    );
+    PoolSyncRequest::new(vec![report_for(key_id, None)]).with_ops(Some(ops))
+}
+
+async fn ops_metric_sum(storage: &InMemoryStorage, metric: &str) -> f64 {
+    use ocp_metrics_engine::{Aggregation, MetricName, RangeQuery, Resolution};
+    use ocp_storage_contract::TimeSeriesStore;
+    let query = RangeQuery::new(
+        MetricName::new(metric).unwrap(),
+        Vec::new(),
+        0,
+        NOW + 86_400,
+        Some(Resolution::Minute),
+        Vec::new(),
+        Aggregation::Sum,
+    )
+    .unwrap();
+    storage
+        .query_range(&query)
+        .await
+        .unwrap()
+        .iter()
+        .flat_map(|stream| stream.points.iter())
+        .map(|point| point.value)
+        .sum()
+}
+
+#[tokio::test]
+async fn sync_round_ingests_ops_counters_without_double_counting() {
+    let storage = InMemoryStorage::new();
+    seed_key(&storage, "uk-1", "oc_sk_alpha0000000000000", true).await;
+    let registry = RuntimeRegistry::new();
+
+    sync(&storage, &registry, &ops_request("boot-a", "uk-1", 10), NOW)
+        .await
+        .unwrap();
+    sync(&storage, &registry, &ops_request("boot-a", "uk-1", 13), NOW)
+        .await
+        .unwrap();
+    // Proxy restart: the delta is the post-restart reported value itself.
+    sync(&storage, &registry, &ops_request("boot-b", "uk-1", 2), NOW)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        ops_metric_sum(&storage, "ocp_upstream_requests_total").await,
+        15.0,
+        "case=cumulative-10+3+2"
+    );
+    // Repeating the final round redelivers an identical payload: idempotent.
+    sync(&storage, &registry, &ops_request("boot-b", "uk-1", 2), NOW)
+        .await
+        .unwrap();
+    assert_eq!(
+        ops_metric_sum(&storage, "ocp_upstream_requests_total").await,
+        15.0,
+        "case=redelivery-no-double-count"
+    );
+    // Sticky gauges ride the same round.
+    assert_eq!(
+        ops_metric_sum(&storage, "ocp_failover_events_total").await,
+        0.0,
+        "case=no-failovers-reported"
+    );
 }

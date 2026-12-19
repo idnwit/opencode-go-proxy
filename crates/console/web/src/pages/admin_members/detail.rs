@@ -500,6 +500,12 @@ fn history_section(recent: &[RequestRow]) -> View {
 }
 
 /// Renders the member drill-down (`L4 detail` layout).
+///
+/// `docs/specs/console/04-usage-views.md` unified anatomy: the admin reaches
+/// the same member usage sections the member sees at `/` — the usage data
+/// comes from the embedded `usage_view` assembly, while the admin-specific
+/// panels (quota composition, private policy editing, token lifecycle) stay
+/// below it.
 pub(crate) fn render_detail(
     view: &AdminMemberView,
     recent: &[RequestRow],
@@ -508,8 +514,15 @@ pub(crate) fn render_detail(
 ) -> View {
     let _ = now_unix;
     let quota_url = format!("/admin/members/{}/quota", view.user_id.as_str());
+    let base_path = format!("/admin/members/{}", view.user_id.as_str());
     let header = detail_header(view);
     let summary = summary_section(view);
+    let sections = crate::pages::dashboard::sections_of(&view.usage_view, &base_path);
+    let pills = crate::pages::usage_sections::period_pills(&sections);
+    let filters = crate::pages::usage_sections::filter_bar(&sections);
+    let cards = View::from(crate::pages::usage_sections::kpi_cards(&sections));
+    let traffic = crate::pages::usage_sections::traffic_panel(&sections);
+    let breakdown = crate::pages::usage_sections::breakdown_panel(&sections);
     let sources = sources_section(view);
     let editor = policy_editor_section(quota_url, view, state);
     let tokens = tokens_section(view);
@@ -517,6 +530,13 @@ pub(crate) fn render_detail(
     let content = view! {
         (header)
         (summary)
+        (pills)
+        (filters)
+        section(class="fe-stats", "aria-label"="Member usage summary") {
+            (cards)
+        }
+        (traffic)
+        (breakdown)
         (sources)
         (editor)
         (tokens)

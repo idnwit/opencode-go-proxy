@@ -160,6 +160,16 @@ fn effective_observation(
 }
 
 /// Emits one record through the sink when construction succeeds.
+///
+/// This is the exactly-once terminal-outcome point of every request, so the
+/// ops counters of docs/specs/core/04-metering.md rule 2 count here: one
+/// request-served per `(key, model, status)`, one generation-duration
+/// observation for streams that ran, and one `client_abort` error when the
+/// downstream gave up before completion.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "finalize is the single terminal-outcome fan-in"
+)]
 pub(crate) fn finalize(
     facts: &UsageFacts,
     observation: Option<&UsageObservation>,
@@ -168,7 +178,24 @@ pub(crate) fn finalize(
     clock: &ClockFn,
     ids: &IdGenFn,
     sink: &UsageSink,
+    ops: &crate::ops::OpsCounters,
 ) {
+    let model = facts
+        .request_model
+        .clone()
+        .unwrap_or_else(|| "unknown".to_owned());
+    let key = facts.upstream_key_id.as_str();
+    ops.record_served(key, &model, status);
+    if status != UsageStatus::Failed {
+        let duration_ms = clock().saturating_sub(facts.started_at_unix_ms);
+        ops.record_generation(key, &model, duration_ms);
+    }
+    if status == UsageStatus::Incomplete {
+        // Incomplete means the downstream leg abandoned the stream — upstream
+        // mid-stream failures finalize `failed` instead — so this is exactly
+        // the client-abort class of the closed error set.
+        ops.record_error(key, crate::ops::ErrorClass::ClientAbort, None);
+    }
     if let Some(record) = build_record(facts, observation, status, clock, ids) {
         sink(
             record,

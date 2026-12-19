@@ -254,16 +254,23 @@ pub struct AdminTeamView {
     pub members: Vec<TeamMemberRow>,
     /// Members not yet in this team, sorted by display name then email.
     pub available_members: Vec<TeamCandidateRow>,
+    /// Unified-anatomy usage sections, derived at query time over the
+    /// members current at read time (`04-usage-views.md` rule 3).
+    pub usage: crate::team_usage::TeamUsage,
 }
 
 /// Assembles the admin team detail.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn team_detail<S>(
     storage: &S,
+    live_requests: &dyn crate::live_requests::LiveRequestLog,
     team: &TeamId,
+    period: crate::period::Period,
+    model_filter: Option<String>,
     now_unix: u64,
 ) -> Result<Option<AdminTeamView>, ConsoleError>
 where
-    S: AccountStore + UsageStore + QuotaStore,
+    S: AccountStore + UsageStore + QuotaStore + ocp_storage_contract::TimeSeriesStore,
 {
     let month = ocp_kernel_quota::QuotaPeriod::containing(now_unix);
     let Some(team) = storage
@@ -339,11 +346,31 @@ where
             .then_with(|| left.email.cmp(&right.email))
             .then_with(|| left.user_id.cmp(&right.user_id))
     });
+    let policy = crate::quota_view::clone_policy(team.policy());
+    let member_ids: Vec<UserId> = members.iter().map(|row| row.user_id.clone()).collect();
+    let burns: Vec<crate::team_usage::MemberBurn> = members
+        .iter()
+        .map(|row| crate::team_usage::MemberBurn {
+            user_id: row.user_id.clone(),
+            month_tokens: row.month_tokens,
+            month_cost_micro_usd: row.month_cost_micro_usd,
+        })
+        .collect();
+    let usage_request = crate::team_usage::TeamUsageRequest {
+        member_ids: &member_ids,
+        burns: &burns,
+        policy: &policy,
+        period,
+        model_filter,
+    };
+    let usage =
+        crate::team_usage::assemble(storage, live_requests, &usage_request, now_unix).await?;
     Ok(Some(AdminTeamView {
         team_id: team.id().clone(),
         name: team.name().to_owned(),
-        policy: crate::quota_view::clone_policy(team.policy()),
+        policy,
         members,
         available_members,
+        usage,
     }))
 }

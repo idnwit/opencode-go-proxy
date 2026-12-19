@@ -2,10 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use ocp_kernel_timeseries::{
+use ocp_metrics_engine::{
     Aggregation, CompactionReport, DataPoint, IngestPoint, Label, LabelMatcher, LabelSet,
-    RangeQuery, Resolution, RetentionPolicy, SampleValue, SeriesKey, TimeSeriesStream,
-    align_bucket_start, auto_resolution, estimate_quantile, merge_sample,
+    RangeQuery, Resolution, SampleValue, SeriesKey, TimeSeriesStream, align_bucket_start,
+    auto_resolution, estimate_quantile, merge_sample, plan_compaction,
 };
 use ocp_storage_contract::{StorageError, TimeSeriesStore};
 
@@ -13,9 +13,9 @@ use crate::{InMemoryStorage, state::State};
 
 type SampleKey = (Resolution, u64, String);
 
-struct StagedBatch {
-    series: BTreeMap<String, SeriesKey>,
-    samples: BTreeMap<SampleKey, SampleValue>,
+pub(crate) struct StagedBatch {
+    pub(crate) series: BTreeMap<String, SeriesKey>,
+    pub(crate) samples: BTreeMap<SampleKey, SampleValue>,
 }
 
 struct CompactionOverlay {
@@ -153,31 +153,22 @@ impl TimeSeriesStore for InMemoryStorage {
     async fn compact_and_prune(
         &self,
         now_unix_s: u64,
-        policy: &RetentionPolicy,
         batch_ttl_s: u64,
     ) -> Result<CompactionReport, StorageError> {
         let mut state = self.write()?;
         let mut overlay = CompactionOverlay::new();
         let mut report = CompactionReport::default();
 
-        let stages = [
-            (Resolution::Minute, Resolution::Hour, policy.minute_secs),
-            (Resolution::Hour, Resolution::Day, policy.hour_secs),
-            (Resolution::Day, Resolution::Month, policy.day_secs),
-        ];
-        for (fine, coarse, retention_secs) in stages {
-            let cutoff = now_unix_s.saturating_sub(retention_secs);
-            let current_fine_start = align_bucket_start(now_unix_s, fine);
-            let effective_cutoff = cutoff.min(current_fine_start);
-            let rolled = rollup_stage(&state, &mut overlay, fine, coarse, effective_cutoff)?;
+        for step in plan_compaction(now_unix_s) {
+            let rolled = rollup_stage(
+                &state,
+                &mut overlay,
+                step.source,
+                step.target,
+                step.cutoff_unix_s,
+            )?;
             report.rolled_up = report.rolled_up.saturating_add(rolled);
             report.pruned_samples = report.pruned_samples.saturating_add(rolled);
-        }
-
-        if let Some(month_ttl) = policy.month_secs {
-            let month_cutoff = now_unix_s.saturating_sub(month_ttl);
-            let pruned_months = prune_expired_months(&state, &mut overlay, month_cutoff);
-            report.pruned_samples = report.pruned_samples.saturating_add(pruned_months);
         }
 
         overlay.apply(&mut state);
@@ -186,7 +177,10 @@ impl TimeSeriesStore for InMemoryStorage {
     }
 }
 
-fn stage_batch(state: &State, points: &[IngestPoint]) -> Result<StagedBatch, StorageError> {
+pub(crate) fn stage_batch(
+    state: &State,
+    points: &[IngestPoint],
+) -> Result<StagedBatch, StorageError> {
     let mut staged_series = BTreeMap::new();
     let mut staged_samples: BTreeMap<SampleKey, SampleValue> = BTreeMap::new();
 
@@ -276,7 +270,7 @@ fn reduce_bucket(
         Aggregation::Min => Ok(reduce_extremum(samples, false)),
         Aggregation::Max => Ok(reduce_extremum(samples, true)),
         Aggregation::Rate => {
-            let duration = resolution.duration_hint_secs() as f64;
+            let duration = resolution.duration_secs() as f64;
             let total: f64 = samples
                 .iter()
                 .map(|sample| match sample {
@@ -379,16 +373,6 @@ fn rollup_stage(
         rolled = rolled.saturating_add(1);
     }
     Ok(rolled)
-}
-
-fn prune_expired_months(state: &State, overlay: &mut CompactionOverlay, month_cutoff: u64) -> u64 {
-    let expired = overlay.collect_range(state, Resolution::Month, month_cutoff);
-    let count = expired.len() as u64;
-    for key in expired.into_keys() {
-        overlay.upserts.remove(&key);
-        overlay.removals.insert(key);
-    }
-    count
 }
 
 fn prune_expired_batches(state: &mut State, now_unix_s: u64, batch_ttl_s: u64) -> u64 {

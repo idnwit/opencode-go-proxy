@@ -10,7 +10,7 @@ use std::future::Future;
 use ocp_console_usecases::{
     AdminFleetView, AdminMemberRow, AdminMemberView, AdminPoolView, AdminTeamRow, AdminTeamView,
     ConsoleError, ConsoleIdentity, DashboardView, HistoryPage, Period, RequestFilters,
-    SessionToken, SessionVerdict, TokenCreation, TokenRow,
+    SessionToken, SessionVerdict, TokenCreation, TokenRow, TokenUsageView,
 };
 use ocp_kernel_accounts::{DownstreamKeyId, TeamId, TokenName, UserId};
 use ocp_kernel_keypool::KeyId;
@@ -50,7 +50,17 @@ pub trait ConsoleOperations: Send + Sync + 'static {
         &self,
         identity: ConsoleIdentity,
         period: Period,
+        model_filter: Option<String>,
     ) -> impl Future<Output = Result<DashboardView, ConsoleError>> + Send;
+
+    /// Builds the owner-scoped token usage detail view (`/tokens/{id}`).
+    fn token_usage(
+        &self,
+        identity: ConsoleIdentity,
+        token: DownstreamKeyId,
+        period: Period,
+        model_filter: Option<String>,
+    ) -> impl Future<Output = Result<TokenUsageView, ConsoleError>> + Send;
 
     /// Lists member token rows.
     fn list_tokens(
@@ -108,6 +118,8 @@ pub trait ConsoleOperations: Send + Sync + 'static {
         &self,
         identity: ConsoleIdentity,
         user: UserId,
+        period: Period,
+        model_filter: Option<String>,
     ) -> impl Future<Output = Result<AdminMemberView, ConsoleError>> + Send;
 
     /// Replaces a member's private policy.
@@ -175,6 +187,8 @@ pub trait ConsoleOperations: Send + Sync + 'static {
         &self,
         identity: ConsoleIdentity,
         team: TeamId,
+        period: Period,
+        model_filter: Option<String>,
     ) -> impl Future<Output = Result<Option<AdminTeamView>, ConsoleError>> + Send;
 
     /// Builds the admin key-pool view.
@@ -236,6 +250,22 @@ pub trait ConsoleOperations: Send + Sync + 'static {
         identity: ConsoleIdentity,
         key: KeyId,
     ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+
+    /// Builds the pool-key usage detail view (`/admin/pool/keys/{id}`); admin only.
+    ///
+    /// The default fails closed with `Backend`: implementors without a
+    /// time-series store wired must not pretend the screen has no data.
+    /// `ConsoleWeb` overrides this with the real ops-metric assembly.
+    fn pool_key_usage(
+        &self,
+        _identity: ConsoleIdentity,
+        _key: KeyId,
+        _period: Period,
+        _model: Option<String>,
+    ) -> impl Future<Output = Result<ocp_console_usecases::PoolKeyUsageView, ConsoleError>> + Send
+    {
+        async { Err(ConsoleError::Backend) }
+    }
 
     /// Reads the injected clock in unix seconds.
     fn now_unix(&self) -> u64;

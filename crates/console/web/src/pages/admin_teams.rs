@@ -454,8 +454,9 @@ fn detail_header(view: &AdminTeamView) -> View {
         format!("{} members", view.members.len())
     };
     let subtitle = format!(
-        "{} per member per month · {member_label}",
+        "{} per member per month · {member_label} · {}",
         allocation_summary(&view.policy),
+        crate::pages::team_usage::DERIVED_LABEL,
     );
     view! {
         header(class="fe-pagehead") {
@@ -474,7 +475,11 @@ fn detail_header(view: &AdminTeamView) -> View {
                         li("aria-current"="page") { (crumb_name) }
                     }
                 }
-                h1(class="fe-pagehead__title") { (name) }
+                h1(class="fe-pagehead__title") {
+                    (name)
+                    " "
+                    span(class="fe-badge fe-badge--info") { "team" }
+                }
                 div(class="fe-muted") { (subtitle) }
             }
         }
@@ -733,10 +738,20 @@ fn about_panel() -> View {
     }
 }
 
-/// Renders the team detail page with real member rows.
+/// Renders the team detail page: the unified usage anatomy derived over
+/// current members first, then the team management panels
+/// (`05-teams.md` team detail, `04-usage-views.md` unified anatomy).
 pub(crate) fn render_detail(view: &AdminTeamView, state: &TeamDetailState) -> View {
     let add_url = format!("/admin/teams/{}/members", view.team_id.as_str());
     let header = detail_header(view);
+    let sections = crate::pages::team_usage::sections_of(view);
+    let pills = crate::pages::usage_sections::period_pills(&sections);
+    let filters = crate::pages::usage_sections::filter_bar(&sections);
+    let kpis = crate::pages::team_usage::kpi_row(view, &sections);
+    let traffic = crate::pages::usage_sections::traffic_panel(&sections);
+    let breakdown = crate::pages::usage_sections::breakdown_panel(&sections);
+    let ranked = crate::pages::team_usage::members_ranked_panel(view);
+    let recent = crate::pages::team_usage::recent_panel(view);
     let members = members_panel(view);
     let add_member = add_member_panel(view, add_url);
     let editor = policy_editor_panel(view, state);
@@ -744,11 +759,19 @@ pub(crate) fn render_detail(view: &AdminTeamView, state: &TeamDetailState) -> Vi
     let about = about_panel();
     let content = view! {
         (header)
+        (pills)
+        (filters)
+        (kpis)
+        (traffic)
+        (breakdown)
+        (ranked)
+        (recent)
         (members)
         (add_member)
         (editor)
         (delete)
         (about)
+        div(id="request-drawer") {}
     };
     crate::shell::main_column(content)
 }

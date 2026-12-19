@@ -10,9 +10,11 @@ use ocp_kernel_quota::QuotaPolicy;
 use ocp_pipeline_core::ProtocolFamily;
 
 mod keypool;
+mod ops;
 mod timeseries;
 
 pub use keypool::{KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
+pub use ops::{OpsCheckpoint, OpsCheckpointStore};
 pub use timeseries::TimeSeriesStore;
 
 /// Default upstream provider id used when a record or delta omits one.

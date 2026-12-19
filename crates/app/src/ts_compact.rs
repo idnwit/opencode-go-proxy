@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use ocp_kernel_timeseries::RetentionPolicy;
 use ocp_storage_contract::TimeSeriesStore;
 use tokio::time::MissedTickBehavior;
 
@@ -12,18 +11,11 @@ use crate::system::now_unix_seconds;
 ///
 /// Logs summary counters at info level when work was performed, and warns
 /// without panicking if the storage backend returns an error.
-pub(crate) async fn run_compaction_once<S>(
-    storage: &S,
-    now_unix_s: u64,
-    policy: &RetentionPolicy,
-    batch_ttl_s: u64,
-) where
+pub(crate) async fn run_compaction_once<S>(storage: &S, now_unix_s: u64, batch_ttl_s: u64)
+where
     S: TimeSeriesStore,
 {
-    match storage
-        .compact_and_prune(now_unix_s, policy, batch_ttl_s)
-        .await
-    {
+    match storage.compact_and_prune(now_unix_s, batch_ttl_s).await {
         Ok(report) => {
             if report.rolled_up > 0 || report.pruned_samples > 0 || report.pruned_batches > 0 {
                 tracing::info!(
@@ -44,7 +36,6 @@ pub(crate) async fn run_compaction_once<S>(
 pub(crate) fn spawn_ts_compaction<S>(
     storage: S,
     interval: Duration,
-    policy: RetentionPolicy,
     batch_ttl_s: u64,
 ) -> tokio::task::JoinHandle<()>
 where
@@ -59,7 +50,7 @@ where
         ticker.tick().await;
         loop {
             ticker.tick().await;
-            run_compaction_once(&storage, now_unix_seconds(), &policy, batch_ttl_s).await;
+            run_compaction_once(&storage, now_unix_seconds(), batch_ttl_s).await;
         }
     })
 }
@@ -70,9 +61,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    use ocp_kernel_timeseries::{
-        CompactionReport, IngestPoint, RangeQuery, RetentionPolicy, TimeSeriesStream,
-    };
+    use ocp_metrics_engine::{CompactionReport, IngestPoint, RangeQuery, TimeSeriesStream};
     use ocp_storage_contract::{StorageError, TimeSeriesStore};
     use tokio::sync::{Mutex, Notify};
 
@@ -81,7 +70,7 @@ mod tests {
     #[derive(Clone)]
     struct MockTimeSeriesStore {
         calls: Arc<AtomicUsize>,
-        recorded: Arc<Mutex<Vec<(u64, RetentionPolicy, u64)>>>,
+        recorded: Arc<Mutex<Vec<(u64, u64)>>>,
         notify: Arc<Notify>,
         report: CompactionReport,
         fail: bool,
@@ -129,14 +118,10 @@ mod tests {
         async fn compact_and_prune(
             &self,
             now_unix_s: u64,
-            policy: &RetentionPolicy,
             batch_ttl_s: u64,
         ) -> Result<CompactionReport, StorageError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            self.recorded
-                .lock()
-                .await
-                .push((now_unix_s, policy.clone(), batch_ttl_s));
+            self.recorded.lock().await.push((now_unix_s, batch_ttl_s));
             self.notify.notify_waiters();
             if self.fail {
                 Err(StorageError::Unavailable)
@@ -148,22 +133,18 @@ mod tests {
 
     #[tokio::test]
     async fn run_compaction_once_invokes_store_and_handles_errors() {
-        let policy = RetentionPolicy::default();
         let store = MockTimeSeriesStore::ok(CompactionReport {
             rolled_up: 3,
             pruned_samples: 2,
             pruned_batches: 1,
         });
-        run_compaction_once(&store, 1_700_000_000, &policy, 86_400).await;
+        run_compaction_once(&store, 1_700_000_000, 86_400).await;
         assert_eq!(store.calls.load(Ordering::SeqCst), 1);
         let recorded = store.recorded.lock().await;
-        assert_eq!(
-            recorded.as_slice(),
-            &[(1_700_000_000, policy.clone(), 86_400)]
-        );
+        assert_eq!(recorded.as_slice(), &[(1_700_000_000, 86_400)]);
 
         let failing_store = MockTimeSeriesStore::failing();
-        run_compaction_once(&failing_store, 1_700_000_010, &policy, 3_600).await;
+        run_compaction_once(&failing_store, 1_700_000_010, 3_600).await;
         assert_eq!(failing_store.calls.load(Ordering::SeqCst), 1);
     }
 
@@ -175,12 +156,7 @@ mod tests {
             pruned_batches: 0,
         });
         let notify = Arc::clone(&store.notify);
-        let handle = spawn_ts_compaction(
-            store.clone(),
-            Duration::from_millis(10),
-            RetentionPolicy::default(),
-            7 * 86_400,
-        );
+        let handle = spawn_ts_compaction(store.clone(), Duration::from_millis(10), 7 * 86_400);
 
         tokio::time::timeout(Duration::from_secs(2), notify.notified())
             .await

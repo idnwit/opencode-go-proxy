@@ -8,8 +8,9 @@ use std::collections::BTreeMap;
 
 use ocp_kernel_accounts::UserId;
 use ocp_kernel_quota::{Dimension, QuotaBound, UsageTotals, VirtualQuota};
+use ocp_metrics_engine::LabelMatcher;
 use ocp_storage_contract::{
-    AccountStore, QuotaStore, UsageAggregate, UsageGroup, UsageQuery, UsageStore,
+    AccountStore, QuotaStore, TimeSeriesStore, UsageAggregate, UsageGroup, UsageQuery, UsageStore,
 };
 
 use crate::live_requests::LiveRequestLog;
@@ -21,7 +22,7 @@ use crate::requests::RequestRow;
 use crate::{ConsoleError, tokens};
 
 /// Milliseconds per UTC day for day-bucket alignment.
-const DAY_MS: u64 = 86_400_000;
+pub(crate) const DAY_MS: u64 = 86_400_000;
 
 /// Headline stats for the selected period.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -61,6 +62,12 @@ pub struct ModelRow {
     pub incomplete_requests: u64,
     /// Failed requests in window.
     pub failed_requests: u64,
+    /// Summed input tokens.
+    pub input_tokens: u64,
+    /// Summed output tokens.
+    pub output_tokens: u64,
+    /// Summed cache-read tokens.
+    pub cache_read_tokens: u64,
     /// Total tokens (in + out + cache read).
     pub tokens: u64,
     /// Summed reasoning tokens.
@@ -124,14 +131,20 @@ pub struct QuotaSummary {
 pub struct DashboardView {
     /// Selected period.
     pub period: Period,
+    /// Active model filter, when present.
+    pub model_filter: Option<String>,
     /// Window start in unix ms.
     pub from_ms: u64,
     /// Window end in unix ms.
     pub to_ms: u64,
     /// Headline stats.
     pub totals: Totals,
-    /// Per-model breakdown ranked by tokens.
+    /// Per-model breakdown ranked by tokens, already model-filtered.
     pub models: Vec<ModelRow>,
+    /// Models observed in the window before filtering, ranked by tokens.
+    pub models_available: Vec<String>,
+    /// Tokens-over-time series, already model-filtered.
+    pub traffic: crate::traffic::TrafficSeries,
     /// Usage over time, one row per day in ascending order.
     pub days: Vec<DaySeriesRow>,
     /// Per-token-name usage shares ranked by tokens.
@@ -151,10 +164,11 @@ pub(crate) async fn assemble<S>(
     live_requests: &dyn LiveRequestLog,
     user: &UserId,
     period: Period,
+    model_filter: Option<String>,
     now_unix: u64,
 ) -> Result<DashboardView, ConsoleError>
 where
-    S: AccountStore + UsageStore + QuotaStore,
+    S: AccountStore + UsageStore + QuotaStore + TimeSeriesStore,
 {
     let (from_ms, to_ms) = period.window_ms(now_unix);
     let month = ocp_kernel_quota::QuotaPeriod::containing(now_unix);
@@ -183,7 +197,20 @@ where
         .await
         .map_err(|_| ConsoleError::Backend)?;
     let totals = headline_totals(&model_rows);
-    let models = model_breakdown(&model_rows);
+    let unfiltered_models = model_breakdown(&model_rows);
+    let models_available: Vec<String> = unfiltered_models
+        .iter()
+        .map(|row| row.model.clone())
+        .collect();
+    // The model filter applies to traffic and the breakdown, never the KPI
+    // row (`04-usage-views.md` unified anatomy rule 1).
+    let models = match &model_filter {
+        Some(filter) => unfiltered_models
+            .into_iter()
+            .filter(|row| row.model == *filter)
+            .collect(),
+        None => unfiltered_models,
+    };
 
     let day_model_query = UsageQuery::new(Some(user.clone()), from_ms, to_ms, UsageGroup::DayModel)
         .map_err(|_| ConsoleError::Backend)?;
@@ -191,7 +218,40 @@ where
         .query_usage(&day_model_query)
         .await
         .map_err(|_| ConsoleError::Backend)?;
-    let days = day_series(&day_model_rows, from_ms, to_ms);
+    let days = crate::day_series::day_series(&day_model_rows, from_ms, to_ms);
+
+    // Traffic over time: `ocp_tokens_total` carries `user_id` + `model` +
+    // `token_kind` labels, so summing grouped by model reproduces the rollup
+    // token definition (in + out + cache read) at ladder resolution instead
+    // of day grain. When the window holds no timeseries points at all —
+    // usage dual-written before the timeseries store existed — the honest
+    // fallback is the same token facts at day grain from the rollups,
+    // never a fabricated empty chart.
+    let from_unix_s = from_ms / 1_000;
+    let to_unix_s = to_ms / 1_000;
+    let (merged, bucket_secs) = crate::traffic::merged_model_traffic(
+        storage,
+        "ocp_tokens_total",
+        vec![LabelMatcher::Eq(
+            "user_id".to_owned(),
+            user.as_str().to_owned(),
+        )],
+        from_unix_s,
+        to_unix_s,
+    )
+    .await?;
+    let (merged, bucket_secs) = if merged.is_empty() && !day_model_rows.is_empty() {
+        (
+            crate::day_series::rollup_fallback_grid(&day_model_rows),
+            DAY_MS / 1_000,
+        )
+    } else {
+        (merged, bucket_secs)
+    };
+    let (mut traffic, _) = crate::traffic::align_traffic(&merged, bucket_secs);
+    if let Some(filter) = &model_filter {
+        crate::traffic::filter_traffic(&mut traffic, filter);
+    }
 
     let key_query = UsageQuery::new(
         Some(user.clone()),
@@ -215,10 +275,13 @@ where
 
     Ok(DashboardView {
         period,
+        model_filter,
         from_ms,
         to_ms,
         totals,
         models,
+        models_available,
+        traffic,
         days,
         token_shares,
         quota,
@@ -353,6 +416,9 @@ pub(crate) fn model_breakdown(rows: &[UsageAggregate]) -> Vec<ModelRow> {
                 .map_or(0, |value| u8::try_from(value.min(100)).unwrap_or(100));
             ModelRow {
                 model: row.group().to_owned(),
+                input_tokens: row.input_tokens(),
+                output_tokens: row.output_tokens(),
+                cache_read_tokens: row.cache_read_tokens(),
                 requests: row.requests(),
                 incomplete_requests: row.incomplete_requests(),
                 failed_requests: row.failed_requests(),
@@ -369,57 +435,6 @@ pub(crate) fn model_breakdown(rows: &[UsageAggregate]) -> Vec<ModelRow> {
         .collect();
     models.sort_by_key(|row| std::cmp::Reverse(row.tokens));
     models
-}
-
-fn parse_utc_day_ms(day: &str) -> Option<u64> {
-    let mut parts = day.split('-');
-    let year: i64 = parts.next()?.parse().ok()?;
-    let month: i64 = parts.next()?.parse().ok()?;
-    let dom: i64 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    let y = year - i64::from(month <= 2);
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + dom - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    u64::try_from(days).ok().map(|d| d * DAY_MS)
-}
-
-fn day_series(rows: &[UsageAggregate], from_ms: u64, to_ms: u64) -> Vec<DaySeriesRow> {
-    let mut by_day: BTreeMap<u64, BTreeMap<String, u64>> = BTreeMap::new();
-    for row in rows {
-        let Some((day_str, model_raw)) = row.group().split_once('|') else {
-            continue;
-        };
-        let Some(day) = parse_utc_day_ms(day_str) else {
-            continue;
-        };
-        let model = if model_raw.is_empty() {
-            "unknown".to_owned()
-        } else {
-            model_raw.to_owned()
-        };
-        let tokens = row.input_tokens() + row.output_tokens() + row.cache_read_tokens();
-        *by_day.entry(day).or_default().entry(model).or_insert(0) += tokens;
-    }
-    let mut result = Vec::new();
-    let mut day = from_ms / DAY_MS * DAY_MS;
-    while day < to_ms {
-        let series_map = by_day.get(&day);
-        let series: Vec<(String, u64)> = series_map
-            .map(|map| map.iter().map(|(m, t)| (m.clone(), *t)).collect())
-            .unwrap_or_default();
-        result.push(DaySeriesRow {
-            day_start_ms: day,
-            total: series.iter().map(|(_, t)| *t).sum(),
-            series,
-        });
-        day += DAY_MS;
-    }
-    result
 }
 
 fn token_share_rows(

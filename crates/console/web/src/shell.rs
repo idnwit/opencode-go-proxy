@@ -241,9 +241,9 @@ pub(crate) fn DocumentShell(props: DocumentShellProps) -> View {
                 link(rel="stylesheet", href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap")
                 link(rel="stylesheet", href="/static/tokens.css")
                 link(rel="stylesheet", href="/static/components.css")
-                link(rel="stylesheet", href="https://unpkg.com/uplot@1.6.31/dist/uPlot.min.css")
-                script(src="https://unpkg.com/htmx.org@2.0.4", integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+", crossorigin="anonymous")
-                script(src="https://unpkg.com/uplot@1.6.31/dist/uPlot.iife.min.js")
+                link(rel="stylesheet", href="/static/uplot.min.css")
+                script(src="/static/htmx.min.js", defer=true)
+                script(src="/static/uplot.min.js", defer=true)
             }
             body(class="fe-root") {
                 div(class="fe-app") {

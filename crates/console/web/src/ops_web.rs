@@ -8,11 +8,12 @@ use ocp_console_usecases::{
     AdminFleetView, AdminMemberRow, AdminMemberView, AdminPoolView, AdminTeamRow, AdminTeamView,
     ConsoleError, ConsoleIdentity, DashboardView, HistoryPage, IdentityDirectory, Period,
     RequestFilters, SessionToken, SessionVerdict, SessionVerifier, TokenCreation, TokenRow,
+    TokenUsageView,
 };
 use ocp_kernel_accounts::{DownstreamKeyId, TeamId, TokenName, UserId};
 use ocp_kernel_keypool::KeyId;
 use ocp_kernel_quota::QuotaPolicy;
-use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
+use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, TimeSeriesStore, UsageStore};
 use ocp_upstream_contract::UpstreamClient;
 
 use crate::ConsoleWeb;
@@ -20,7 +21,14 @@ use crate::ops::ConsoleOperations;
 
 impl<S, U, V> ConsoleOperations for ConsoleWeb<S, U, V>
 where
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Send + Sync + 'static,
+    S: AccountStore
+        + UsageStore
+        + QuotaStore
+        + KeyPoolStore
+        + TimeSeriesStore
+        + Send
+        + Sync
+        + 'static,
     U: UpstreamClient + Send + Sync + 'static,
     V: SessionVerifier + IdentityDirectory + Send + Sync + 'static,
 {
@@ -59,8 +67,23 @@ where
         &self,
         identity: ConsoleIdentity,
         period: Period,
+        model_filter: Option<String>,
     ) -> Result<DashboardView, ConsoleError> {
-        self.usecases().member_dashboard(&identity, period).await
+        self.usecases()
+            .member_dashboard(&identity, period, model_filter)
+            .await
+    }
+
+    async fn token_usage(
+        &self,
+        identity: ConsoleIdentity,
+        token: DownstreamKeyId,
+        period: Period,
+        model_filter: Option<String>,
+    ) -> Result<TokenUsageView, ConsoleError> {
+        self.usecases()
+            .token_usage(&identity, &token, period, model_filter)
+            .await
     }
 
     async fn list_tokens(&self, identity: ConsoleIdentity) -> Result<Vec<TokenRow>, ConsoleError> {
@@ -126,8 +149,12 @@ where
         &self,
         identity: ConsoleIdentity,
         user: UserId,
+        period: Period,
+        model_filter: Option<String>,
     ) -> Result<AdminMemberView, ConsoleError> {
-        self.usecases().admin_member(&identity, &user).await
+        self.usecases()
+            .admin_member(&identity, &user, period, model_filter)
+            .await
     }
 
     async fn set_private_policy(
@@ -210,8 +237,12 @@ where
         &self,
         identity: ConsoleIdentity,
         team: TeamId,
+        period: Period,
+        model_filter: Option<String>,
     ) -> Result<Option<AdminTeamView>, ConsoleError> {
-        self.usecases().admin_team_detail(&identity, &team).await
+        self.usecases()
+            .admin_team_detail(&identity, &team, period, model_filter)
+            .await
     }
 
     async fn pool_view(&self, identity: ConsoleIdentity) -> Result<AdminPoolView, ConsoleError> {
@@ -287,6 +318,20 @@ where
         key: KeyId,
     ) -> Result<(), ConsoleError> {
         self.usecases().delete_pool_key(&identity, &key).await
+    }
+
+    async fn pool_key_usage(
+        &self,
+        identity: ConsoleIdentity,
+        key: KeyId,
+        period: Period,
+        model: Option<String>,
+    ) -> Result<ocp_console_usecases::PoolKeyUsageView, ConsoleError> {
+        // One storage object backs both ports in every shipped wiring; the
+        // usecase still depends on each port explicitly.
+        self.usecases()
+            .admin_pool_key_usage(&identity, &key, period, model, self.usecases().storage())
+            .await
     }
 
     fn now_unix(&self) -> u64 {

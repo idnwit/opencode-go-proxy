@@ -223,7 +223,7 @@ async fn virtual_quota_matches_kernel_oracle_across_sources() {
 async fn zero_source_member_is_blocked_in_summary() {
     let service = harness();
     let dashboard = service
-        .member_dashboard(&member_identity(), Period::MonthToDate)
+        .member_dashboard(&member_identity(), Period::MonthToDate, None)
         .await
         .expect("dashboard");
     assert!(dashboard.quota.blocked, "case=zero sources blocked");
@@ -264,7 +264,7 @@ async fn dashboard_aggregates_usage_for_window() {
         .await
         .expect("append");
     let dashboard = service
-        .member_dashboard(&member_identity(), Period::Hours24)
+        .member_dashboard(&member_identity(), Period::Hours24, None)
         .await
         .expect("dashboard");
     assert_eq!(
@@ -280,7 +280,7 @@ async fn dashboard_aggregates_usage_for_window() {
     );
 
     let mtd = service
-        .member_dashboard(&member_identity(), Period::MonthToDate)
+        .member_dashboard(&member_identity(), Period::MonthToDate, None)
         .await
         .expect("mtd");
     assert_eq!(mtd.totals.requests, 2, "case=mtd includes both");
@@ -357,7 +357,7 @@ async fn dashboard_token_shares_join_token_names() {
         response_body: None,
     });
     let dashboard = service
-        .member_dashboard(&identity, Period::Hours24)
+        .member_dashboard(&identity, Period::Hours24, None)
         .await
         .expect("dashboard");
     assert_eq!(dashboard.token_shares.len(), 1, "case=one token share");

@@ -109,7 +109,7 @@ async fn dashboard_renders_shell_structure_for_member() {
         ("fe-panel", "chart panel"),
         ("<svg viewBox=\"0 0 1160 180\"", "server-rendered svg chart"),
         ("fe-table", "recent requests table"),
-        ("htmx.org", "htmx from cdn"),
+        ("/static/htmx.min.js", "htmx vendored"),
         ("Manage tokens →", "tokens link action"),
     ];
     for (needle, case) in cases {

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::types::{LabelSet, MetricName, Resolution, SampleValue, SeriesKey, TimeseriesError};
+use crate::resolution::Resolution;
+use crate::types::{LabelSet, MetricName, SampleValue, SeriesKey, TimeseriesError};
 
 /// Label filter matcher for `RangeQuery`.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -68,6 +69,32 @@ impl RangeQuery {
             group_by,
             aggregation,
         })
+    }
+}
+
+/// Resolved query plan: the resolution to scan and the half-open bucket-start
+/// window `[from_unix_s, to_unix_s)` matched against stored bucket starts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct QueryPlan {
+    /// Resolution selected (explicit override or auto-selected from span).
+    pub resolution: Resolution,
+    /// Scan window start (inclusive) over bucket-start timestamps.
+    pub from_unix_s: u64,
+    /// Scan window end (exclusive) over bucket-start timestamps.
+    pub to_unix_s: u64,
+}
+
+/// Plans a range query: resolves the resolution (explicit override or
+/// auto-selected from the span per the query contract: `<= 15m -> 1m`,
+/// `<= 1h -> 5m`, `<= 24h -> 30m`, `<= 30d -> 1h`, otherwise `1d`).
+pub fn plan_range_query(query: &RangeQuery) -> QueryPlan {
+    let resolution = query
+        .resolution
+        .unwrap_or_else(|| crate::resolution::auto_resolution(query.to_unix_s - query.from_unix_s));
+    QueryPlan {
+        resolution,
+        from_unix_s: query.from_unix_s,
+        to_unix_s: query.to_unix_s,
     }
 }
 

@@ -227,6 +227,9 @@ fn row_view(row: &PoolKeyRow, now: u64) -> View {
         None
     };
     let masked = row.masked.clone();
+    let detail_href = format!("/admin/pool/keys/{}", row.key_id.as_str());
+    let detail_href_hx = detail_href.clone();
+    let detail_aria = format!("Usage detail for key {}", row.masked);
     let added = format!("added {}", fmt::date(row.added_at_unix));
     let state = state_cell(row);
     let sticky = row.sticky_sessions.to_string();
@@ -240,7 +243,16 @@ fn row_view(row: &PoolKeyRow, now: u64) -> View {
         tr(class=class) {
             td {
                 div(style="display:grid;gap:2px;padding:var(--space-2) 0") {
-                    div(class="fe-mono") { (masked) }
+                    div(class="fe-mono") {
+                        a(
+                            class="fe-link",
+                            href=detail_href,
+                            "hx-get"=detail_href_hx,
+                            "hx-target"="main",
+                            "hx-push-url"="true",
+                            "aria-label"=detail_aria
+                        ) { (masked) }
+                    }
                     div(class="fe-help") { (added) }
                 }
             }

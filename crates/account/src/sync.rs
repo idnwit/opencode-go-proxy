@@ -28,7 +28,7 @@ use ocp_internal_api::{
     PoolSyncResponse, RuntimeKeyStatusWire,
 };
 use ocp_kernel_keypool::{DisableReason, KeyId};
-use ocp_storage_contract::{KeyPoolStore, StorageError, StoredUpstreamKey};
+use ocp_storage_contract::{KeyPoolStore, OpsCheckpointStore, StorageError, StoredUpstreamKey};
 
 use crate::error::AccountError;
 
@@ -159,11 +159,13 @@ pub async fn sync<S>(
     storage: &S,
     registry: &RuntimeRegistry,
     request: &PoolSyncRequest,
+    now_unix_s: u64,
 ) -> Result<PoolSyncResponse, AccountError>
 where
-    S: KeyPoolStore,
+    S: KeyPoolStore + OpsCheckpointStore,
 {
     apply_reports(storage, registry, request).await?;
+    crate::ops_ingest::ingest_ops(storage, now_unix_s, request).await?;
     let mut stored = storage.list_upstream_keys().await?;
     stored.sort_by(|a, b| a.id().cmp(b.id()));
     registry.sync_causes(&stored);

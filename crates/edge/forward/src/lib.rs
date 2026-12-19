@@ -7,6 +7,7 @@ mod exchange;
 mod failover;
 mod material;
 mod meters;
+mod ops;
 mod service;
 mod shadow;
 mod sync;
@@ -16,6 +17,7 @@ mod validate;
 
 pub use exchange::ForwardExchange;
 pub use material::{KeyMaterialPort, MaterialMode, SharedKeyMaterial, StorageKeyMaterial};
+pub use ops::{ErrorClass, FailoverReason, KeyOpsSnapshot, OpsCounters, OpsSnapshot};
 pub use service::{ClockFn, Forwarder, IdGenFn};
 pub use sync::{ReconcileOp, reconcile_ops, runtime_report};
 pub use usage::{TracePayload, UsageSink, spawn_usage_sink};

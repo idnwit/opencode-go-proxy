@@ -12,6 +12,7 @@ use ocp_edge_api::{InferenceExchange, InferenceResponseHead, ProxyError};
 use ocp_kernel_metering::UsageStatus;
 use ocp_upstream_contract::UpstreamExchange;
 
+use crate::ops::OpsCounters;
 use crate::shadow::MeterShadow;
 use crate::usage::{UsageFacts, UsageSink, finalize};
 use crate::{ClockFn, IdGenFn};
@@ -35,6 +36,7 @@ where
     clock: ClockFn,
     ids: IdGenFn,
     sink: UsageSink,
+    ops: std::sync::Arc<OpsCounters>,
 }
 
 /// Upstream-side state that exists only until the stream terminates.
@@ -64,6 +66,7 @@ where
         clock: ClockFn,
         ids: IdGenFn,
         sink: UsageSink,
+        ops: std::sync::Arc<OpsCounters>,
     ) -> Self {
         let shadow = MeterShadow::new(is_sse, facts.protocol, facts.request_model.as_deref());
         let response_capture = capture_response.then(Vec::new);
@@ -80,6 +83,7 @@ where
             clock,
             ids,
             sink,
+            ops,
         }
     }
 
@@ -98,6 +102,7 @@ where
         clock: ClockFn,
         ids: IdGenFn,
         sink: UsageSink,
+        ops: std::sync::Arc<OpsCounters>,
     ) -> Self {
         Self {
             head,
@@ -107,6 +112,7 @@ where
             clock,
             ids,
             sink,
+            ops,
         }
     }
 
@@ -144,6 +150,7 @@ where
             &self.clock,
             &self.ids,
             &self.sink,
+            &self.ops,
         );
         drop(live);
     }
@@ -225,6 +232,7 @@ where
                 &self.clock,
                 &self.ids,
                 &self.sink,
+                &self.ops,
             );
             // Graceful cancellation: the adapter drops its response body,
             // aborting the connection read.

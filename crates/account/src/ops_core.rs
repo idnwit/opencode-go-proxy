@@ -8,7 +8,9 @@ use ocp_internal_api::{
     PoolSyncRequest, PoolSyncResponse, UsageReportRequest, UsageReportResponse, UsageRollupRequest,
     UsageRollupResponse, ValidateRequest, ValidateResponse,
 };
-use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, TimeSeriesStore, UsageStore};
+use ocp_storage_contract::{
+    AccountStore, KeyPoolStore, OpsCheckpointStore, QuotaStore, TimeSeriesStore, UsageStore,
+};
 
 use crate::core::{AccountCore, report_record, sync_round, validate_now};
 use crate::error::AccountError;
@@ -21,6 +23,7 @@ where
         + QuotaStore
         + KeyPoolStore
         + TimeSeriesStore
+        + OpsCheckpointStore
         + Clone
         + Send
         + Sync

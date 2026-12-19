@@ -150,7 +150,9 @@ const TS_SAMPLES_COLUMNS: [ColumnSpec; 7] = [
 const TS_BATCHES_COLUMNS: [ColumnSpec; 3] =
     [nn("batch_id"), nn("ingested_at_unix_s"), nn("point_count")];
 
-const TABLE_SPECS: [TableSpec; 12] = [
+const OPS_CHECKPOINTS_COLUMNS: [ColumnSpec; 3] = [nn("key_id"), nn("boot_id"), nn("payload")];
+
+const TABLE_SPECS: [TableSpec; 13] = [
     TableSpec {
         name: "members",
         columns: &MEMBERS_COLUMNS,
@@ -228,6 +230,12 @@ const TABLE_SPECS: [TableSpec; 12] = [
         name: "ts_batches",
         columns: &TS_BATCHES_COLUMNS,
         primary_key: &["batch_id"],
+        unique: &[],
+    },
+    TableSpec {
+        name: "ops_checkpoints",
+        columns: &OPS_CHECKPOINTS_COLUMNS,
+        primary_key: &["key_id"],
         unique: &[],
     },
 ];

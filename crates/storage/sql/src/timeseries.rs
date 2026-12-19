@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, HashMap};
 
-use ocp_kernel_timeseries::{
+use ocp_metrics_engine::{
     Aggregation, CompactionReport, DataPoint, GaugeAggregate, HistogramValue, IngestPoint, Label,
-    LabelMatcher, LabelSet, MetricKind, MetricName, RangeQuery, Resolution, RetentionPolicy,
-    SampleValue, SeriesKey, TimeSeriesStream, TimeseriesError, align_bucket_start, auto_resolution,
-    estimate_quantile, merge_sample,
+    LabelMatcher, LabelSet, MetricKind, MetricName, RangeQuery, Resolution, SampleValue, SeriesKey,
+    TimeSeriesStream, TimeseriesError, align_bucket_start, auto_resolution, bucket_end_unix_s,
+    estimate_quantile, merge_sample, plan_compaction,
 };
 use ocp_storage_contract::{StorageError, TimeSeriesStore};
 use sha2::{Digest, Sha256};
@@ -327,9 +327,7 @@ fn reduce_counters(
         Aggregation::Avg => Ok(Some((sum as f64) / (samples.len() as f64))),
         Aggregation::Min => Ok(Some(min as f64)),
         Aggregation::Max => Ok(Some(max as f64)),
-        Aggregation::Rate => Ok(Some(
-            (sum as f64) / (resolution.duration_hint_secs() as f64),
-        )),
+        Aggregation::Rate => Ok(Some((sum as f64) / (resolution.duration_secs() as f64))),
         Aggregation::Quantile(_) => Err(StorageError::InvalidInput),
     }
 }
@@ -365,7 +363,7 @@ fn reduce_gauges(
         }
         Aggregation::Min => Ok(Some(min_val)),
         Aggregation::Max => Ok(Some(max_val)),
-        Aggregation::Rate => Ok(Some(total_last / (resolution.duration_hint_secs() as f64))),
+        Aggregation::Rate => Ok(Some(total_last / (resolution.duration_secs() as f64))),
         Aggregation::Quantile(_) => Err(StorageError::InvalidInput),
     }
 }
@@ -411,21 +409,9 @@ fn reduce_histograms(
         Aggregation::Min => Ok(Some(min_sum as f64)),
         Aggregation::Max => Ok(Some(max_sum as f64)),
         Aggregation::Rate => Ok(Some(
-            (total_count as f64) / (resolution.duration_hint_secs() as f64),
+            (total_count as f64) / (resolution.duration_secs() as f64),
         )),
         Aggregation::Quantile(_) => unreachable!("handled above"),
-    }
-}
-
-fn bucket_end_unix_s(bucket_ts: u64, resolution: Resolution) -> u64 {
-    match resolution {
-        Resolution::Minute => bucket_ts.saturating_add(60),
-        Resolution::Hour => bucket_ts.saturating_add(3_600),
-        Resolution::Day => bucket_ts.saturating_add(86_400),
-        Resolution::Month => {
-            let month_start = align_bucket_start(bucket_ts, Resolution::Month);
-            align_bucket_start(month_start.saturating_add(32 * 86_400), Resolution::Month)
-        }
     }
 }
 
@@ -451,6 +437,89 @@ async fn delete_sample_row(
     Ok(())
 }
 
+/// Applies one deduplicated ingest batch inside the caller's transaction.
+///
+/// Returns `Ok(false)` without mutating when `batch_id` was already applied.
+/// Splitting the body from [`TimeSeriesStore::ingest_batch`] lets the ops
+/// checkpoint port join the same transaction: batch row, sample merges, and
+/// checkpoint upserts commit or roll back as one unit per
+/// `docs/specs/core/06-account-service.md` sync rule 3.
+pub(crate) async fn ingest_batch_tx(
+    tx: &mut dyn toasty::Executor,
+    batch_id: &str,
+    now_unix_s: u64,
+    points: &[IngestPoint],
+) -> Result<bool, StorageError> {
+    if batch_id.is_empty() || batch_id.len() > MAX_BATCH_ID_LEN {
+        return Err(StorageError::InvalidInput);
+    }
+    let existing_batch = TsBatchRow::filter_by_batch_id(batch_id)
+        .first()
+        .exec(&mut *tx)
+        .await
+        .map_err(map_error)?;
+    if existing_batch.is_some() {
+        return Ok(false);
+    }
+
+    let mut series_by_id: BTreeMap<String, &SeriesKey> = BTreeMap::new();
+    let mut folded: BTreeMap<(String, u64), SampleValue> = BTreeMap::new();
+    for point in points {
+        let sid = series_id_for(&point.series);
+        series_by_id.entry(sid.clone()).or_insert(&point.series);
+        let bucket_ts = align_bucket_start(point.timestamp_unix_s, Resolution::Minute);
+        match folded.get_mut(&(sid.clone(), bucket_ts)) {
+            Some(existing) => {
+                *existing =
+                    merge_sample(existing, &point.value).map_err(|_| StorageError::InvalidInput)?;
+            }
+            None => {
+                folded.insert((sid, bucket_ts), point.value.clone());
+            }
+        }
+    }
+
+    TsBatchRow::create()
+        .batch_id(batch_id)
+        .ingested_at_unix_s(now_unix_s)
+        .point_count(points.len() as u64)
+        .exec(&mut *tx)
+        .await
+        .map_err(map_error)?;
+
+    for (sid, series) in series_by_id {
+        let existing_series = TsSeriesRow::filter_by_series_id(&sid)
+            .first()
+            .exec(&mut *tx)
+            .await
+            .map_err(map_error)?;
+        if existing_series.is_none() {
+            TsSeriesRow::create()
+                .series_id(&sid)
+                .metric(series.metric().as_str())
+                .canonical_key(series.canonical_key())
+                .labels_encoded(encode_labels(series.labels()))
+                .exec(&mut *tx)
+                .await
+                .map_err(map_error)?;
+        }
+    }
+
+    for ((sid, bucket_ts), value) in folded {
+        upsert_sample(
+            tx,
+            Resolution::Minute,
+            bucket_ts,
+            &sid,
+            &value,
+            StorageError::InvalidInput,
+        )
+        .await?;
+    }
+
+    Ok(true)
+}
+
 impl TimeSeriesStore for SqlStorage {
     async fn ingest_batch(
         &self,
@@ -458,77 +527,11 @@ impl TimeSeriesStore for SqlStorage {
         now_unix_s: u64,
         points: &[IngestPoint],
     ) -> Result<bool, StorageError> {
-        if batch_id.is_empty() || batch_id.len() > MAX_BATCH_ID_LEN {
-            return Err(StorageError::InvalidInput);
-        }
         let mut db = self.db();
         let mut tx = db.transaction().await.map_err(map_error)?;
-        let existing_batch = TsBatchRow::filter_by_batch_id(batch_id)
-            .first()
-            .exec(&mut tx)
-            .await
-            .map_err(map_error)?;
-        if existing_batch.is_some() {
-            return Ok(false);
-        }
-
-        let mut series_by_id: BTreeMap<String, &SeriesKey> = BTreeMap::new();
-        let mut folded: BTreeMap<(String, u64), SampleValue> = BTreeMap::new();
-        for point in points {
-            let sid = series_id_for(&point.series);
-            series_by_id.entry(sid.clone()).or_insert(&point.series);
-            let bucket_ts = align_bucket_start(point.timestamp_unix_s, Resolution::Minute);
-            match folded.get_mut(&(sid.clone(), bucket_ts)) {
-                Some(existing) => {
-                    *existing = merge_sample(existing, &point.value)
-                        .map_err(|_| StorageError::InvalidInput)?;
-                }
-                None => {
-                    folded.insert((sid, bucket_ts), point.value.clone());
-                }
-            }
-        }
-
-        TsBatchRow::create()
-            .batch_id(batch_id)
-            .ingested_at_unix_s(now_unix_s)
-            .point_count(points.len() as u64)
-            .exec(&mut tx)
-            .await
-            .map_err(map_error)?;
-
-        for (sid, series) in series_by_id {
-            let existing_series = TsSeriesRow::filter_by_series_id(&sid)
-                .first()
-                .exec(&mut tx)
-                .await
-                .map_err(map_error)?;
-            if existing_series.is_none() {
-                TsSeriesRow::create()
-                    .series_id(&sid)
-                    .metric(series.metric().as_str())
-                    .canonical_key(series.canonical_key())
-                    .labels_encoded(encode_labels(series.labels()))
-                    .exec(&mut tx)
-                    .await
-                    .map_err(map_error)?;
-            }
-        }
-
-        for ((sid, bucket_ts), value) in folded {
-            upsert_sample(
-                &mut tx,
-                Resolution::Minute,
-                bucket_ts,
-                &sid,
-                &value,
-                StorageError::InvalidInput,
-            )
-            .await?;
-        }
-
+        let applied = ingest_batch_tx(&mut tx, batch_id, now_unix_s, points).await?;
         tx.commit().await.map_err(map_error)?;
-        Ok(true)
+        Ok(applied)
     }
 
     async fn query_range(&self, query: &RangeQuery) -> Result<Vec<TimeSeriesStream>, StorageError> {
@@ -617,20 +620,16 @@ impl TimeSeriesStore for SqlStorage {
     async fn compact_and_prune(
         &self,
         now_unix_s: u64,
-        policy: &RetentionPolicy,
         batch_ttl_s: u64,
     ) -> Result<CompactionReport, StorageError> {
         let mut db = self.db();
         let mut tx = db.transaction().await.map_err(map_error)?;
         let mut report = CompactionReport::default();
 
-        for (src_res, retention_secs) in [
-            (Resolution::Minute, policy.minute_secs),
-            (Resolution::Hour, policy.hour_secs),
-            (Resolution::Day, policy.day_secs),
-        ] {
-            let dst_res = src_res.next_coarser().expect("finer resolution has target");
-            let cutoff = now_unix_s.saturating_sub(retention_secs);
+        for step in plan_compaction(now_unix_s) {
+            let src_res = step.source;
+            let dst_res = step.target;
+            let cutoff = step.cutoff_unix_s;
             let fields = TsSampleRow::fields();
             let candidates = TsSampleRow::all()
                 .filter(
@@ -680,33 +679,6 @@ impl TimeSeriesStore for SqlStorage {
                 delete_sample_row(&mut tx, src_res.as_str(), bucket_ts, &sid).await?;
                 report.rolled_up = report.rolled_up.saturating_add(1);
                 report.pruned_samples = report.pruned_samples.saturating_add(1);
-            }
-        }
-
-        if let Some(month_secs) = policy.month_secs {
-            let cutoff = now_unix_s.saturating_sub(month_secs);
-            let fields = TsSampleRow::fields();
-            let month_candidates = TsSampleRow::all()
-                .filter(
-                    fields
-                        .resolution()
-                        .eq(Resolution::Month.as_str())
-                        .and(fields.bucket_ts().lt(cutoff)),
-                )
-                .exec(&mut tx)
-                .await
-                .map_err(map_error)?;
-            for row in month_candidates {
-                if bucket_end_unix_s(row.bucket_ts, Resolution::Month) <= cutoff {
-                    delete_sample_row(
-                        &mut tx,
-                        Resolution::Month.as_str(),
-                        row.bucket_ts,
-                        &row.series_id,
-                    )
-                    .await?;
-                    report.pruned_samples = report.pruned_samples.saturating_add(1);
-                }
             }
         }
 

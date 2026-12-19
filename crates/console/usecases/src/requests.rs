@@ -52,6 +52,8 @@ pub struct RequestRow {
     pub token_name: Option<String>,
     /// Opaque upstream session id (never key material).
     pub session_id: String,
+    /// Opaque upstream pool key id the request routed through.
+    pub upstream_key_id: String,
     /// Captured request body when tracing is enabled.
     pub request_body: Option<String>,
     /// Captured response body when tracing is enabled.
@@ -87,6 +89,7 @@ impl RequestRow {
             downstream_key_id: entry.downstream_key_id.as_str().to_owned(),
             token_name,
             session_id: entry.session_id.clone(),
+            upstream_key_id: entry.upstream_key_id.as_str().to_owned(),
             request_body: entry.request_body.clone(),
             response_body: entry.response_body.clone(),
         }
@@ -112,6 +115,9 @@ pub struct RequestFilters {
     pub from_ms: Option<u64>,
     /// Exclusive window end in unix ms.
     pub to_ms: Option<u64>,
+    /// Upstream pool key id filter (admin drill-downs only — the member
+    /// history surface never exposes it).
+    pub upstream_key: Option<String>,
 }
 
 impl RequestFilters {
@@ -139,6 +145,11 @@ impl RequestFilters {
         }
         if let Some(to) = self.to_ms
             && row.timestamp_ms >= to
+        {
+            return false;
+        }
+        if let Some(key) = &self.upstream_key
+            && row.upstream_key_id != *key
         {
             return false;
         }
@@ -233,6 +244,7 @@ mod tests {
             downstream_key_id: "key1".to_owned(),
             token_name: None,
             session_id: "ses".to_owned(),
+            upstream_key_id: "uk1".to_owned(),
             request_body: None,
             response_body: None,
         }

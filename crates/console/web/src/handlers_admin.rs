@@ -1,6 +1,6 @@
 //! Admin member handlers: list, drill-down, quota editing, token revocation.
 
-use axum::extract::{Form, Path, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 
@@ -43,6 +43,7 @@ pub(crate) async fn admin_member_detail<B: ConsoleOperations>(
     headers: HeaderMap,
     uri: Uri,
     Path(id): Path<String>,
+    Query(query): Query<crate::handlers::PeriodQuery>,
 ) -> Result<Response, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
@@ -52,6 +53,8 @@ pub(crate) async fn admin_member_detail<B: ConsoleOperations>(
         &identity,
         UserId::new(id),
         MemberDetailState::default(),
+        ocp_console_usecases::Period::parse(query.period.as_deref()),
+        crate::handlers::model_filter(query.model),
     )
     .await
 }
@@ -77,20 +80,31 @@ async fn render_member_detail<B: ConsoleOperations>(
     identity: &ConsoleIdentity,
     user: UserId,
     detail_state: MemberDetailState,
+    period: ocp_console_usecases::Period,
+    model: Option<String>,
 ) -> Result<Response, Response> {
     let view = state
         .ops
-        .member_detail(identity_clone(identity), user.clone())
+        .member_detail(identity_clone(identity), user.clone(), period, model)
         .await
         .map_err(|_| internal_error())?;
     let recent = recent_history(state, identity, &user).await;
-    Ok(respond(
+    let mut response = respond(
         headers,
         identity,
         "Member",
         shell::Nav::AdminMembers,
         || pages::admin_members::render_detail(&view, &recent, state.ops.now_unix(), &detail_state),
-    ))
+    );
+    let base = format!("/admin/members/{}", user.as_str());
+    crate::handlers::push_canonical_usage_url(
+        headers,
+        &mut response,
+        &base,
+        period,
+        view.usage_view.model_filter.as_deref(),
+    );
+    Ok(response)
 }
 
 pub(crate) async fn admin_revoke_token<B: ConsoleOperations>(
@@ -122,6 +136,8 @@ pub(crate) async fn admin_revoke_token<B: ConsoleOperations>(
         &identity,
         user,
         MemberDetailState::default(),
+        ocp_console_usecases::Period::MonthToDate,
+        None,
     )
     .await
 }
@@ -164,7 +180,16 @@ pub(crate) async fn edit_quota<B: ConsoleOperations>(
                     ));
                 }
                 detail_state.error = Some(message.to_owned());
-                return render_member_detail(&state, &headers, &identity, user, detail_state).await;
+                return render_member_detail(
+                    &state,
+                    &headers,
+                    &identity,
+                    user,
+                    detail_state,
+                    ocp_console_usecases::Period::MonthToDate,
+                    None,
+                )
+                .await;
             }
         }
     };
@@ -176,7 +201,16 @@ pub(crate) async fn edit_quota<B: ConsoleOperations>(
     detail_state.notice = Some("Private quota saved.".to_owned());
     detail_state.tokens = None;
     detail_state.cost_dollars = None;
-    render_member_detail(&state, &headers, &identity, user, detail_state).await
+    render_member_detail(
+        &state,
+        &headers,
+        &identity,
+        user,
+        detail_state,
+        ocp_console_usecases::Period::MonthToDate,
+        None,
+    )
+    .await
 }
 
 async fn set_member_trace<B: ConsoleOperations>(
@@ -203,6 +237,8 @@ async fn set_member_trace<B: ConsoleOperations>(
         &identity,
         user,
         MemberDetailState::default(),
+        ocp_console_usecases::Period::MonthToDate,
+        None,
     )
     .await
 }
@@ -254,6 +290,8 @@ async fn set_member_token_trace<B: ConsoleOperations>(
         &identity,
         user,
         MemberDetailState::default(),
+        ocp_console_usecases::Period::MonthToDate,
+        None,
     )
     .await
 }

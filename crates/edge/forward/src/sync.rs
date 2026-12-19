@@ -9,8 +9,10 @@
 //! never overrides (pool-sync rule 5).
 
 use ocp_internal_api::{
-    AuthoritativeKeyWire, DisableCauseWire, FailureClassWire, MeterSnapshotWire, MeterStatusWire,
-    MetersWire, PoolSyncRequest, RuntimeKeyStatusWire,
+    AuthoritativeKeyWire, DisableCauseWire, ErrorClassWire, ErrorCountWire, FailoverCountWire,
+    FailoverReasonWire, FailureClassWire, KeyOpsWire, MeterSnapshotWire, MeterStatusWire,
+    MetersWire, ModelCountWire, OpsHistogramWire, OpsReportWire, PoolSyncRequest,
+    RuntimeKeyStatusWire, ServedCountWire, ServedStatusWire,
 };
 use ocp_kernel_keypool::{
     DisableReason, KeyId, KeyLifecycle, KeyPool, KeyStatus, MeterSnapshot, MeterStatus,
@@ -138,7 +140,11 @@ where
     /// beyond the cooldown itself, so those classes stay absent rather than
     /// fabricated (`TBD:` richer per-key failure memory in the kernel).
     pub fn pool_sync_report(&self, now: u64) -> PoolSyncRequest {
+        // docs/specs/core/06-account-service.md sync rule 3: the cumulative
+        // ops counters ride every sync round; the console computes deltas
+        // between successive reports keyed by the process boot id.
         runtime_report(&self.pool_statuses(now))
+            .with_ops(Some(ops_report_wire(&self.ops.snapshot())))
     }
 
     /// Applies one authoritative key set to the runtime pool.
@@ -287,4 +293,72 @@ fn meters_wire(status: &KeyStatus) -> MetersWire {
         convert(meters.weekly()),
         convert(meters.monthly()),
     )
+}
+
+/// Converts the forwarder ops snapshot into the sync-report wire payload of
+/// docs/specs/core/06-account-service.md sync rule 3.
+pub fn ops_report_wire(snapshot: &crate::ops::OpsSnapshot) -> OpsReportWire {
+    fn error_class(class: crate::ops::ErrorClass) -> ErrorClassWire {
+        match class {
+            crate::ops::ErrorClass::RateLimited => ErrorClassWire::RateLimited,
+            crate::ops::ErrorClass::Upstream5xx => ErrorClassWire::Upstream5xx,
+            crate::ops::ErrorClass::Upstream4xx => ErrorClassWire::Upstream4xx,
+            crate::ops::ErrorClass::Network => ErrorClassWire::Network,
+            crate::ops::ErrorClass::InvalidCredential => ErrorClassWire::InvalidCredential,
+            crate::ops::ErrorClass::ClientAbort => ErrorClassWire::ClientAbort,
+        }
+    }
+    fn failover_reason(reason: crate::ops::FailoverReason) -> FailoverReasonWire {
+        match reason {
+            crate::ops::FailoverReason::RateLimited => FailoverReasonWire::RateLimited,
+            crate::ops::FailoverReason::Upstream5xx => FailoverReasonWire::Upstream5xx,
+            crate::ops::FailoverReason::Network => FailoverReasonWire::Network,
+            crate::ops::FailoverReason::InvalidCredential => FailoverReasonWire::InvalidCredential,
+        }
+    }
+    fn served_status(status: &str) -> ServedStatusWire {
+        match status {
+            "incomplete" => ServedStatusWire::Incomplete,
+            "failed" => ServedStatusWire::Failed,
+            _ => ServedStatusWire::Completed,
+        }
+    }
+    fn histograms(
+        entries: &[(String, [u64; crate::ops::HISTOGRAM_SLOTS])],
+    ) -> Vec<OpsHistogramWire> {
+        entries
+            .iter()
+            .map(|(model, counts)| OpsHistogramWire::new(model.clone(), counts.to_vec()))
+            .collect()
+    }
+    let keys = snapshot
+        .keys
+        .iter()
+        .map(|(key, ops)| {
+            KeyOpsWire::new(
+                key.clone(),
+                ops.served
+                    .iter()
+                    .map(|(model, status, count)| {
+                        ServedCountWire::new(model.clone(), served_status(status), *count)
+                    })
+                    .collect(),
+                ops.errors
+                    .iter()
+                    .map(|(class, count)| ErrorCountWire::new(error_class(*class), *count))
+                    .collect(),
+                ops.errors_5xx_by_model
+                    .iter()
+                    .map(|(model, count)| ModelCountWire::new(model.clone(), *count))
+                    .collect(),
+                ops.failovers
+                    .iter()
+                    .map(|(reason, count)| FailoverCountWire::new(failover_reason(*reason), *count))
+                    .collect(),
+                histograms(&ops.ttft_ms),
+                histograms(&ops.generation_ms),
+            )
+        })
+        .collect();
+    OpsReportWire::new(snapshot.boot_id.clone(), snapshot.bounds_ms.to_vec(), keys)
 }

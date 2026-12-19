@@ -20,7 +20,9 @@ use ocp_upstream_contract::{
     UpstreamRequest, UpstreamResponseHead, UpstreamUsage,
 };
 
-use crate::{ClockSource, ConsoleError, ConsoleIdentity, ConsoleUseCases, RandomnessSource};
+use crate::{
+    ClockSource, ConsoleError, ConsoleIdentity, ConsoleUseCases, Period, RandomnessSource,
+};
 
 /// Fixed test time: 2024-02-15T12:00:00Z.
 const NOW: u64 = 1_708_099_200;
@@ -180,7 +182,7 @@ async fn set_private_policy_requires_admin_and_applies() {
         .await
         .expect("set");
     let view = service
-        .admin_member(&admin_identity(), &user)
+        .admin_member(&admin_identity(), &user, Period::MonthToDate, None)
         .await
         .expect("detail");
     let stored = view.private_policy.expect("policy present");
@@ -302,7 +304,7 @@ async fn admin_teams_list_and_detail_use_real_roster() {
     );
 
     let detail = service
-        .admin_team_detail(&admin_identity(), &team_id)
+        .admin_team_detail(&admin_identity(), &team_id, Period::MonthToDate, None)
         .await
         .expect("detail")
         .expect("team exists");
@@ -317,7 +319,12 @@ async fn admin_teams_list_and_detail_use_real_roster() {
         "case=member cost micro-USD"
     );
     let missing = service
-        .admin_team_detail(&admin_identity(), &ocp_kernel_accounts::TeamId::new("nope"))
+        .admin_team_detail(
+            &admin_identity(),
+            &ocp_kernel_accounts::TeamId::new("nope"),
+            Period::MonthToDate,
+            None,
+        )
         .await
         .expect("missing ok");
     assert!(missing.is_none(), "case=unknown team none");
@@ -378,7 +385,7 @@ async fn team_update_and_delete_lifecycle_preserves_id_and_cascades_memberships(
         .await
         .expect("update");
     let detail = service
-        .admin_team_detail(&admin_identity(), &team_id)
+        .admin_team_detail(&admin_identity(), &team_id, Period::MonthToDate, None)
         .await
         .expect("detail")
         .expect("team exists");
@@ -479,7 +486,7 @@ async fn team_detail_candidates_are_active_non_members_sorted_by_display_name() 
         .await
         .expect("add existing");
     let detail = service
-        .admin_team_detail(&admin_identity(), &team_id)
+        .admin_team_detail(&admin_identity(), &team_id, Period::MonthToDate, None)
         .await
         .expect("detail")
         .expect("team");
@@ -541,7 +548,12 @@ async fn fleet_identity_and_cost_progress_use_roster_and_cost_primary() {
     );
 
     let detail = service
-        .admin_member(&admin_identity(), &UserId::new("user-1"))
+        .admin_member(
+            &admin_identity(),
+            &UserId::new("user-1"),
+            Period::MonthToDate,
+            None,
+        )
         .await
         .expect("detail");
     assert_eq!(
@@ -599,7 +611,7 @@ async fn set_member_trace_enabled_requires_admin_and_surfaces_on_views() {
         .await
         .expect("enable");
     let detail = service
-        .admin_member(&admin_identity(), &user)
+        .admin_member(&admin_identity(), &user, Period::MonthToDate, None)
         .await
         .expect("detail");
     assert!(detail.trace_enabled, "case=detail shows trace_enabled");

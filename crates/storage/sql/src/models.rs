@@ -191,3 +191,15 @@ pub(crate) struct TsBatchRow {
     pub(crate) ingested_at_unix_s: u64,
     pub(crate) point_count: u64,
 }
+
+#[derive(Model)]
+#[table = "ops_checkpoints"]
+pub(crate) struct OpsCheckpointRow {
+    #[key]
+    #[column(type = varchar(191))]
+    pub(crate) key_id: String,
+    #[column(type = text)]
+    pub(crate) boot_id: String,
+    #[column(type = text)]
+    pub(crate) payload: String,
+}

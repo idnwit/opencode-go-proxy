@@ -1,33 +1,6 @@
-use crate::types::{GaugeAggregate, HistogramValue, Resolution, SampleValue, TimeseriesError};
+//! Saturating sample merge math and histogram quantile estimation.
 
-const HOUR_SECS: u64 = 3_600;
-const DAY_SECS: u64 = 86_400;
-const DAYS_48H_SECS: u64 = 48 * HOUR_SECS;
-const DAYS_90_SECS: u64 = 90 * DAY_SECS;
-const DAYS_730_SECS: u64 = 730 * DAY_SECS;
-
-/// Aligns a UTC Unix timestamp in seconds down to the start of its `Resolution` bucket.
-pub fn align_bucket_start(unix_s: u64, resolution: Resolution) -> u64 {
-    match resolution {
-        Resolution::Minute => (unix_s / 60) * 60,
-        Resolution::Hour => (unix_s / HOUR_SECS) * HOUR_SECS,
-        Resolution::Day => (unix_s / DAY_SECS) * DAY_SECS,
-        Resolution::Month => utc_month_start_secs(unix_s),
-    }
-}
-
-/// Selects the finest resolution whose default retention fits `span_s`.
-pub fn auto_resolution(span_s: u64) -> Resolution {
-    if span_s <= DAYS_48H_SECS {
-        Resolution::Minute
-    } else if span_s <= DAYS_90_SECS {
-        Resolution::Hour
-    } else if span_s <= DAYS_730_SECS {
-        Resolution::Day
-    } else {
-        Resolution::Month
-    }
-}
+use crate::types::{GaugeAggregate, HistogramValue, SampleValue, TimeseriesError};
 
 /// Merges an incoming bucket sample into an existing sample of the same kind.
 pub fn merge_sample(
@@ -121,39 +94,6 @@ fn merge_histogram(
     )
 }
 
-/// Howard Hinnant's civil-from-days / days-from-civil integer conversion for UTC month starts.
-fn utc_month_start_secs(unix_s: u64) -> u64 {
-    let days = (unix_s / DAY_SECS) as i64;
-    let (year, month, _) = civil_from_days(days);
-    let start_days = days_from_civil(year, month, 1);
-    (start_days.max(0) as u64) * DAY_SECS
-}
-
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = mp + if mp < 10 { 3 } else { -9 };
-    let year = y + if m <= 2 { 1 } else { 0 };
-    (year, m as u32, d as u32)
-}
-
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let m = month as i64;
-    let d = day as i64;
-    let y = year - if m <= 2 { 1 } else { 0 };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,35 +131,6 @@ mod tests {
             .map(|i| Label::new(format!("k{i}"), "v").expect("label"))
             .collect();
         assert_eq!(LabelSet::new(labels), Err(TimeseriesError::TooManyLabels));
-    }
-
-    #[test]
-    fn aligns_month_buckets_including_leap_years() {
-        // 2024-02-29 15:30:45 UTC -> 1709220645
-        // 2024-02-01 00:00:00 UTC -> 1706745600
-        assert_eq!(
-            align_bucket_start(1_709_220_645, Resolution::Month),
-            1_706_745_600
-        );
-        // 2024-03-01 00:00:00 UTC -> 1709251200
-        assert_eq!(
-            align_bucket_start(1_709_251_205, Resolution::Month),
-            1_709_251_200
-        );
-        assert_eq!(align_bucket_start(125, Resolution::Minute), 120);
-        assert_eq!(align_bucket_start(3_665, Resolution::Hour), 3_600);
-        assert_eq!(align_bucket_start(90_000, Resolution::Day), 86_400);
-    }
-
-    #[test]
-    fn auto_resolution_matches_retention_thresholds() {
-        assert_eq!(auto_resolution(3_600), Resolution::Minute);
-        assert_eq!(auto_resolution(48 * 3_600), Resolution::Minute);
-        assert_eq!(auto_resolution(48 * 3_600 + 1), Resolution::Hour);
-        assert_eq!(auto_resolution(90 * 86_400), Resolution::Hour);
-        assert_eq!(auto_resolution(90 * 86_400 + 1), Resolution::Day);
-        assert_eq!(auto_resolution(730 * 86_400), Resolution::Day);
-        assert_eq!(auto_resolution(730 * 86_400 + 1), Resolution::Month);
     }
 
     #[test]
@@ -277,6 +188,27 @@ mod tests {
         let h_bad = HistogramValue::new(vec![100, 600], vec![1, 2, 0], 500, 3).expect("bad");
         assert_eq!(
             merge_sample(&SampleValue::Histogram(h1), &SampleValue::Histogram(h_bad)),
+            Err(TimeseriesError::IncompatibleMerge)
+        );
+    }
+
+    #[test]
+    fn merge_is_associative_and_saturating_for_counters() {
+        let a = SampleValue::Counter(u64::MAX - 1);
+        let b = SampleValue::Counter(u64::MAX - 1);
+        let c = SampleValue::Counter(3);
+        let ab_c = merge_sample(&merge_sample(&a, &b).expect("ab"), &c).expect("ab_c");
+        let a_bc = merge_sample(&a, &merge_sample(&b, &c).expect("bc")).expect("a_bc");
+        assert_eq!(ab_c, a_bc);
+        assert_eq!(ab_c, SampleValue::Counter(u64::MAX));
+    }
+
+    #[test]
+    fn rejects_cross_kind_merges() {
+        let counter = SampleValue::Counter(1);
+        let gauge = SampleValue::Gauge(GaugeAggregate::single(1.0, 1));
+        assert_eq!(
+            merge_sample(&counter, &gauge),
             Err(TimeseriesError::IncompatibleMerge)
         );
     }

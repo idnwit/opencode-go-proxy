@@ -67,13 +67,13 @@ The resolution ladder is a rolling budget: every tier except the coarsest holds 
 | `ocp_requests_total` | `counter` | `user_id`, `downstream_key_id`, `provider`, `model`, `protocol`, `status` | requests |
 | `ocp_tokens_total` | `counter` | `user_id`, `provider`, `model`, `token_kind` (`input`/`output`/`reasoning`/`cache_read`/`cache_write`) | tokens |
 | `ocp_cost_micro_usd_total` | `counter` | `user_id`, `provider`, `model`, `billing_source` | micro-USD |
-| `ocp_ttft_ms` | `histogram` | `provider`, `model`, `protocol` | milliseconds |
+| `ocp_ttft_ms` | `histogram` | `provider`, `model`, `protocol`, `upstream_key_id` (present on ops-ingested observations) | milliseconds |
 | `ocp_request_duration_ms` | `histogram` | `provider`, `model`, `protocol`, `status` | milliseconds |
 | `ocp_upstream_pool_keys` | `gauge` | `provider`, `state` (`ready`/`rate_limited`/`disabled`) | keys |
 | `ocp_upstream_requests_total` | `counter` | `upstream_key_id`, `provider`, `model`, `status` | requests |
 | `ocp_upstream_errors_total` | `counter` | `upstream_key_id`, `provider`, `error_class` | errors |
 | `ocp_upstream_5xx_errors_total` | `counter` | `upstream_key_id`, `provider`, `model` | errors |
-| `ocp_failover_events_total` | `counter` | `upstream_key_id`, `provider`, `reason` (`rate_limited`/`upstream_5xx`/`network`) | events |
+| `ocp_failover_events_total` | `counter` | `upstream_key_id`, `provider`, `reason` (`rate_limited`/`upstream_5xx`/`network`/`invalid_credential`) | events |
 | `ocp_upstream_quota_remaining` | `gauge` | `upstream_key_id`, `provider`, `window` (`rolling`/`weekly`/`monthly`) | fraction 0..1 |
 | `ocp_sticky_sessions` | `gauge` | `upstream_key_id` | sessions |
 | `ocp_generation_ms` | `histogram` | `provider`, `model`, `upstream_key_id` | milliseconds |
@@ -104,6 +104,8 @@ Pool-key ops metric rules:
 | Fixed tiers (`1m`/`5m`/`30m`/`1h`) hold at most their fixed bucket count per series after compaction | rolling retention test |
 
 ## Open questions
+
+- TBD: single-resolution range queries have a cascading coverage hole — the rolling ladder compacts buckets out of each fine tier as data ages (`1m` holds ~15m, `5m` ~1h, `30m` ~24h), so the span-auto-selected tier never holds the most recent data younger than its compaction horizon. Console callers currently union every finer-or-equal tier at query time and regrid counters onto the span grid (exact because compaction prunes what it rolls up and ratios are integer-aligned); whether the query contract should instead union resolutions inside the store is undecided.
 
 - Should `ocp_upstream_pool_keys` capture periodic gauges per proxy instance or cluster-deduplicated snapshots? `TBD` — single-proxy deployments make this moot until multi-proxy exists; when it does, ops metrics gain a `proxy_instance` label as a new parallel series set rather than a migration.
 - What finite retention cap (if any) should the accumulating `1d` tier use? `TBD` — at one point per series per day, a year costs ~365 points per series, so the question is storage-cosmetic rather than structural.

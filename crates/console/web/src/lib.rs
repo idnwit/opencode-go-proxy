@@ -5,12 +5,16 @@ mod fmt;
 mod handlers;
 mod handlers_admin;
 mod handlers_pool;
+mod handlers_pool_key;
 mod handlers_teams;
+mod handlers_token;
 mod ops;
 mod ops_web;
 #[cfg(test)]
 mod page_tests;
 mod pages;
+#[cfg(test)]
+mod pool_key_tests;
 #[cfg(test)]
 mod pool_tests;
 mod routes;
@@ -18,9 +22,13 @@ mod shell;
 mod ssr;
 mod svg;
 #[cfg(test)]
+mod team_usage_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod testsupport;
+#[cfg(test)]
+mod token_usage_tests;
 
 pub use ops::ConsoleOperations;
 

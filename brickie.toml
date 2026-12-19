@@ -13,6 +13,13 @@ desc = "Decides key selection, usage meaning, quota, and membership without I/O"
 independent = true
 
 [[brick]]
+name = "metrics-engine"
+tags = ["kit"]
+path = "crates/metrics-engine"
+desc = "Pure time-series merge math, rolling retention ladder, compaction scheduling, and the metrics persistence boundary"
+independent = true
+
+[[brick]]
 name = "edge"
 tags = ["feature"]
 path = "crates/edge"
