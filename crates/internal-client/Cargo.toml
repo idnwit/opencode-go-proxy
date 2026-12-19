@@ -6,6 +6,7 @@ edition.workspace = true
 readme = "README.md"
 
 [dependencies]
+parking_lot.workspace = true
 ocp-edge-api = { path = "../../crates/edge/api" }
 ocp-edge-forward = { path = "../../crates/edge/forward" }
 ocp-internal-api = { path = "../../crates/internal-api" }

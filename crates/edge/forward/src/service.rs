@@ -13,7 +13,9 @@
 //! an await point or I/O.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::Arc;
+
+use parking_lot::{Mutex, RwLock};
 
 use ocp_edge_api::{DownstreamHeader, ErrorCode, InferenceHandler, InferenceRequest, ProxyError};
 use ocp_kernel_keypool::{
@@ -155,7 +157,7 @@ where
     /// Runs `f` with exclusive access to the pool, the guard never escaping
     /// the closure scope — scope-local locking per `.rules/architecture.md`.
     pub(crate) fn with_pool<R>(&self, f: impl FnOnce(&mut KeyPool) -> R) -> R {
-        let mut pool = self.keypool.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut pool = self.keypool.lock();
         f(&mut pool)
     }
 
@@ -230,10 +232,7 @@ where
         let Some(model) = model else {
             return MeterPolicy::Strict;
         };
-        let guard = self
-            .free_models
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
+        let guard = self.free_models.read();
         if guard.contains(model) {
             MeterPolicy::AllowRateLimitedFallback
         } else {
@@ -242,24 +241,15 @@ where
     }
 
     pub(crate) fn update_free_models(&self, models: HashSet<String>) {
-        *self
-            .free_models
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = models;
+        *self.free_models.write() = models;
     }
 
     pub(crate) fn update_traced_upstream_keys(&self, keys: HashSet<KeyId>) {
-        *self
-            .traced_upstream_keys
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = keys;
+        *self.traced_upstream_keys.write() = keys;
     }
 
     pub(crate) fn is_upstream_key_traced(&self, key_id: &KeyId) -> bool {
-        self.traced_upstream_keys
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(key_id)
+        self.traced_upstream_keys.read().contains(key_id)
     }
 
     fn facts(

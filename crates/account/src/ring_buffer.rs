@@ -3,8 +3,8 @@
 //! Stores the most recent reported requests in memory for console live-view
 //! inspection without writing per-request rows to durable storage.
 
+use parking_lot::Mutex;
 use std::collections::VecDeque;
-use std::sync::Mutex;
 
 use ocp_kernel_accounts::{DownstreamKeyId, UserId};
 use ocp_kernel_keypool::KeyId;
@@ -92,9 +92,7 @@ impl RequestRingBuffer {
         if self.capacity == 0 {
             return;
         }
-        let Ok(mut entries) = self.entries.lock() else {
-            return;
-        };
+        let mut entries = self.entries.lock();
         while entries.len() >= self.capacity {
             entries.pop_front();
         }
@@ -103,18 +101,13 @@ impl RequestRingBuffer {
 
     /// Returns all buffered entries in newest-first order.
     pub fn recent_all(&self) -> Vec<LiveRequestEntry> {
-        let Ok(entries) = self.entries.lock() else {
-            return Vec::new();
-        };
-        entries.iter().rev().cloned().collect()
+        self.entries.lock().iter().rev().cloned().collect()
     }
 
     /// Returns up to `limit` buffered entries for `user_id` in newest-first order.
     pub fn recent_for_user(&self, user_id: &UserId, limit: usize) -> Vec<LiveRequestEntry> {
-        let Ok(entries) = self.entries.lock() else {
-            return Vec::new();
-        };
-        entries
+        self.entries
+            .lock()
             .iter()
             .rev()
             .filter(|entry| &entry.user_id == user_id)
@@ -125,10 +118,12 @@ impl RequestRingBuffer {
 
     /// Finds one buffered entry by its record id.
     pub fn get(&self, id: &str) -> Option<LiveRequestEntry> {
-        let Ok(entries) = self.entries.lock() else {
-            return None;
-        };
-        entries.iter().rev().find(|entry| entry.id == id).cloned()
+        self.entries
+            .lock()
+            .iter()
+            .rev()
+            .find(|entry| entry.id == id)
+            .cloned()
     }
 }
 

@@ -2,13 +2,15 @@
 
 Status: normative — exhaustive inventory of every lock in production code, per `.rules/architecture.md` §Ownership rule 8.
 
-Abstract: Every `std::sync` lock in production (non-test) code is registered here with the state it protects, its call sites, why a scope-local lock is the correct mechanism, and why no simpler alternative fits. A lock in code without an entry, or an entry without a lock, fails review. Locks in `#[cfg(test)]` code and test doubles are out of scope: test harnesses are single-owner or trivially sequential, and `crates/upstream/opencode-go/src/mock.rs` is a test double exempted by owner decision (2026-12-19).
+Abstract: Every lock in production (non-test) code is registered here with the state it protects, its call sites, why a scope-local lock is the correct mechanism, and why no simpler alternative fits. A lock in code without an entry, or an entry without a lock, fails review. Locks in `#[cfg(test)]` code and test doubles are out of scope: test harnesses are single-owner or trivially sequential, and `crates/upstream/opencode-go/src/mock.rs` is a test double exempted by owner decision (2026-12-19).
+
+All locks are `parking_lot` types per `.rules/architecture.md` §Ownership rule 4: smaller, faster, non-poisoning — there is no poison state, so no poisoning failure mode exists anywhere below. Read-mostly/write-rare state uses `RwLock`; write-frequent or atomic check-and-set state uses `Mutex`.
 
 ## Entries
 
 ### 1. `KeyPool` selection state machine — `crates/edge/forward/src/service.rs`
 
-- **Lock**: one `std::sync::Mutex<KeyPool>`.
+- **Lock**: one `parking_lot::Mutex<KeyPool>` (write-frequent: selection mutates per request).
 - **State protected**: sticky session map, round-robin cursor, per-key status, cooldowns, meter snapshots.
 - **Call sites**: `select_key`, `failover` (per inference request); `set_pool_enabled`, `add_pool_key`, `remove_pool_key`, `update_pool_meters`, `pool_status(es)`, `apply_pool_sync` (sync/meter loops).
 - **Why a lock**: selection and failover are atomic check-and-set mutations on `&mut` state that must be synchronous — the forwarder's `open` path cannot tolerate a scheduling hop per key probe before first byte. All operations are CPU-only, nanosecond-scale.
@@ -16,7 +18,7 @@ Abstract: Every `std::sync` lock in production (non-test) code is registered her
 
 ### 2. Pool flags — `crates/edge/forward/src/service.rs`
 
-- **Locks**: `RwLock<HashSet<String>>` (`free_models`), `RwLock<HashSet<KeyId>>` (`traced_upstream_keys`).
+- **Locks**: `parking_lot::RwLock<HashSet<String>>` (`free_models`), `parking_lot::RwLock<HashSet<KeyId>>` (`traced_upstream_keys`) — read-mostly.
 - **State protected**: the cached free-model set from the upstream catalog; the set of upstream keys with trace mode active.
 - **Call sites**: read per inference request (`meter_policy_for_model`, `is_upstream_key_traced`); rewritten wholesale by pool-sync and meter-poll loops.
 - **Why a lock**: reads are a single `contains` check; writes are rare full replacements. Both trivially non-blocking.
@@ -24,7 +26,7 @@ Abstract: Every `std::sync` lock in production (non-test) code is registered her
 
 ### 3. Shared upstream key material — `crates/edge/forward/src/material.rs`
 
-- **Lock**: one `std::sync::Mutex<HashMap<String, String>>` inside `SharedKeyMaterial`.
+- **Lock**: one `parking_lot::RwLock<HashMap<String, String>>` inside `SharedKeyMaterial` — read-mostly: snapshot per request, replace per sync round.
 - **State protected**: key id → plaintext upstream secret, held RAM-only on the edge.
 - **Call sites**: `replace_all` by the pool-sync loop (~every 10 s); `snapshot` per inference request through `KeyMaterialPort::secrets`.
 - **Why a lock**: both operations are trivially non-blocking CPU work; the snapshot clone is required at the port boundary regardless of sharing mechanism.
@@ -32,7 +34,7 @@ Abstract: Every `std::sync` lock in production (non-test) code is registered her
 
 ### 4. Usage report dedupe — `crates/account/src/report.rs`
 
-- **Lock**: one `std::sync::Mutex` over the combined dedupe state (id set plus eviction order).
+- **Lock**: one `parking_lot::Mutex` over the combined dedupe state (id set plus eviction order) — atomic check-and-insert.
 - **State protected**: bounded 100k-entry window of ingested usage-record ids.
 - **Call sites**: `contains`/`insert` inside `POST /proxy/usage/report` handling.
 - **Why a lock**: idempotent ingestion requires atomic check-and-insert; the operation is pure CPU.
@@ -40,7 +42,7 @@ Abstract: Every `std::sync` lock in production (non-test) code is registered her
 
 ### 5. Live request ring buffer — `crates/account/src/ring_buffer.rs`
 
-- **Lock**: one `std::sync::Mutex<VecDeque<LiveRequestEntry>>`.
+- **Lock**: one `parking_lot::Mutex<VecDeque<LiveRequestEntry>>` — write-frequent: one push per usage report.
 - **State protected**: the 1000-entry in-memory ring buffer behind `/requests`.
 - **Call sites**: `push` per usage report; `recent_all`/`recent_for_user`/`get` per console page render.
 - **Why a lock**: bounded FIFO with eviction is trivially non-blocking CPU work; entries are independent clones.
@@ -48,7 +50,7 @@ Abstract: Every `std::sync` lock in production (non-test) code is registered her
 
 ### 6. Pool runtime registry — `crates/account/src/sync.rs`
 
-- **Locks**: three `std::sync::Mutex`es inside `RuntimeRegistry` (runtime statuses, invalid-credential latches, authoritative entries).
+- **Locks**: three `parking_lot::RwLock`s inside `RuntimeRegistry` (runtime statuses, invalid-credential latches, authoritative entries) — write-rare (one sync round per interval), read per page render.
 - **State protected**: last-known proxy-reported pool state used for console rendering and recovery signalling.
 - **Call sites**: written inside `POST /proxy/pool/sync` handling (~every 10 s); read by `/admin/pool` and member drill-down renders.
 - **Why a lock**: writes and reads are small map operations with no I/O inside. The latch clear/set interleavings stay inside single synchronous functions of the sync handler.
@@ -56,7 +58,7 @@ Abstract: Every `std::sync` lock in production (non-test) code is registered her
 
 ### 7. Clerk JWKS cache — `crates/console/clerk/src/jwks.rs`
 
-- **Lock**: one `std::sync::Mutex<CacheState>` (key set plus fetch instant).
+- **Lock**: one `parking_lot::RwLock<CacheState>` (key set plus fetch instant) — read-mostly: lookup per authenticated request, rewrite on rotation.
 - **State protected**: cached JWKS keys and last-fetch time.
 - **Call sites**: `key_for` per authenticated console request; `refetch` on unknown `kid` bounded by a 30 s cooldown.
 - **Why a lock**: the mutation itself — replacing the key vector — is trivially non-blocking. Crucially, the network fetch completes *before* the lock is ever acquired, so no guard is held across I/O.
@@ -64,7 +66,7 @@ Abstract: Every `std::sync` lock in production (non-test) code is registered her
 
 ### 8. Pool meter cache — `crates/console/usecases/src/pool_meters.rs`
 
-- **Lock**: one `std::sync::Mutex<HashMap<KeyId, CachedUsage>>`.
+- **Lock**: one `parking_lot::RwLock<HashMap<KeyId, CachedUsage>>` — read-mostly.
 - **State protected**: latest successful upstream meter poll per key.
 - **Call sites**: `insert` from the meter poll loop; `get`/`fresh` during `/admin/pool` renders.
 - **Why a lock**: per-key inserts and lookups are trivially non-blocking.
@@ -72,7 +74,7 @@ Abstract: Every `std::sync` lock in production (non-test) code is registered her
 
 ### 9. Usage rollup accumulator — `crates/internal-client/src/report.rs`
 
-- **Lock**: one `std::sync::Mutex<HashMap<RollupKey, RollupCounters>>`.
+- **Lock**: one `parking_lot::Mutex<HashMap<RollupKey, RollupCounters>>` — write-frequent: one record per completed request.
 - **State protected**: pre-aggregated 60-second rollup buckets on the proxy edge.
 - **Call sites**: `record` inside the synchronous fire-and-forget `UsageSink` closure (including from `Drop` paths); `drain_batch`/`merge_entries` from the rollup flush loop.
 - **Why a lock**: `record` must be callable from synchronous, possibly non-async contexts — the usage sink runs at stream finalization where no `.await` is available. A channel `send().await` is impossible there, and `try_send` would silently drop usage data under burst load, violating metering durability expectations.
@@ -80,7 +82,7 @@ Abstract: Every `std::sync` lock in production (non-test) code is registered her
 
 ### 10. In-memory storage adapter — `crates/storage/inmem/src/lib.rs`
 
-- **Lock**: one `std::sync::RwLock<State>`.
+- **Lock**: one `parking_lot::RwLock<State>` — read-mostly per port mix.
 - **State protected**: the entire dev/test storage state (accounts, tokens, quotas, teams, usage, upstream keys, time-series).
 - **Call sites**: every port method of the four storage traits.
 - **Why a lock**: the adapter backs single-process dev/test composition behind async port traits; every operation is trivially non-blocking in-memory work, so no guard ever crosses an await point inside the implementation.

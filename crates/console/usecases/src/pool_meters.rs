@@ -1,8 +1,8 @@
 //! Meter polling and the latest-successful-poll cache for the pool console
 //! (`docs/specs/console/06-key-pool.md` rules 4-5).
 
+use parking_lot::RwLock;
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 use ocp_kernel_keypool::{KeyId, MeterSnapshot, MeterStatus, UnixSeconds, UpstreamMeters};
 use ocp_upstream_contract::{UpstreamClient, UpstreamCredential, UpstreamMeter, UpstreamUsage};
@@ -21,7 +21,7 @@ pub(crate) struct CachedUsage {
 /// upstream poll" — never a fabricated zero.
 #[derive(Default)]
 pub struct MeterCache {
-    entries: Mutex<HashMap<KeyId, CachedUsage>>,
+    entries: RwLock<HashMap<KeyId, CachedUsage>>,
 }
 
 impl MeterCache {
@@ -31,19 +31,21 @@ impl MeterCache {
     }
 
     pub(crate) fn fresh(&self, key: &KeyId, now: UnixSeconds) -> bool {
-        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let entries = self.entries.read();
         entries
             .get(key)
             .is_some_and(|entry| now.saturating_sub(entry.fetched_at) < METER_CACHE_TTL_SECS)
     }
 
     pub(crate) fn get(&self, key: &KeyId) -> Option<UpstreamMeters> {
-        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        entries.get(key).map(|entry| entry.meters.clone())
+        self.entries
+            .read()
+            .get(key)
+            .map(|entry| entry.meters.clone())
     }
 
     pub(crate) fn insert(&self, key: KeyId, meters: UpstreamMeters, now: UnixSeconds) {
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let mut entries = self.entries.write();
         entries.insert(
             key,
             CachedUsage {

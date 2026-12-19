@@ -71,12 +71,13 @@ Leaf crates follow [BRICKIE.md](../BRICKIE.md) › Leaf crate shape. Crate roots
    - be held across I/O or network calls,
    - escape the function: no returning guards, no storing guards in structs or collections, no passing guards to other functions. Guard-returning helpers are forbidden; expose closure-scoped access (`with_x(|x| ...)`) instead.
 3. Scope-local locks suit trivially non-blocking state — in-memory data structures, small caches. When the owner must perform async I/O inside a mutation, use message passing instead.
-4. Forbidden in project code: `std::sync::{Condvar, Barrier}`, `tokio::sync::{Mutex, RwLock}` (their purpose is cross-await holding), `RefCell`, `UnsafeCell` in shared state, lock-free shared mutable maps, and unbounded channels.
-5. Allowed sharing: scope-local `std::sync::{Mutex, RwLock}` per rule 2, and bounded `tokio::sync::mpsc`, `oneshot`, `watch`, and `broadcast` channels when the semantics fit.
-6. `Arc<T>` is allowed only for immutable `T`, or for `T` shared solely through scope-local locks per rule 2.
-7. Dependencies may lock internally. Wrap them behind narrow interfaces when they cross our ownership boundaries.
-8. Every lock in project code must be registered in `docs/architecture/lock-registry.md` in the same commit that introduces it. Each entry records: the state protected, the call sites, why a lock is the correct mechanism, and why no simpler alternative (single owner, message passing, `watch` snapshot, immutable `Arc`) fits. An entry removed from the registry means the lock is removed too — the registry is exhaustive, never aspirational.
-9. Enforcement: clippy `await_holding_lock` in workspace lints, plus review for guard escape and cross-I/O holding (no lint covers those). Review also checks the registry stays exhaustive: any lock in code without an entry, or any entry without a lock, fails review.
+4. Lock implementation: `parking_lot` types only — never `std::sync::{Mutex, RwLock}`. `parking_lot` is smaller, faster, and non-poisoning, so no poison-handling noise. Choose the type by access pattern: read-mostly/write-rare state uses `RwLock`; write-frequent or atomic check-and-set state uses `Mutex`. `parking_lot::{Condvar, ReentrantMutex}` are forbidden.
+5. Forbidden in production (non-test) code: `std::sync::{Mutex, RwLock, Condvar, Barrier}`, `tokio::sync::{Mutex, RwLock}` (their purpose is cross-await holding), `RefCell`, `UnsafeCell` in shared state, lock-free shared mutable maps, and unbounded channels.
+6. Allowed sharing: scope-local `parking_lot::{Mutex, RwLock}` per rule 2, and bounded `tokio::sync::mpsc`, `oneshot`, `watch`, and `broadcast` channels when the semantics fit.
+7. `Arc<T>` is allowed only for immutable `T`, or for `T` shared solely through scope-local locks per rule 2.
+8. Dependencies may lock internally. Wrap them behind narrow interfaces when they cross our ownership boundaries.
+9. Every lock in production code must be registered in `docs/architecture/lock-registry.md` in the same commit that introduces it. Each entry records: the state protected, the call sites, why a lock is the correct mechanism, and why no simpler alternative (single owner, message passing, `watch` snapshot, immutable `Arc`) fits. An entry removed from the registry means the lock is removed too — the registry is exhaustive, never aspirational.
+10. Enforcement: clippy `await_holding_lock` and `await_holding_invalid_type` (configured for `parking_lot` guard types) in workspace lints, plus review for guard escape and cross-I/O holding (no lint covers those). Review also checks the registry stays exhaustive: any lock in code without an entry, or any entry without a lock, fails review.
 
 ## Budgets
 

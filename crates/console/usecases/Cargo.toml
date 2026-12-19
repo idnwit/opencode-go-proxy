@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+parking_lot.workspace = true
 ocp-kernel-accounts = { path = "../../../crates/kernel/accounts" }
 ocp-kernel-keypool = { path = "../../../crates/kernel/keypool" }
 ocp-kernel-metering = { path = "../../../crates/kernel/metering" }

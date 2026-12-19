@@ -8,8 +8,8 @@
 //! storage. Aggregated usage rollups persist idempotently via
 //! `UsageStore::upsert_usage_rollups` keyed by `batch_id`.
 
+use parking_lot::Mutex;
 use std::collections::{HashSet, VecDeque};
-use std::sync::Mutex;
 
 use ocp_internal_api::{
     ProtocolWire, UsageRecordWire, UsageReportResponse, UsageRollupEntryWire, UsageRollupRequest,
@@ -58,22 +58,13 @@ impl ReportDedupe {
     }
 
     /// Returns whether `id` was already successfully ingested.
-    ///
-    /// A poisoned lock means a writer panicked mid-update; the conservative
-    /// answer is to treat the id as new — a duplicate append is recoverable,
-    /// a dropped record is silent data loss.
     fn contains(&self, id: &str) -> bool {
-        self.state
-            .lock()
-            .map(|state| state.seen.contains(id))
-            .unwrap_or(false)
+        self.state.lock().seen.contains(id)
     }
 
     /// Records one id after its append succeeded.
     fn insert(&self, id: &str) {
-        let Ok(mut state) = self.state.lock() else {
-            return;
-        };
+        let mut state = self.state.lock();
         state.seen.insert(id.to_owned());
         state.order.push_back(id.to_owned());
         while state.order.len() > DEDUPE_CAPACITY {

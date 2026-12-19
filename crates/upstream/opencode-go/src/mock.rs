@@ -2,7 +2,9 @@
 //! Deterministic, no real network, per .rules/verification.md rule 6.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -55,7 +57,7 @@ impl MockServer {
                     return;
                 };
                 let script = {
-                    let mut guard = scripts.lock().expect("scripts lock");
+                    let mut guard = scripts.lock();
                     guard.pop_front()
                 };
                 let requests = Arc::clone(&requests);
@@ -77,7 +79,6 @@ impl MockServer {
     pub(crate) fn requests(&self) -> Vec<String> {
         self.requests
             .lock()
-            .expect("requests lock")
             .iter()
             .map(|captured| captured.head.clone())
             .collect()
@@ -87,7 +88,6 @@ impl MockServer {
     pub(crate) fn bodies(&self) -> Vec<Vec<u8>> {
         self.requests
             .lock()
-            .expect("requests lock")
             .iter()
             .map(|captured| captured.body.clone())
             .collect()
@@ -95,7 +95,7 @@ impl MockServer {
 
     /// Count of connections the client has closed so far.
     pub(crate) fn disconnects(&self) -> usize {
-        *self.disconnects.lock().expect("disconnects lock")
+        *self.disconnects.lock()
     }
 }
 
@@ -107,7 +107,7 @@ async fn handle_connection(
 ) {
     let Some(script) = script else { return };
     if let Some(captured) = read_request_head(&mut stream).await {
-        requests.lock().expect("requests lock").push(captured);
+        requests.lock().push(captured);
     }
     let mut scripted_writes_failed = false;
     for step in script {
@@ -128,7 +128,7 @@ async fn handle_connection(
         }
     }
     if scripted_writes_failed {
-        *disconnects.lock().expect("disconnects lock") += 1;
+        *disconnects.lock() += 1;
     }
 }
 
@@ -139,7 +139,7 @@ async fn watch_disconnect(stream: &mut TcpStream, disconnects: &Arc<Mutex<usize>
         match stream.read(&mut buf).await {
             // EOF or reset: the client is gone.
             Ok(0) | Err(_) => {
-                *disconnects.lock().expect("disconnects lock") += 1;
+                *disconnects.lock() += 1;
                 return;
             }
             Ok(_) => {}

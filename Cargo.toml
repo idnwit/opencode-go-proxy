@@ -32,5 +32,8 @@ members = [
 version = "0.2.0"
 edition = "2024"
 
+[workspace.dependencies]
+parking_lot = "0.12"
+
 [workspace.lints.clippy]
 await_holding_lock = "deny"

@@ -8,8 +8,10 @@
 //! with a warning log — the accepted crash window of v1.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+
+use parking_lot::Mutex;
 
 use ocp_edge_forward::{TracePayload, UsageSink};
 use ocp_internal_api::{
@@ -180,7 +182,7 @@ impl UsageRollupAccumulator {
             record.protocol(),
             record.provider().to_owned(),
         );
-        let mut guard = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = self.buckets.lock();
         let counters = guard.entry(key).or_default();
         counters.requests = counters.requests.saturating_add(1);
         match record.status() {
@@ -241,7 +243,7 @@ impl UsageRollupAccumulator {
     /// `None` if nothing has accumulated since the last drain.
     pub fn drain_batch(&self, batch_id: String) -> Option<UsageRollupRequest> {
         let drained = {
-            let mut guard = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut guard = self.buckets.lock();
             if guard.is_empty() {
                 return None;
             }
@@ -286,7 +288,7 @@ impl UsageRollupAccumulator {
 
     /// Merges entries back into the accumulator after a failed rollup flush.
     pub fn merge_entries(&self, entries: Vec<UsageRollupEntryWire>) {
-        let mut guard = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = self.buckets.lock();
         for entry in entries {
             let key = (
                 entry.utc_day().to_owned(),
