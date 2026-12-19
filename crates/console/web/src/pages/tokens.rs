@@ -92,9 +92,21 @@ fn row_view(row: &TokenRow) -> View {
     } else {
         View::new()
     };
+    let detail = format!("/tokens/{}", row.id.as_str());
+    let detail_hx = detail.clone();
+    let detail_aria = format!("Usage detail for {name}");
     view! {
         tr(class=class) {
-            td { (name) }
+            td {
+                a(
+                    class="fe-link",
+                    href=detail,
+                    "hx-get"=detail_hx,
+                    "hx-target"="main",
+                    "hx-push-url"="true",
+                    "aria-label"=detail_aria
+                ) { (name) }
+            }
             td(class="id") { (masked) }
             td(class="fe-mono") { (created) }
             (last_used)

@@ -8,11 +8,12 @@ use ocp_console_usecases::{
     AdminFleetView, AdminMemberRow, AdminMemberView, AdminPoolView, AdminTeamRow, AdminTeamView,
     ConsoleError, ConsoleIdentity, DashboardView, HistoryPage, IdentityDirectory, Period,
     RequestFilters, SessionToken, SessionVerdict, SessionVerifier, TokenCreation, TokenRow,
+    TokenUsageView,
 };
 use ocp_kernel_accounts::{DownstreamKeyId, TeamId, TokenName, UserId};
 use ocp_kernel_keypool::KeyId;
 use ocp_kernel_quota::QuotaPolicy;
-use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
+use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, TimeSeriesStore, UsageStore};
 use ocp_upstream_contract::UpstreamClient;
 
 use crate::ConsoleWeb;
@@ -20,7 +21,14 @@ use crate::ops::ConsoleOperations;
 
 impl<S, U, V> ConsoleOperations for ConsoleWeb<S, U, V>
 where
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Send + Sync + 'static,
+    S: AccountStore
+        + UsageStore
+        + QuotaStore
+        + KeyPoolStore
+        + TimeSeriesStore
+        + Send
+        + Sync
+        + 'static,
     U: UpstreamClient + Send + Sync + 'static,
     V: SessionVerifier + IdentityDirectory + Send + Sync + 'static,
 {
@@ -61,6 +69,18 @@ where
         period: Period,
     ) -> Result<DashboardView, ConsoleError> {
         self.usecases().member_dashboard(&identity, period).await
+    }
+
+    async fn token_usage(
+        &self,
+        identity: ConsoleIdentity,
+        token: DownstreamKeyId,
+        period: Period,
+        model_filter: Option<String>,
+    ) -> Result<TokenUsageView, ConsoleError> {
+        self.usecases()
+            .token_usage(&identity, &token, period, model_filter)
+            .await
     }
 
     async fn list_tokens(&self, identity: ConsoleIdentity) -> Result<Vec<TokenRow>, ConsoleError> {
@@ -287,6 +307,20 @@ where
         key: KeyId,
     ) -> Result<(), ConsoleError> {
         self.usecases().delete_pool_key(&identity, &key).await
+    }
+
+    async fn pool_key_usage(
+        &self,
+        identity: ConsoleIdentity,
+        key: KeyId,
+        period: Period,
+        model: Option<String>,
+    ) -> Result<ocp_console_usecases::PoolKeyUsageView, ConsoleError> {
+        // One storage object backs both ports in every shipped wiring; the
+        // usecase still depends on each port explicitly.
+        self.usecases()
+            .admin_pool_key_usage(&identity, &key, period, model, self.usecases().storage())
+            .await
     }
 
     fn now_unix(&self) -> u64 {

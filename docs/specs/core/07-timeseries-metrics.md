@@ -105,5 +105,7 @@ Pool-key ops metric rules:
 
 ## Open questions
 
+- TBD: single-resolution range queries have a cascading coverage hole — the rolling ladder compacts buckets out of each fine tier as data ages (`1m` holds ~15m, `5m` ~1h, `30m` ~24h), so the span-auto-selected tier never holds the most recent data younger than its compaction horizon. Console callers currently union every finer-or-equal tier at query time and regrid counters onto the span grid (exact because compaction prunes what it rolls up and ratios are integer-aligned); whether the query contract should instead union resolutions inside the store is undecided.
+
 - Should `ocp_upstream_pool_keys` capture periodic gauges per proxy instance or cluster-deduplicated snapshots? `TBD` — single-proxy deployments make this moot until multi-proxy exists; when it does, ops metrics gain a `proxy_instance` label as a new parallel series set rather than a migration.
 - What finite retention cap (if any) should the accumulating `1d` tier use? `TBD` — at one point per series per day, a year costs ~365 points per series, so the question is storage-cosmetic rather than structural.

@@ -157,6 +157,7 @@ mod tests {
             downstream_key_id: "key-1".to_owned(),
             token_name: Some("laptop".to_owned()),
             session_id: "sess-1".to_owned(),
+            upstream_key_id: "uk-1".to_owned(),
             request_body: None,
             response_body: None,
         }

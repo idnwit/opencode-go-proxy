@@ -19,7 +19,10 @@ use sycamore::prelude::*;
 use crate::ops::ConsoleOperations;
 use crate::shell::{MainColumn, Nav};
 use crate::ssr;
-use crate::{WebConfig, handlers, handlers_admin, handlers_pool, handlers_teams, shell};
+use crate::{
+    WebConfig, handlers, handlers_admin, handlers_pool, handlers_pool_key, handlers_teams,
+    handlers_token, shell,
+};
 
 /// Console HTTP state shared by every handler.
 pub(crate) struct AppState<B: ConsoleOperations> {
@@ -430,6 +433,14 @@ fn member_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
             "/tokens/{id}/trace/disable",
             post(handlers::disable_token_trace::<B>),
         )
+        // Token usage detail (unified anatomy): additive GET on the same
+        // path as the revoke DELETE mutation — disjoint method sets merge.
+        // Wired here because the clippy gate forbids the dead code an
+        // unwired handler would leave; coordinator may relocate on conflict.
+        .route(
+            handlers_token::TOKEN_USAGE_PATH,
+            get(handlers_token::token_usage_page::<B>),
+        )
         .route("/requests", get(handlers::requests_page::<B>))
         .route("/how-to-use", get(handlers::how_to_use_page::<B>))
         .route("/requests/{id}", get(handlers::request_drawer::<B>))
@@ -527,6 +538,14 @@ fn admin_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
         .route(
             "/admin/pool/keys/{id}/trace/enable",
             post(handlers_pool::enable_trace::<B>),
+        )
+        // Pool-key usage detail (unified anatomy flagship): additive GET on
+        // the same path as the DELETE mutation — disjoint method sets merge.
+        // Added here because the clippy gate forbids the dead code an
+        // unwired handler would leave; coordinator may relocate on conflict.
+        .route(
+            handlers_pool_key::POOL_KEY_USAGE_ROUTE,
+            get(handlers_pool_key::pool_key_detail::<B>),
         )
 }
 

@@ -67,6 +67,9 @@ fn parse_filters(query: &HistoryQuery) -> RequestFilters {
         token: query.token.clone().filter(|t| !t.is_empty()),
         from_ms: parse_bound(query.from.as_ref()),
         to_ms,
+        // The member history surface never filters by upstream key; the
+        // filter exists for admin drill-downs (`04-usage-views.md`).
+        upstream_key: None,
     }
 }
 

@@ -14,17 +14,26 @@ use ocp_console_usecases::{
     AdminFleetView, AdminMemberRow, AdminMemberView, AdminPoolView, AdminTeamRow, AdminTeamView,
     ConsoleError, ConsoleIdentity, DashboardView, HistoryPage, IdentityDirectory, Period,
     RequestFilters, SessionToken, SessionVerdict, SessionVerifier, TokenCreation, TokenRow,
+    TokenUsageView,
 };
 use ocp_console_web::ConsoleOperations;
 use ocp_kernel_accounts::{DownstreamKeyId, TeamId, TokenName, UserId};
 use ocp_kernel_keypool::KeyId;
 use ocp_kernel_quota::QuotaPolicy;
-use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
+use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, TimeSeriesStore, UsageStore};
 
 /// Console operations over the in-process account core and identity adapter.
 pub struct LocalConsole<S, V>
 where
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Clone + Send + Sync + 'static,
+    S: AccountStore
+        + UsageStore
+        + QuotaStore
+        + KeyPoolStore
+        + TimeSeriesStore
+        + Clone
+        + Send
+        + Sync
+        + 'static,
 {
     account: Arc<AccountCore<S>>,
     identity: V,
@@ -32,7 +41,15 @@ where
 
 impl<S, V> LocalConsole<S, V>
 where
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Clone + Send + Sync + 'static,
+    S: AccountStore
+        + UsageStore
+        + QuotaStore
+        + KeyPoolStore
+        + TimeSeriesStore
+        + Clone
+        + Send
+        + Sync
+        + 'static,
 {
     /// Creates the local console operations over the account core.
     pub fn new(account: Arc<AccountCore<S>>, identity: V) -> Self {
@@ -42,7 +59,15 @@ where
 
 impl<S, V> ConsoleOperations for LocalConsole<S, V>
 where
-    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Clone + Send + Sync + 'static,
+    S: AccountStore
+        + UsageStore
+        + QuotaStore
+        + KeyPoolStore
+        + TimeSeriesStore
+        + Clone
+        + Send
+        + Sync
+        + 'static,
     V: SessionVerifier + IdentityDirectory + Send + Sync + 'static,
 {
     async fn verify(&self, token: SessionToken) -> Result<SessionVerdict, ConsoleError> {
@@ -106,6 +131,19 @@ where
         self.account
             .usecases
             .member_dashboard(&identity, period)
+            .await
+    }
+
+    async fn token_usage(
+        &self,
+        identity: ConsoleIdentity,
+        token: DownstreamKeyId,
+        period: Period,
+        model_filter: Option<String>,
+    ) -> Result<TokenUsageView, ConsoleError> {
+        self.account
+            .usecases
+            .token_usage(&identity, &token, period, model_filter)
             .await
     }
 
@@ -353,6 +391,21 @@ where
         key: KeyId,
     ) -> Result<(), ConsoleError> {
         self.account.usecases.delete_pool_key(&identity, &key).await
+    }
+
+    async fn pool_key_usage(
+        &self,
+        identity: ConsoleIdentity,
+        key: KeyId,
+        period: Period,
+        model: Option<String>,
+    ) -> Result<ocp_console_usecases::PoolKeyUsageView, ConsoleError> {
+        // The account core's one storage object backs both the key-pool and
+        // time-series ports; the usecase still depends on each explicitly.
+        self.account
+            .usecases
+            .admin_pool_key_usage(&identity, &key, period, model, &self.account.storage)
+            .await
     }
 
     fn now_unix(&self) -> u64 {

@@ -526,6 +526,37 @@ where
         }
     }
 
+    /// Builds the pool-key usage detail (`/admin/pool/keys/{id}`); admin only.
+    ///
+    /// The time-series store arrives as a separate parameter because the
+    /// composition root wires one storage object behind several ports: in
+    /// practice the same backend answers `KeyPoolStore` and
+    /// `TimeSeriesStore`, but the usecase depends on each port explicitly.
+    pub async fn admin_pool_key_usage<T: ocp_storage_contract::TimeSeriesStore>(
+        &self,
+        identity: &ConsoleIdentity,
+        key: &ocp_kernel_keypool::KeyId,
+        period: Period,
+        model: Option<String>,
+        timeseries: &T,
+    ) -> Result<crate::pool_key_usage::PoolKeyUsageView, ConsoleError> {
+        let request = crate::pool_key_usage::PoolKeyUsageRequest {
+            key: key.clone(),
+            period,
+            model,
+        };
+        crate::pool_key_usage::assemble(
+            self.storage(),
+            timeseries,
+            &*self.pool,
+            &*self.live_requests,
+            identity,
+            &request,
+            self.now_unix(),
+        )
+        .await
+    }
+
     /// Reads the live provider catalog for model choices in policy editors.
     ///
     /// `docs/specs/console/02-quota.md` admin rule 3: model ids offered in
@@ -540,6 +571,39 @@ where
             .model_catalog(credential)
             .await
             .map_err(|_| ConsoleError::Backend)
+    }
+}
+
+impl<S, U> ConsoleUseCases<S, U>
+where
+    S: AccountStore
+        + UsageStore
+        + QuotaStore
+        + KeyPoolStore
+        + ocp_storage_contract::TimeSeriesStore,
+    U: UpstreamClient,
+{
+    /// Builds the downstream-token usage detail view (`/tokens/{id}`).
+    ///
+    /// Ownership resolves inside the assembly: a token foreign to the
+    /// requester is `NotFound` before any usage read runs.
+    pub async fn token_usage(
+        &self,
+        identity: &ConsoleIdentity,
+        token: &DownstreamKeyId,
+        period: Period,
+        model_filter: Option<String>,
+    ) -> Result<crate::token_usage::TokenUsageView, ConsoleError> {
+        crate::token_usage::assemble(
+            self.storage(),
+            &*self.live_requests,
+            identity,
+            token,
+            period,
+            model_filter,
+            self.now_unix(),
+        )
+        .await
     }
 }
 

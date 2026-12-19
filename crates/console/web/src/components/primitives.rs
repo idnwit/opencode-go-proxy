@@ -117,7 +117,12 @@ pub(crate) fn StatCard(props: StatCardProps) -> View {
 #[derive(Props)]
 pub(crate) struct PeriodPillsProps {
     active: Period,
-    base: &'static str,
+    #[prop(setter(into))]
+    base: String,
+    /// Extra query text (without `&`) appended to every pill URL so sibling
+    /// filters survive a period change; empty appends nothing.
+    #[prop(default, setter(into))]
+    extra_query: String,
 }
 
 /// Period selector filter bar (`fe-filterbar` + `fe-seg` catalog component).
@@ -125,11 +130,16 @@ pub(crate) struct PeriodPillsProps {
 pub(crate) fn PeriodPills(props: PeriodPillsProps) -> View {
     let active = props.active;
     let base = props.base;
+    let extra = if props.extra_query.is_empty() {
+        String::new()
+    } else {
+        format!("&{}", props.extra_query)
+    };
     let mut buttons = Vec::new();
     for period in Period::all() {
         let label = period.as_str();
         let pressed = if period == active { "true" } else { "false" };
-        let url = format!("{base}?period={label}");
+        let url = format!("{base}?period={label}{extra}");
         let aria = format!("Filter period {label}");
         let text = label.to_owned();
         buttons.push(view! {

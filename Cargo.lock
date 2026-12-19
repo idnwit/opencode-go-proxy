@@ -1392,6 +1392,7 @@ dependencies = [
  "ocp-kernel-keypool",
  "ocp-kernel-metering",
  "ocp-kernel-quota",
+ "ocp-metrics-engine",
  "ocp-pipeline-core",
  "ocp-storage-contract",
  "ocp-storage-inmem",

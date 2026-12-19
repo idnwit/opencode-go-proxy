@@ -7,9 +7,14 @@ mod admin_tests;
 mod dashboard;
 #[cfg(test)]
 mod flow_tests;
+mod ladder_query;
 mod live_requests;
 mod period;
 mod pool;
+mod pool_key_math;
+mod pool_key_usage;
+#[cfg(test)]
+mod pool_key_usage_tests;
 mod pool_meters;
 #[cfg(test)]
 mod pool_tests;
@@ -20,6 +25,9 @@ mod requests;
 mod service;
 #[cfg(test)]
 mod tests;
+mod token_usage;
+#[cfg(test)]
+mod token_usage_tests;
 mod tokens;
 
 use std::fmt;
@@ -37,9 +45,11 @@ pub use period::Period;
 pub use pool::{
     AdminPoolView, MeterCache, NullPoolRuntime, PoolKeyRow, PoolRuntime, mask_upstream_key,
 };
+pub use pool_key_usage::{KeyModelRow, PoolKeyKpis, PoolKeyUsageView, SeriesChart};
 pub use quota_view::{DimensionProgress, build_usage_totals, compose_virtual_quota};
 pub use requests::{HistoryPage, RequestFilters, RequestRow};
 pub use service::{ClockSource, ConsoleUseCases, RandomnessSource};
+pub use token_usage::{TokenModelRow, TokenUsageView, TrafficSeries};
 pub use tokens::{TokenRow, mask_hash_suffix};
 
 /// A verified console session identity derived only from Clerk claims.
