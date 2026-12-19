@@ -4,7 +4,7 @@
 //! signatures against JWKS from `<fapi>/.well-known/jwks.json`; cache keys
 //! and refetch on unknown `kid`.
 
-use std::sync::Mutex;
+use parking_lot::RwLock;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -38,7 +38,7 @@ struct CacheState {
 pub struct JwksCache {
     frontend_api: String,
     http: reqwest::Client,
-    state: Mutex<CacheState>,
+    state: RwLock<CacheState>,
 }
 
 impl JwksCache {
@@ -47,7 +47,7 @@ impl JwksCache {
         Self {
             frontend_api,
             http,
-            state: Mutex::new(CacheState {
+            state: RwLock::new(CacheState {
                 keys: Vec::new(),
                 fetched_at: None,
             }),
@@ -61,9 +61,7 @@ impl JwksCache {
 
     /// Looks up one key by id, fetching or refetching as needed.
     ///
-    /// Refetch-on-unknown-kid implements key rotation without restart. A
-    /// poisoned lock fails closed to `None`: verification then fails rather
-    /// than trusting stale or partial key material.
+    /// Refetch-on-unknown-kid implements key rotation without restart.
     pub async fn key_for(&self, kid: &str) -> Option<Jwk> {
         if let Some(key) = self.lookup(kid) {
             return Some(key);
@@ -78,9 +76,7 @@ impl JwksCache {
     /// Returns whether the cache holds no keys or the cooldown elapsed since
     /// the last successful fetch.
     fn should_refetch(&self) -> bool {
-        let Ok(state) = self.state.lock() else {
-            return true;
-        };
+        let state = self.state.read();
         match state.fetched_at {
             None => true,
             Some(instant) => instant.elapsed() >= REFRESH_COOLDOWN,
@@ -88,8 +84,12 @@ impl JwksCache {
     }
 
     fn lookup(&self, kid: &str) -> Option<Jwk> {
-        let state = self.state.lock().ok()?;
-        state.keys.iter().find(|key| key.kid == kid).cloned()
+        self.state
+            .read()
+            .keys
+            .iter()
+            .find(|key| key.kid == kid)
+            .cloned()
     }
 
     /// Fetches the JWKS document and replaces the cached key set.
@@ -112,7 +112,7 @@ impl JwksCache {
         if valid.is_empty() {
             return Err(JwksError::Malformed);
         }
-        let mut state = self.state.lock().map_err(|_| JwksError::FetchFailed)?;
+        let mut state = self.state.write();
         state.keys = valid;
         state.fetched_at = Some(Instant::now());
         Ok(())

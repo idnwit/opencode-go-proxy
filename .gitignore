@@ -1,3 +1,5 @@
 /target
 .brickie/
 .dev.env
+.playwright-cli/
+.generated/

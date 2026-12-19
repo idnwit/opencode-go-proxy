@@ -1,6 +1,6 @@
 //! Typed design-system components shared by console pages.
 //!
-//! Names and markup contracts follow `.generated/console-design/DESIGN.md`.
+//! Names and markup contracts follow `docs/design/DESIGN.md`.
 //! Every template is a sycamore `view!` macro rendered through
 //! [`crate::ssr::render`]; no component injects dynamic data as raw HTML.
 

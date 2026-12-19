@@ -73,8 +73,8 @@ The normative graph, exports, links, and complexity budgets live in `brickie.tom
 
 ## Ownership and I/O boundaries
 
-1. `KeyPool` is a pure mutable state machine with one runtime owner. The v1 forwarder guards it with one mutex never held across await points, as documented in `crates/edge/forward/README.md`; bounded-channel message passing remains the planned upgrade.
-2. Storage traits are async ports, not permission to share mutable memory. The in-memory adapter is a single-owner handle behind one approved lock for the bootstrap path.
+1. `KeyPool` is a pure mutable state machine with one runtime owner. The forwarder guards it with one `std::sync::Mutex` used scope-locally: every guard acquires and releases inside a single synchronous function, never across an await point or I/O — the compliant use per `.rules/architecture.md` §Ownership.
+2. Storage traits are async ports, not permission to share mutable memory. The in-memory adapter uses one scope-local `RwLock`; every port method is trivially non-blocking, so no guard ever crosses an await point.
 3. Upstream streaming is represented as ordered byte chunks. Frame decoding and metering stay outside the provider adapter.
 4. Secret types redact `Debug`; plaintext downstream tokens, upstream keys, Clerk secrets, and session tokens never cross into logs or usage records. Upstream key material is stored in console-service SQLite and sent to the proxy only over `/proxy/pool/sync`; the console UI never renders it.
 5. SSR, htmx, Clerk, HTTP framework, TLS, clock, randomness, and process environment are details. None may appear in kernel or pipeline signatures.

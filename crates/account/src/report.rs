@@ -8,8 +8,8 @@
 //! storage. Aggregated usage rollups persist idempotently via
 //! `UsageStore::upsert_usage_rollups` keyed by `batch_id`.
 
+use parking_lot::Mutex;
 use std::collections::{HashSet, VecDeque};
-use std::sync::Mutex;
 
 use ocp_internal_api::{
     ProtocolWire, UsageRecordWire, UsageReportResponse, UsageRollupEntryWire, UsageRollupRequest,
@@ -31,49 +31,45 @@ const DEDUPE_CAPACITY: usize = 100_000;
 const DAY_SECS: u64 = 86_400;
 const MAX_LABEL_VALUE_LEN: usize = 128;
 
+/// Combined dedupe state behind one lock: the id set plus the FIFO order
+/// used for capacity eviction. One lock keeps the two halves consistent —
+/// check-and-insert must be atomic for idempotent ingestion.
+#[derive(Default)]
+struct DedupeState {
+    seen: HashSet<String>,
+    order: VecDeque<String>,
+}
+
 /// Bounded in-memory dedupe set for usage-record ids.
 ///
-/// Interior mutability is a `Mutex` held only for trivially non-blocking set
-/// operations, never across an await; same bootstrap-adapter exception as
-/// the in-memory storage backend.
+/// Interior mutability is a scope-local `Mutex` per `.rules/architecture.md`
+/// §Ownership: guards acquire and release inside single synchronous
+/// functions, never across an await point or I/O.
 pub struct ReportDedupe {
-    seen: Mutex<HashSet<String>>,
-    order: Mutex<VecDeque<String>>,
+    state: Mutex<DedupeState>,
 }
 
 impl ReportDedupe {
     /// Creates an empty dedupe window.
     pub fn new() -> Self {
         Self {
-            seen: Mutex::new(HashSet::new()),
-            order: Mutex::new(VecDeque::new()),
+            state: Mutex::new(DedupeState::default()),
         }
     }
 
     /// Returns whether `id` was already successfully ingested.
-    ///
-    /// A poisoned lock means a writer panicked mid-update; the conservative
-    /// answer is to treat the id as new — a duplicate append is recoverable,
-    /// a dropped record is silent data loss.
     fn contains(&self, id: &str) -> bool {
-        self.seen
-            .lock()
-            .map(|seen| seen.contains(id))
-            .unwrap_or(false)
+        self.state.lock().seen.contains(id)
     }
 
     /// Records one id after its append succeeded.
     fn insert(&self, id: &str) {
-        let Ok(mut seen) = self.seen.lock() else {
-            return;
-        };
-        seen.insert(id.to_owned());
-        if let Ok(mut order) = self.order.lock() {
-            order.push_back(id.to_owned());
-            while order.len() > DEDUPE_CAPACITY {
-                if let Some(evicted) = order.pop_front() {
-                    seen.remove(&evicted);
-                }
+        let mut state = self.state.lock();
+        state.seen.insert(id.to_owned());
+        state.order.push_back(id.to_owned());
+        while state.order.len() > DEDUPE_CAPACITY {
+            if let Some(evicted) = state.order.pop_front() {
+                state.seen.remove(&evicted);
             }
         }
     }

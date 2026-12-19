@@ -1323,6 +1323,7 @@ dependencies = [
  "ocp-storage-contract",
  "ocp-storage-inmem",
  "ocp-upstream-contract",
+ "parking_lot",
  "serde",
  "serde_json",
  "tokio",
@@ -1374,6 +1375,7 @@ dependencies = [
  "ocp-console-usecases",
  "ocp-kernel-accounts",
  "ocp-storage-contract",
+ "parking_lot",
  "reqwest",
  "serde",
  "serde_json",
@@ -1393,6 +1395,7 @@ dependencies = [
  "ocp-storage-contract",
  "ocp-storage-inmem",
  "ocp-upstream-contract",
+ "parking_lot",
  "tokio",
 ]
 
@@ -1444,6 +1447,7 @@ dependencies = [
  "ocp-storage-contract",
  "ocp-storage-inmem",
  "ocp-upstream-contract",
+ "parking_lot",
  "serde_json",
  "tokio",
  "tracing",
@@ -1493,6 +1497,7 @@ dependencies = [
  "ocp-kernel-keypool",
  "ocp-kernel-metering",
  "ocp-pipeline-core",
+ "parking_lot",
  "reqwest",
  "serde",
  "serde_json",
@@ -1572,6 +1577,7 @@ dependencies = [
  "ocp-kernel-timeseries",
  "ocp-pipeline-core",
  "ocp-storage-contract",
+ "parking_lot",
 ]
 
 [[package]]
@@ -1601,6 +1607,7 @@ name = "ocp-upstream-opencode-go"
 version = "0.2.0"
 dependencies = [
  "ocp-upstream-contract",
+ "parking_lot",
  "reqwest",
  "serde",
  "serde_json",

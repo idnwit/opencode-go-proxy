@@ -11,3 +11,4 @@ Architecture docs apply specs. They never redefine behavior contracts.
 | `04-three-service.md` | Superseded — retained as history |
 | `05-console-rendering.md` | Console rendering with sycamore SSR, htmx boundary, typed design-system components, escaping |
 | `06-timeseries-and-charts.md` | Generic time-series kernel, SQL/inmem port realization, and `uPlot` chart integration |
+| `lock-registry.md` | Normative exhaustive registry of every scope-local lock in production code |

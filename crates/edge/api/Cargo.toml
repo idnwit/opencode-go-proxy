@@ -7,3 +7,6 @@ edition.workspace = true
 [dependencies]
 ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
 serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true

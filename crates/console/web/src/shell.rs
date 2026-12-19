@@ -1,7 +1,7 @@
 //! The `L1 app-shell` layout: sidebar, navigation, document shell, and the
 //! global script.
 //!
-//! Markup copies `.generated/console-design/index.html`; sample data is
+//! Markup copies `docs/design/index.html`; sample data is
 //! replaced by real values. htmx loads from the CDN once in the shell.
 
 use sycamore::prelude::*;

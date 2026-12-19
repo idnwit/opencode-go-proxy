@@ -8,3 +8,6 @@ edition.workspace = true
 ocp-kernel-accounts = { path = "../../../crates/kernel/accounts" }
 ocp-kernel-keypool = { path = "../../../crates/kernel/keypool" }
 ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
+
+[lints]
+workspace = true

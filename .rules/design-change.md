@@ -22,6 +22,6 @@ Design means operator-facing or client-facing behavior: API shape, configuration
 
 ## Open design questions
 
-- TBD: Is downstream compatibility OpenAI-style, opencode-native, or custom?
-- TBD: Does the proxy support failover between providers in the first release?
-- TBD: Which provider capabilities form the first portable subset?
+- Resolved: downstream compatibility is pass-through of Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions (`docs/specs/core/01-downstream-api.md`).
+- Resolved: failover happens across upstream keys inside the single opencode-go provider, before the first response byte (`docs/specs/core/02-key-pool.md`); cross-provider failover is out of scope.
+- Resolved: the first portable subset is byte-for-byte pass-through with header injection; the upstream owns cross-protocol translation.

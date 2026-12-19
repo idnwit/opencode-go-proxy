@@ -19,7 +19,9 @@
 //!   part of the authoritative response.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use parking_lot::RwLock;
 
 use ocp_internal_api::{
     AuthoritativeKeyWire, DisableCauseWire, FailureClassWire, KeyMaterial, PoolSyncRequest,
@@ -39,103 +41,94 @@ struct AuthoritativeEntry {
 
 /// Last-known runtime pool state reported by the proxy, for console rendering.
 ///
-/// Interior mutability is a `Mutex` held only for trivially non-blocking map
-/// operations, never across an await; same bootstrap exception as the
-/// in-memory storage adapter. Cloning shares one registry so the sync writer
+/// Interior mutability uses scope-local `RwLock`s per
+/// `.rules/architecture.md` §Ownership: guards acquire and release inside
+/// single synchronous functions, never across an await point or I/O.
+/// Cloning shares one registry so the sync writer
 /// and pool inspector observe the same owner state.
 #[derive(Clone)]
 pub struct RuntimeRegistry {
-    statuses: Arc<Mutex<HashMap<String, RuntimeKeyStatusWire>>>,
-    latches: Arc<Mutex<HashSet<String>>>,
-    authoritative: Arc<Mutex<BTreeMap<String, AuthoritativeEntry>>>,
+    statuses: Arc<RwLock<HashMap<String, RuntimeKeyStatusWire>>>,
+    latches: Arc<RwLock<HashSet<String>>>,
+    authoritative: Arc<RwLock<BTreeMap<String, AuthoritativeEntry>>>,
 }
 
 impl RuntimeRegistry {
     /// Creates an empty runtime registry.
     pub fn new() -> Self {
         Self {
-            statuses: Arc::new(Mutex::new(HashMap::new())),
-            latches: Arc::new(Mutex::new(HashSet::new())),
-            authoritative: Arc::new(Mutex::new(BTreeMap::new())),
+            statuses: Arc::new(RwLock::new(HashMap::new())),
+            latches: Arc::new(RwLock::new(HashSet::new())),
+            authoritative: Arc::new(RwLock::new(BTreeMap::new())),
         }
     }
 
     /// Returns the last-known runtime status of one key, when reported.
     pub fn status(&self, key_id: &str) -> Option<RuntimeKeyStatusWire> {
-        self.statuses.lock().ok()?.get(key_id).cloned()
+        self.statuses.read().get(key_id).cloned()
     }
 
     /// Returns authoritative key ids, enablement, free-model eligibility, and persisted disable cause.
     pub(crate) fn authoritative_entries(&self) -> Vec<(String, bool, bool, Option<DisableReason>)> {
         self.authoritative
-            .lock()
-            .map(|keys| {
-                keys.iter()
-                    .map(|(id, entry)| {
-                        (
-                            id.clone(),
-                            entry.enabled,
-                            entry.free_models_enabled,
-                            entry.disable_cause,
-                        )
-                    })
-                    .collect()
+            .read()
+            .iter()
+            .map(|(id, entry)| {
+                (
+                    id.clone(),
+                    entry.enabled,
+                    entry.free_models_enabled,
+                    entry.disable_cause,
+                )
             })
-            .unwrap_or_default()
+            .collect()
     }
 
     /// Returns whether the invalid-credential latch is tracked for one key.
     pub(crate) fn is_latched(&self, key_id: &str) -> bool {
-        self.latches
-            .lock()
-            .map(|latches| latches.contains(key_id))
-            .unwrap_or(false)
+        self.latches.read().contains(key_id)
     }
 
     fn record_report(&self, report: &RuntimeKeyStatusWire) {
-        if let Ok(mut statuses) = self.statuses.lock() {
-            statuses.insert(report.key_id().to_owned(), report.clone());
-        }
+        self.statuses
+            .write()
+            .insert(report.key_id().to_owned(), report.clone());
     }
 
     fn clear_latch(&self, key_id: &str) {
-        if let Ok(mut latches) = self.latches.lock() {
-            latches.remove(key_id);
-        }
+        self.latches.write().remove(key_id);
     }
 
     /// Hydrates latches from stored causes: disabled invalid-credential keys
     /// re-arm the latch after restart; any other stored disable retires it.
     /// Enabled keys keep a tracked latch so recovery can signal the proxy.
     fn sync_causes(&self, stored: &[StoredUpstreamKey]) {
-        if let Ok(mut latches) = self.latches.lock() {
-            for key in stored {
-                if key.enabled() {
-                    continue;
-                }
-                let id = key.id().as_str().to_owned();
-                if key.disable_cause() == Some(DisableReason::InvalidCredential) {
-                    latches.insert(id);
-                } else {
-                    latches.remove(&id);
-                }
+        let mut latches = self.latches.write();
+        for key in stored {
+            if key.enabled() {
+                continue;
+            }
+            let id = key.id().as_str().to_owned();
+            if key.disable_cause() == Some(DisableReason::InvalidCredential) {
+                latches.insert(id);
+            } else {
+                latches.remove(&id);
             }
         }
     }
 
     fn record_authoritative(&self, stored: &[StoredUpstreamKey]) {
-        if let Ok(mut authoritative) = self.authoritative.lock() {
-            authoritative.clear();
-            for key in stored {
-                authoritative.insert(
-                    key.id().as_str().to_owned(),
-                    AuthoritativeEntry {
-                        enabled: key.enabled(),
-                        free_models_enabled: key.free_models_enabled(),
-                        disable_cause: key.disable_cause(),
-                    },
-                );
-            }
+        let mut authoritative = self.authoritative.write();
+        authoritative.clear();
+        for key in stored {
+            authoritative.insert(
+                key.id().as_str().to_owned(),
+                AuthoritativeEntry {
+                    enabled: key.enabled(),
+                    free_models_enabled: key.free_models_enabled(),
+                    disable_cause: key.disable_cause(),
+                },
+            );
         }
     }
 }

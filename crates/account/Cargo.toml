@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+parking_lot.workspace = true
 ocp-internal-api = { path = "../../crates/internal-api" }
 ocp-console-usecases = { path = "../../crates/console/usecases" }
 ocp-kernel-accounts = { path = "../../crates/kernel/accounts" }
@@ -25,3 +26,6 @@ tracing = "0.1"
 ocp-storage-inmem = { path = "../../crates/storage/inmem" }
 tokio = { version = "1.41", features = ["macros", "rt-multi-thread"] }
 tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

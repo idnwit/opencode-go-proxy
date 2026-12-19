@@ -9,7 +9,9 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+
+use parking_lot::RwLock;
 
 use ocp_edge_api::ProxyError;
 use ocp_storage_contract::KeyPoolStore;
@@ -62,7 +64,7 @@ where
 /// removed keys lose their material in the same round they leave the pool.
 #[derive(Clone, Default)]
 pub struct SharedKeyMaterial {
-    inner: Arc<Mutex<HashMap<String, String>>>,
+    inner: Arc<RwLock<HashMap<String, String>>>,
 }
 
 impl SharedKeyMaterial {
@@ -73,16 +75,12 @@ impl SharedKeyMaterial {
 
     /// Replaces the full material map from one authoritative sync round.
     pub fn replace_all(&self, material: HashMap<String, String>) {
-        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        *guard = material;
+        *self.inner.write() = material;
     }
 
     /// Returns a point-in-time copy of the material map.
     pub fn snapshot(&self) -> HashMap<String, String> {
-        self.inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.inner.read().clone()
     }
 }
 

@@ -25,3 +25,6 @@ tracing = "0.1"
 [dev-dependencies]
 ocp-storage-inmem = { path = "../../../crates/storage/inmem" }
 tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

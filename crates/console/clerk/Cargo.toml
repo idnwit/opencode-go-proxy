@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+parking_lot.workspace = true
 ocp-console-usecases = { path = "../../../crates/console/usecases" }
 ocp-kernel-accounts = { path = "../../../crates/kernel/accounts" }
 ocp-storage-contract = { path = "../../../crates/storage/contract" }
@@ -16,3 +17,6 @@ serde_json = "1.0.128"
 [dev-dependencies]
 axum = "0.8.1"
 tokio = { version = "1.41", features = ["macros", "rt-multi-thread", "net"] }
+
+[lints]
+workspace = true
