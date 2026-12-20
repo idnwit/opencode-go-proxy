@@ -15,6 +15,8 @@ pub const ENV_UPSTREAM_BASE_URL: &str = "OCP_UPSTREAM_BASE_URL";
 /// DeepSeek upstream base URL override; defaults to the production endpoint
 /// of `docs/specs/providers/02-deepseek.md`. Exists for test harnesses.
 pub const ENV_DEEPSEEK_BASE_URL: &str = "OCP_DEEPSEEK_BASE_URL";
+/// Local OpenAI-compatible upstream base URL override; defaults to loopback ninfer-rs.
+pub const ENV_LOCAL_OPENAI_BASE_URL: &str = "OCP_LOCAL_OPENAI_BASE_URL";
 /// Comma-separated opencode-go upstream key material.
 pub const ENV_UPSTREAM_KEYS: &str = "OCP_UPSTREAM_KEYS";
 /// Clerk publishable key encoding the frontend API host (`pk_test_...` / `pk_live_...`).

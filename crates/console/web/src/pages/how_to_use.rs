@@ -65,6 +65,8 @@ pub(crate) fn render(edge: &str, configured: bool) -> View {
                 p(class="fe-muted") {
                     "Every request sends it as a bearer credential: "
                     span(class="fe-inline-code") { (bearer_note) }
+                    ". Anthropic-native clients may send the same token in "
+                    span(class="fe-inline-code") { "x-api-key" }
                     ". Usage counts toward your personal quota. One token per harness keeps "
                     "the requests ledger readable; revoke a token the moment a machine is retired."
                 }

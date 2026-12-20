@@ -10,7 +10,7 @@ Abstract: Every inference response is metered by parsing token and cost data out
 | Protocol | Non-streaming | Streaming |
 |---|---|---|
 | Chat Completions | `usage` object | final usage chunk, requires `stream_options.include_usage` upstream |
-| Responses | `usage` object | `response.completed` event |
+| Responses | `usage` object | terminal `response.completed` or `response.incomplete` event |
 | Messages | `usage` object | `message_delta` event carrying final usage |
 
 1. Cost data source is provider-declared capability (`08-provider-routing.md`): `upstream-reported` providers carry cost in the response (opencode-go uses the `usage.opencode` extension: `cost`, `billing_source`, `allowance`, `list_cost`, `tokens`); `price-list` providers report tokens only and cost is computed per rule 4 of Cost normalization.

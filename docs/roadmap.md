@@ -31,3 +31,7 @@ Phase A verified on the parallel dev2 deployment (2026-12): per-partition routin
 | RM-B4 | First translation-using provider adapter + per-provider corpus tests | `specs/core/08-provider-routing.md` §Provider capabilities |
 
 1. Phase B starts only when a concrete provider need exists (a key type that does not natively serve all three downstream protocols).
+
+### Amendments after local-openai implementation review
+
+- The concrete ninfer-rs need arrived before the generalized IR sub-project. `local-openai` therefore lands the Chat Completions-centric slice of RM-B3/RM-B4 first: provider-contained request conversion and streaming state machines, proven by mock and remote-composition e2e tests. RM-B1/RM-B2 remain open and become mandatory before a second provider-native target or a non-Chat source/target pair is added.

@@ -1,4 +1,4 @@
-exports = ["core", "frames", "transforms"]
+exports = ["core", "frames", "transforms", "translate"]
 [[brick]]
 name = "core"
 members = ["path:core/"]
@@ -17,3 +17,20 @@ name = "transforms"
 members = ["path:transforms/"]
 tags = ["engine"]
 desc = "Pure ingress rewrite and egress metering transforms"
+
+[[brick]]
+name = "translate"
+members = ["path:translate/"]
+tags = ["engine"]
+desc = "Sans-I/O Responses and Anthropic translation onto Chat Completions"
+
+[[rule]]
+from = "translate"
+to = "frames"
+reason = "Streaming translation is a consumer of the canonical SSE frame splitter"
+
+[[link]]
+from = "translate"
+to = "frames"
+kinds = ["uses"]
+reason = "Streaming translation reuses the tolerant SSE frame splitter"

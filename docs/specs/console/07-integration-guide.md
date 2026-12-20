@@ -11,7 +11,7 @@ Abstract: Members need copy-pasteable instructions for pointing coding agents at
 2. The page is static instructional content: no htmx actions, no member data beyond the edge base URL interpolation.
 3. Content covers, at minimum:
    - token creation pointing at `/tokens` (member tokens are `ocp_` downstream keys per `03-member-tokens.md`),
-   - the authentication shape `Authorization: Bearer <token>`,
+   - the authentication shape `Authorization: Bearer <token>`, with `x-api-key: <token>` as the Anthropic-SDK alternative,
    - per-harness configuration for the harnesses named in `../core/01-downstream-api.md`: Claude Code, Codex, and generic OpenAI-compatible tooling,
    - the exact downstream paths the edge serves,
    - session stickiness via `x-opencode-session`, including that the proxy synthesizes one when absent,

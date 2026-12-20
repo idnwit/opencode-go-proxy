@@ -245,6 +245,41 @@ async fn missing_token_yields_401_without_service() {
 }
 
 #[tokio::test]
+async fn anthropic_x_api_key_authenticates_and_never_crosses_upstream() {
+    let storage = seeded_storage(Some(1_000)).await;
+    let upstream = FakeUpstream {
+        chunks: vec![],
+        gate: None,
+        dropped: Arc::new(Mutex::new(false)),
+        seen_headers: Arc::new(Mutex::new(Vec::new())),
+    };
+    let seen_headers = Arc::clone(&upstream.seen_headers);
+    let fwd = Arc::new(service(upstream, Arc::clone(&storage)));
+    let url = spawn_server(inference_router(fwd)).await;
+    let response = client()
+        .post(format!("{url}/anthropic/v1/messages?beta=true"))
+        .header("x-api-key", TOKEN)
+        .body(chat_body())
+        .send()
+        .await
+        .expect("response");
+    assert_eq!(response.status(), 200, "x-api-key authenticates");
+    let names = seen_headers.lock().expect("headers").concat();
+    assert!(!names.iter().any(|name| name == "x-api-key"));
+    assert!(!names.iter().any(|name| name == "authorization"));
+
+    let both = client()
+        .post(format!("{url}/anthropic/v1/messages"))
+        .header("authorization", "Bearer ocp_invalidinvalidinvalidinvalid")
+        .header("x-api-key", TOKEN)
+        .body(chat_body())
+        .send()
+        .await
+        .expect("response");
+    assert_eq!(both.status(), 401, "bearer wins when both exist");
+}
+
+#[tokio::test]
 async fn quota_exhaustion_yields_429_envelope() {
     let storage = seeded_storage(Some(0)).await;
     let upstream = FakeUpstream {

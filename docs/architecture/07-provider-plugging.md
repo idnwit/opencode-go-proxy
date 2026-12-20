@@ -49,7 +49,7 @@ egress:  [protocol decode?] → [usage extraction] → [cost completion?]
 ## Transform contract extension (enables translation)
 
 1. `Transform` gains an end-of-stream signal: `flush(&mut self, context) -> Vec<Action>`, invoked when the frame stream ends. Stateful translators need it to emit terminal frames; existing stateless transforms return empty.
-2. Translation transforms are a separate crate `crates/pipeline/translate/` (Phase B): canonical intermediate representation of messages and stream events, plus per-protocol decode and encode stages. A provider composes `decode(source) → encode(target)` inside its chains when the client protocol is outside its native set.
+2. Translation machinery is a separate crate `crates/pipeline/translate/` (Phase B). The target end-state is a canonical intermediate representation of messages and stream events plus per-protocol decode and encode stages. The first implementation is deliberately narrower because only one provider-native target exists: Chat Completions-centric request converters and streaming state machines composed inside the provider adapter. Generalizing them into the canonical IR is required before adding a second provider-native target.
 3. Request-side translation buffers the whole request body before re-serializing — bounded by an explicit byte cap, since request bodies are non-streaming and finite. Response-side translation is event-by-event stateful and never buffers a whole stream; non-streaming translated responses buffer with the same explicit cap.
 4. Translation stages replace frames wholesale: the passthrough invariant applies to pass-through exchanges only, per `../specs/core/08-provider-routing.md` — the corpus test runs per provider with translation disabled.
 
@@ -93,7 +93,7 @@ sequenceDiagram
 
 ## Mock provider servers
 
-Every provider adapter has a sibling mock crate under `crates/upstream/mocks/<provider>/`: an axum server whose wire shapes mirror the provider spec — event sequences, usage objects, catalog and meter/balance endpoints — with per-key behavior scripting keyed on the exact bearer credential, a request capture log for boundary assertions, and a control surface for availability lifecycles. One implementation serves two consumers, so the shapes can never drift apart:
+Every provider adapter has a sibling mock crate under `crates/upstream/mocks/<provider>/`: an axum server whose wire shapes mirror the provider spec — event sequences, usage objects, catalog and meter/balance endpoints — with per-key behavior scripting keyed on the exact credential when the provider has one — unauthenticated providers use their honest wire identity, or a global behavior control when no request identity exists — plus a request capture log for boundary assertions and a control surface for availability lifecycles. One implementation serves two consumers, so the shapes can never drift apart:
 
 1. In-process end-to-end tests spawn it on an ephemeral loopback port and drive the full remote proxy composition against it (see `crates/app/tests/e2e_deepseek.rs`); no docker or network beyond loopback is needed.
 2. A thin binary target (`cargo run -p ocp-mock-<provider>`) binds a fixed port for containerized dev deployments, replacing hand-written scratch mocks.
