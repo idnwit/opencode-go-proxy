@@ -221,7 +221,7 @@ fn chat_chunk(model: &str, delta: &str, finish: bool, usage: Option<&str>) -> St
     let finish_reason = if finish { r#""stop""# } else { "null" };
     let usage = usage.unwrap_or("null");
     format!(
-        r#"{{"id":"chatcmpl-mock01","object":"chat.completion.chunk","created":1766000000,"model":"{model}","choices":[{{"index":0,"delta":{{{delta}}},"finish_reason":{finish_reason}}}],"usage":{usage}}}"#
+        r#"{{"id":"chatcmpl-mock01","object":"chat.completion.chunk","created":1766000000,"model":"{model}","system_fingerprint":"73542ed2c8053d571c85d712aa4ac397","choices":[{{"index":0,"delta":{{{delta}}},"finish_reason":{finish_reason}}}],"usage":{usage}}}"#
     )
 }
 
@@ -253,7 +253,7 @@ async fn chat_completions(
         sse(chat_completions_sse(&model))
     } else {
         json(format!(
-            r#"{{"id":"chatcmpl-mock01","object":"chat.completion","created":1766000000,"model":"{model}","choices":[{{"index":0,"message":{{"role":"assistant","content":"hello"}},"finish_reason":"stop"}}],"usage":{}}}"#,
+            r#"{{"id":"chatcmpl-mock01","object":"chat.completion","created":1766000000,"model":"{model}","system_fingerprint":"73542ed2c8053d571c85d712aa4ac397","choices":[{{"index":0,"message":{{"role":"assistant","content":"hello"}},"finish_reason":"stop"}}],"usage":{}}}"#,
             chat_usage()
         ))
     }
@@ -299,7 +299,7 @@ async fn openai_responses(
 
 fn anthropic_usage() -> String {
     format!(
-        r#"{{"input_tokens":{CACHE_MISS_TOKENS},"output_tokens":{OUTPUT_TOKENS},"cache_read_input_tokens":{CACHE_HIT_TOKENS},"cache_creation_input_tokens":0}}"#
+        r#"{{"input_tokens":{CACHE_MISS_TOKENS},"output_tokens":{OUTPUT_TOKENS},"cache_read_input_tokens":{CACHE_HIT_TOKENS},"cache_creation_input_tokens":0,"service_tier":"standard","output_tokens_details":{{"thinking_tokens":{REASONING_TOKENS}}}}}"#
     )
 }
 
