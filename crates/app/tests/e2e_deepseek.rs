@@ -13,8 +13,7 @@ use axum::routing::{Router, post};
 use axum::{Json, body::Bytes};
 use ocp_app::{ProxyBinConfig, build_proxy};
 use ocp_internal_api::{
-    AuthoritativeKeyWire, KeyMaterial, PoolSyncRequest, PoolSyncResponse, QuotaVerdict,
-    ValidateResponse,
+    AuthoritativeKeyWire, KeyMaterial, PoolSyncResponse, QuotaVerdict, ValidateResponse,
 };
 use ocp_mock_deepseek::{CACHE_HIT_TOKENS, CACHE_MISS_TOKENS, MockDeepseek, OUTPUT_TOKENS};
 
@@ -36,6 +35,7 @@ const EXPECTED_COST_MICRO_USD: u64 = 47;
 struct FakeAccount {
     authoritative: Arc<Mutex<Vec<AuthoritativeKeyWire>>>,
     report_records: Arc<Mutex<Vec<serde_json::Value>>>,
+    sync_requests: Arc<Mutex<Vec<serde_json::Value>>>,
 }
 
 impl FakeAccount {
@@ -43,6 +43,7 @@ impl FakeAccount {
         Self {
             authoritative: Arc::new(Mutex::new(vec![key])),
             report_records: Arc::new(Mutex::new(Vec::new())),
+            sync_requests: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -103,11 +104,13 @@ async fn report(
 async fn sync(
     State(state): State<FakeAccount>,
     headers: HeaderMap,
-    Json(_request): Json<PoolSyncRequest>,
+    body: Bytes,
 ) -> impl IntoResponse {
     if !authorized(&headers) {
         return axum::http::StatusCode::UNAUTHORIZED.into_response();
     }
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    state.sync_requests.lock().expect("syncs").push(json);
     let keys = state.authoritative.lock().expect("authoritative").clone();
     Json(PoolSyncResponse::new(keys)).into_response()
 }
@@ -388,4 +391,57 @@ async fn deepseek_catalog_entries_are_namespaced() {
         ids.iter().all(|id| id.starts_with("deepseek/")),
         "case=no bare ids leak from the non-default provider got={ids:?}"
     );
+}
+
+#[tokio::test]
+async fn deepseek_priced_models_ride_pool_sync() {
+    let rig = boot().await;
+    // The meter poll round inside the proxy fetches the mock catalog and
+    // parses it with the key's merged price list; sync requests then carry
+    // the entries. Poll intervals in the test composition are short, so the
+    // entries appear within a few rounds.
+    let found = eventually(|| {
+        let account = rig.account.clone();
+        async move {
+            let syncs = account.sync_requests.lock().expect("syncs");
+            syncs.iter().any(|sync| {
+                sync["keys"].as_array().is_some_and(|keys| {
+                    keys.iter().any(|key| {
+                        key["models"].as_array().is_some_and(|models| {
+                            models.iter().any(|m| m["id"] == "deepseek-flash")
+                        })
+                    })
+                })
+            })
+        }
+    })
+    .await;
+    assert!(found, "case=priced models reach pool sync");
+
+    let syncs = rig.account.sync_requests.lock().expect("syncs");
+    let sync = syncs
+        .iter()
+        .rev()
+        .find(|sync| {
+            sync["keys"].as_array().is_some_and(|keys| {
+                keys.iter()
+                    .any(|key| key["models"].as_array().is_some_and(|m| !m.is_empty()))
+            })
+        })
+        .expect("a sync carrying models");
+    let models = &sync["keys"][0]["models"];
+    let flash = models
+        .as_array()
+        .expect("array")
+        .iter()
+        .find(|m| m["id"] == "deepseek-flash")
+        .expect("flash entry");
+    // The key's overrides apply flat rates: input peak equals the override,
+    // never the published rate.
+    assert_eq!(
+        flash["input"]["peak"], RATE_MISS,
+        "case=override replaces published"
+    );
+    assert_eq!(flash["cache_read"]["peak"], RATE_HIT);
+    assert_eq!(flash["output"]["peak"], RATE_OUTPUT);
 }

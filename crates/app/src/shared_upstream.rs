@@ -104,6 +104,20 @@ impl UpstreamExchange for SharedExchange {
 }
 
 impl UpstreamClient for SharedUpstream {
+    fn priced_models(
+        &self,
+        credential: &UpstreamCredential,
+        catalog_bytes: &[u8],
+    ) -> Vec<ocp_upstream_contract::PricedModel> {
+        match self.client_for(credential) {
+            Ok(ProviderClient::OpenCodeGo(client)) => {
+                client.priced_models(credential, catalog_bytes)
+            }
+            Ok(ProviderClient::DeepSeek(client)) => client.priced_models(credential, catalog_bytes),
+            Err(_) => Vec::new(),
+        }
+    }
+
     type Exchange = SharedExchange;
 
     async fn open_exchange(

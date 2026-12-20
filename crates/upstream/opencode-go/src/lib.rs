@@ -1,6 +1,6 @@
 #![doc = include_str!("../README.md")]
 
-mod catalog;
+pub mod catalog;
 mod error;
 mod exchange;
 mod time;
@@ -231,6 +231,14 @@ impl UpstreamClient for OpenCodeGoClient {
             return Err(UpstreamError::MalformedResponse);
         }
         Ok(ModelCatalog::from_bytes(bytes))
+    }
+
+    fn priced_models(
+        &self,
+        _credential: &UpstreamCredential,
+        catalog_bytes: &[u8],
+    ) -> Vec<ocp_upstream_contract::PricedModel> {
+        catalog::parse_priced_models(catalog_bytes)
     }
 
     async fn usage(&self, credential: &UpstreamCredential) -> Result<UpstreamUsage, UpstreamError> {

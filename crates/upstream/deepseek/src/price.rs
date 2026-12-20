@@ -94,7 +94,7 @@ impl PriceList {
     }
 
     /// Returns the price entry for one model, when configured.
-    fn price_for(&self, model: &str) -> Option<&ModelPrice> {
+    pub(crate) fn price_for(&self, model: &str) -> Option<&ModelPrice> {
         self.models.get(model)
     }
 

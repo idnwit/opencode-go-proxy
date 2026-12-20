@@ -86,6 +86,10 @@ Downstream paths never match upstream paths one-to-one, so the provider ingress 
 
 DeepSeek follows the OpenAI error envelope. Rate limiting is per-user concurrency isolation rather than hard request caps; over-concurrency and balance exhaustion surface as standard `429`/`402`-class failures the proxy treats as ordinary upstream errors. `TBD:` confirm exact status codes for balance exhaustion on first live integration.
 
+## Published price list
+
+For the priced-model display of `../core/08-provider-routing.md` the adapter hardcodes the published rates (USD per million tokens) and merges per-key configured overrides on top. Published at fetch time (api-docs.deepseek.com, 2026-12-20), peak/off-peak per million tokens: `deepseek-flash` hit 0.006/0.003, miss 0.30/0.15, output 1.20/0.60; `deepseek-v4-pro` hit 0.044/0.022, miss 1.32/0.66, output 3.96/1.98. They are display data, never metering input; cost completion reads only the key's configured price list.
+
 ## Configuration
 
 Per-key config schema (`docs/specs/core/08-provider-routing.md` config rule): the provider accepts an optional base URL override (default `https://api.deepseek.com`) and the price list used for cost computation — per-model exact-decimal dollar prices per million tokens for `input_cache_hit`, `input_cache_miss`, and `output`, each as a peak/off-peak pair. Prices default to the published rate card of fetch time and operators override them without a proxy upgrade.

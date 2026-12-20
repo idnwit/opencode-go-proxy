@@ -122,6 +122,9 @@ pub struct PoolKeyUsageView {
     pub quota_windows: Vec<(String, f64)>,
     /// Newest live requests routed through this key.
     pub recent: Vec<RequestRow>,
+    /// Priced-model catalog entries reported for this key: display data of
+    /// `docs/specs/core/08-provider-routing.md`, empty when unreported.
+    pub priced_models: Vec<ocp_upstream_contract::PricedModel>,
 }
 
 /// Subject and scan parameters of one pool-key usage assembly.
@@ -460,5 +463,6 @@ where
         ttft,
         quota_windows,
         recent,
+        priced_models: pool.priced_models(key),
     })
 }

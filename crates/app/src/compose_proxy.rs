@@ -234,28 +234,43 @@ pub async fn build_proxy(config: &ProxyBinConfig) -> Result<ProxyServices, AppEr
     })
 }
 
+/// Constructs the boot opencode-go upstream handle. Per-key clients replace
+/// it at the first pool sync; this only seeds the partition shape.
+fn boot_opencode_upstream(config: &ProxyBinConfig) -> Result<SharedUpstream, AppError> {
+    let upstream_config = ocp_upstream_opencode_go::OpenCodeGoConfig::new(
+        config.upstream_base_url.clone(),
+        config.user_agent.clone(),
+    )
+    .map_err(|_| AppError::Config("invalid upstream configuration"))?;
+    Ok(SharedUpstream::from_opencode_go(
+        OpenCodeGoClient::new(upstream_config)
+            .map_err(|_| AppError::Adapter("opencode-go client construction failed"))?,
+    ))
+}
+
+/// Constructs the boot DeepSeek upstream handle on the published rate card;
+/// per-key merged price lists replace it at the first pool sync.
+fn boot_deepseek_upstream(config: &ProxyBinConfig) -> Result<SharedUpstream, AppError> {
+    let deepseek_config =
+        DeepSeekConfig::new(config.deepseek_base_url.clone(), config.user_agent.clone())
+            .map_err(|_| AppError::Config("invalid deepseek configuration"))?;
+    Ok(SharedUpstream::from_deepseek(
+        DeepSeekClient::new(
+            deepseek_config,
+            ocp_upstream_deepseek::PriceList::published(),
+        )
+        .map_err(|_| AppError::Adapter("deepseek client construction failed"))?,
+    ))
+}
+
 fn build_forwarders(
     config: &ProxyBinConfig,
     client: &ocp_internal_client::InternalClient,
     material: &SharedKeyMaterial,
     rollup_accumulator: &Arc<ocp_internal_client::UsageRollupAccumulator>,
 ) -> Result<Vec<(String, Arc<ProductionForwarder>)>, AppError> {
-    let upstream_config = ocp_upstream_opencode_go::OpenCodeGoConfig::new(
-        config.upstream_base_url.clone(),
-        config.user_agent.clone(),
-    )
-    .map_err(|_| AppError::Config("invalid upstream configuration"))?;
-    let upstream = SharedUpstream::from_opencode_go(
-        OpenCodeGoClient::new(upstream_config)
-            .map_err(|_| AppError::Adapter("opencode-go client construction failed"))?,
-    );
-    let deepseek_config =
-        DeepSeekConfig::new(config.deepseek_base_url.clone(), config.user_agent.clone())
-            .map_err(|_| AppError::Config("invalid deepseek configuration"))?;
-    let deepseek_upstream = SharedUpstream::from_deepseek(
-        DeepSeekClient::new(deepseek_config)
-            .map_err(|_| AppError::Adapter("deepseek client construction failed"))?,
-    );
+    let upstream = boot_opencode_upstream(config)?;
+    let deepseek_upstream = boot_deepseek_upstream(config)?;
     // docs/architecture/07-provider-plugging.md: one forwarder per provider
     // partition, each with its own pool, usage extension, and upstream
     // client; the router owns only model-prefix dispatch.

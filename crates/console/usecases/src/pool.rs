@@ -46,6 +46,15 @@ pub trait PoolRuntime: Send + Sync {
     fn add_key(&self, key: &KeyId) -> Result<(), KeyPoolError>;
     /// Removes one key from the live pool.
     fn remove_key(&self, key: &KeyId) -> Result<(), KeyPoolError>;
+    /// Returns the latest priced-model catalog entries reported for one
+    /// key: display data for the key detail screen
+    /// (`docs/specs/core/08-provider-routing.md` priced-model catalog). The
+    /// default is empty — a runtime without catalog reporting displays
+    /// nothing rather than inventing data.
+    fn priced_models(&self, _key: &KeyId) -> Vec<ocp_upstream_contract::PricedModel> {
+        Vec::new()
+    }
+
     /// Pushes one polled meter snapshot into the live pool so selection
     /// skips rate-limited keys (`docs/specs/core/02-key-pool.md` quota
     /// awareness rule 2).

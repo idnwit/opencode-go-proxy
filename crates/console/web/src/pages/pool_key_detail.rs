@@ -199,6 +199,86 @@ fn traffic_panel(view: &PoolKeyUsageView) -> View {
     }
 }
 
+/// Catalog panel: the key's supported models with provider pricing
+/// (`docs/specs/core/08-provider-routing.md` priced-model catalog). Rates
+/// render as exact decimal lexemes per million tokens; split rates show
+/// peak with the off-peak rate parenthesized, never summed or averaged.
+fn models_panel(view: &PoolKeyUsageView) -> View {
+    let rate = |rate: Option<&ocp_upstream_contract::PriceRate>| -> String {
+        match rate {
+            Some(rate) => match rate.offpeak() {
+                Some(offpeak) => format!("${} peak · ${} off-peak", rate.peak(), offpeak),
+                None => format!("${}", rate.peak()),
+            },
+            None => "—".to_owned(),
+        }
+    };
+    let mut rows = Vec::with_capacity(view.priced_models.len());
+    for model in &view.priced_models {
+        let pricing = model.pricing();
+        let input = rate(pricing.and_then(|p| p.input.as_ref()));
+        let cache_read = rate(pricing.and_then(|p| p.cache_read.as_ref()));
+        let output = rate(pricing.and_then(|p| p.output.as_ref()));
+        let id = model.id().to_owned();
+        let name = model
+            .name()
+            .map(|name| format!(" {name}"))
+            .unwrap_or_default();
+        rows.push((id, name, input, cache_read, output));
+    }
+    let rows: Vec<View> = rows
+        .into_iter()
+        .map(|(id, name, input, cache_read, output)| {
+            view! {
+                tr {
+                    td {
+                        strong { (id) }
+                        span(class="fe-help") { (name) }
+                    }
+                    td(class="num") { (input) }
+                    td(class="num") { (cache_read) }
+                    td(class="num") { (output) }
+                }
+            }
+        })
+        .collect();
+    let empty_rows = rows.is_empty();
+    let rows = View::from(rows);
+    let body = if empty_rows {
+        let empty = view! {
+            EmptyState(message="No catalog entries reported for this key yet — they appear after the first successful catalog poll.")
+        };
+        view! {
+            tr {
+                td(class="fe-table__empty", colspan="4") { (empty) }
+            }
+        }
+    } else {
+        rows
+    };
+    view! {
+        section(class="fe-panel") {
+            div(class="fe-panel__head") {
+                h2(class="fe-panel__title") { "Supported models" }
+                span(class="fe-panel__meta") { "USD per million tokens · provider catalog" }
+            }
+            div(class="fe-panel__body fe-panel__body--flush") {
+                div(class="fe-table-wrap") {
+                    table(class="fe-table") {
+                        thead { tr {
+                            th { "Model" }
+                            th(class="num") { "Input" }
+                            th(class="num") { "Cache read" }
+                            th(class="num") { "Output" }
+                        } }
+                        tbody { (body) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn breakdown_panel(view: &PoolKeyUsageView) -> View {
     let mut rows = Vec::with_capacity(view.model_rows.len());
     for row in &view.model_rows {
@@ -426,6 +506,7 @@ pub(crate) fn render(view: &PoolKeyUsageView) -> View {
     let errors = errors_panel(view);
     let ttft = ttft_panel(view);
     let quota = quota_panel(view);
+    let models = models_panel(view);
     let lifecycle = lifecycle_panel(view);
     let recent = recent_panel(view);
     let content = view! {
@@ -440,6 +521,7 @@ pub(crate) fn render(view: &PoolKeyUsageView) -> View {
             (ttft)
         }
         (quota)
+        (models)
         (lifecycle)
         (recent)
         div(id="request-drawer") {}
