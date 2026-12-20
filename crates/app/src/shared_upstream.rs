@@ -18,11 +18,13 @@ use ocp_upstream_contract::{
     UpstreamRequest, UpstreamResponseHead, UpstreamUsage,
 };
 use ocp_upstream_deepseek::{DeepSeekClient, DeepSeekExchange};
+use ocp_upstream_local_openai::{LocalOpenAiClient, LocalOpenAiExchange};
 use ocp_upstream_opencode_go::{OpenCodeGoClient, OpenCodeGoExchange};
 
 /// The registered provider ids of `docs/specs/core/08-provider-routing.md`.
 pub(crate) const PROVIDER_OPENCODE_GO: &str = "opencode-go";
 pub(crate) const PROVIDER_DEEPSEEK: &str = "deepseek";
+pub(crate) const PROVIDER_LOCAL_OPENAI: &str = "local-openai";
 
 /// Cloneable upstream handle dispatching to one registered provider client.
 #[derive(Clone)]
@@ -31,6 +33,8 @@ enum ProviderClient {
     OpenCodeGo(Arc<OpenCodeGoClient>),
     /// The DeepSeek pay-as-you-go upstream.
     DeepSeek(Arc<DeepSeekClient>),
+    /// A local OpenAI-compatible upstream.
+    LocalOpenAi(Arc<LocalOpenAiClient>),
 }
 
 #[derive(Clone)]
@@ -77,6 +81,14 @@ impl SharedUpstream {
             clients: Arc::default(),
         }
     }
+
+    /// Creates a shared upstream handle from the local-openai client.
+    pub(crate) fn from_local_openai(client: LocalOpenAiClient) -> Self {
+        Self {
+            inner: ProviderClient::LocalOpenAi(Arc::new(client)),
+            clients: Arc::default(),
+        }
+    }
 }
 
 /// The live exchange of one registered provider, dispatched by variant.
@@ -85,6 +97,8 @@ pub enum SharedExchange {
     OpenCodeGo(OpenCodeGoExchange),
     /// A DeepSeek exchange.
     DeepSeek(DeepSeekExchange),
+    /// A local-openai exchange.
+    LocalOpenAi(LocalOpenAiExchange),
 }
 
 impl UpstreamExchange for SharedExchange {
@@ -92,6 +106,7 @@ impl UpstreamExchange for SharedExchange {
         match self {
             Self::OpenCodeGo(exchange) => exchange.next_chunk().await,
             Self::DeepSeek(exchange) => exchange.next_chunk().await,
+            Self::LocalOpenAi(exchange) => exchange.next_chunk().await,
         }
     }
 
@@ -99,6 +114,7 @@ impl UpstreamExchange for SharedExchange {
         match self {
             Self::OpenCodeGo(exchange) => exchange.cancel().await,
             Self::DeepSeek(exchange) => exchange.cancel().await,
+            Self::LocalOpenAi(exchange) => exchange.cancel().await,
         }
     }
 }
@@ -114,6 +130,9 @@ impl UpstreamClient for SharedUpstream {
                 client.priced_models(credential, catalog_bytes)
             }
             Ok(ProviderClient::DeepSeek(client)) => client.priced_models(credential, catalog_bytes),
+            Ok(ProviderClient::LocalOpenAi(client)) => {
+                client.priced_models(credential, catalog_bytes)
+            }
             Err(_) => Vec::new(),
         }
     }
@@ -134,6 +153,10 @@ impl UpstreamClient for SharedUpstream {
                 let (head, exchange) = client.open_exchange(request, credential).await?;
                 Ok((head, SharedExchange::DeepSeek(exchange)))
             }
+            ProviderClient::LocalOpenAi(client) => {
+                let (head, exchange) = client.open_exchange(request, credential).await?;
+                Ok((head, SharedExchange::LocalOpenAi(exchange)))
+            }
         }
     }
 
@@ -144,6 +167,7 @@ impl UpstreamClient for SharedUpstream {
         match self.client_for(credential)? {
             ProviderClient::OpenCodeGo(client) => client.model_catalog(credential).await,
             ProviderClient::DeepSeek(client) => client.model_catalog(credential).await,
+            ProviderClient::LocalOpenAi(client) => client.model_catalog(credential).await,
         }
     }
 
@@ -151,6 +175,7 @@ impl UpstreamClient for SharedUpstream {
         match self.client_for(credential)? {
             ProviderClient::OpenCodeGo(client) => client.usage(credential).await,
             ProviderClient::DeepSeek(client) => client.usage(credential).await,
+            ProviderClient::LocalOpenAi(client) => client.usage(credential).await,
         }
     }
 
@@ -161,6 +186,7 @@ impl UpstreamClient for SharedUpstream {
         match self.client_for(credential)? {
             ProviderClient::OpenCodeGo(client) => client.free_models(credential).await,
             ProviderClient::DeepSeek(client) => client.free_models(credential).await,
+            ProviderClient::LocalOpenAi(client) => client.free_models(credential).await,
         }
     }
 }

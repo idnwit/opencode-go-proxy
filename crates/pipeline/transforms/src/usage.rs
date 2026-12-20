@@ -98,7 +98,9 @@ pub(crate) fn extract_from_event(
             let usage = data.get("usage")?;
             build(protocol, model_of(&data), request_model, usage, extension)
         }
-        ProtocolFamily::OpenAiResponses if is_type("response.completed") => {
+        ProtocolFamily::OpenAiResponses
+            if is_type("response.completed") || is_type("response.incomplete") =>
+        {
             let response = data.get("response")?;
             let usage = response.get("usage")?;
             build(

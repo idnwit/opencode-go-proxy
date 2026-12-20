@@ -35,6 +35,7 @@ fn stripped_downstream(name: &str, nominated: &[String]) -> bool {
     ocp_edge_api::hop::is_stripped(&lower, nominated)
         || TRANSPORT_MANAGED.contains(&lower.as_str())
         || lower == "authorization"
+        || lower == "x-api-key"
         || lower == "x-opencode-session"
 }
 
@@ -91,7 +92,7 @@ where
             "unknown inference path",
         ));
     };
-    let Some(credential) = bearer(&headers) else {
+    let Some(credential) = downstream_credential(&headers) else {
         return proxy_error_response(ProxyError::new(
             ErrorCode::UnauthenticatedError,
             "missing or unknown downstream key",
@@ -123,8 +124,13 @@ where
     }
 }
 
-/// Extracts the bearer token without validating it; validation is the
-/// service's authentication stage.
+/// Extracts the downstream credential without validating it; validation is
+/// the service's authentication stage. Bearer is canonical; `x-api-key` is
+/// the Anthropic SDK alternative and loses when both are present.
+fn downstream_credential(headers: &HeaderMap) -> Option<String> {
+    bearer(headers).or_else(|| header_value(headers, "x-api-key"))
+}
+
 fn bearer(headers: &HeaderMap) -> Option<String> {
     let value = headers.get("authorization")?.to_str().ok()?;
     value
@@ -224,7 +230,7 @@ async fn catalog<H>(State(handler): State<Arc<H>>, headers: HeaderMap) -> Respon
 where
     H: InferenceHandler + Send + Sync + 'static,
 {
-    let Some(credential) = bearer(&headers) else {
+    let Some(credential) = downstream_credential(&headers) else {
         return proxy_error_response(ProxyError::new(
             ErrorCode::UnauthenticatedError,
             "missing or unknown downstream key",

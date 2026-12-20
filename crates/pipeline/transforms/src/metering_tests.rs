@@ -118,6 +118,25 @@ fn responses_completed_yields_usage_observation() {
 }
 
 #[test]
+fn responses_incomplete_terminal_event_yields_usage_observation() {
+    let sse = RESPONSES_COMPLETED
+        .replace("response.completed", "response.incomplete")
+        .replace(r#""status":"completed""#, r#""status":"incomplete""#);
+    let mut metering = EgressMetering::new();
+    metering.set_request_model("muse-large");
+    let context = downstream_context(ProtocolFamily::OpenAiResponses);
+    let mut observed = None;
+    for action in metering.transform(sse_frame(&sse), &context) {
+        if let Action::Emit(observation) = action {
+            observed = Some(observation);
+        }
+    }
+    let observation = observed.expect("incomplete terminal usage");
+    assert_eq!(observation.input_tokens(), Some(832));
+    assert_eq!(observation.output_tokens(), Some(120));
+}
+
+#[test]
 fn chat_completions_final_usage_chunk_yields_observation() {
     let mut metering = EgressMetering::new();
     let frame = sse_frame(CHAT_COMPLETIONS_USAGE_CHUNK);

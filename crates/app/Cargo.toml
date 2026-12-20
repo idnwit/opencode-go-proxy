@@ -25,6 +25,7 @@ ocp-storage-inmem = { path = "../../crates/storage/inmem" }
 ocp-storage-sql = { path = "../../crates/storage/sql" }
 ocp-upstream-contract = { path = "../../crates/upstream/contract" }
 ocp-upstream-deepseek = { path = "../../crates/upstream/deepseek" }
+ocp-upstream-local-openai = { path = "../../crates/upstream/local-openai" }
 ocp-upstream-opencode-go = { path = "../../crates/upstream/opencode-go" }
 axum = "0.8.1"
 futures-util = "0.3"
@@ -40,6 +41,7 @@ sha2 = "0.10"
 reqwest = { version = "0.12.12", default-features = false, features = ["stream", "json"] }
 ocp-mock-opencode-go = { path = "../upstream/mocks/opencode-go" }
 ocp-mock-deepseek = { path = "../upstream/mocks/deepseek" }
+ocp-mock-local-openai = { path = "../upstream/mocks/local-openai" }
 
 [lints]
 workspace = true

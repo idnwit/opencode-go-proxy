@@ -317,6 +317,12 @@ to = "upstream/deepseek"
 kinds = ["uses"]
 reason = "The composition root registers and assembles the approved DeepSeek provider adapter"
 
+[[link]]
+from = "app"
+to = "upstream/local-openai"
+kinds = ["uses"]
+reason = "The composition root registers and assembles the approved local OpenAI-compatible provider adapter"
+
 [[complexity]]
 bricks = "tag:kit"
 cognitive = 15

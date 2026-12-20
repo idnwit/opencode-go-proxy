@@ -26,19 +26,23 @@ use ocp_edge_http::{HttpConfig, HttpServer, inference_router};
 use ocp_kernel_keypool::KeyPool;
 use ocp_pipeline_transforms::{IngressRewriteConfig, SharedUsageExtension};
 use ocp_upstream_deepseek::{DeepSeekClient, DeepSeekConfig, DeepSeekUsageExtension};
+use ocp_upstream_local_openai::{LocalOpenAiClient, LocalOpenAiConfig, LocalOpenAiUsageExtension};
 use ocp_upstream_opencode_go::OpenCodeGoClient;
 
 use crate::config::{
     DEFAULT_CONSOLE_SERVICE_URL, DEFAULT_EDGE_BIND, DEFAULT_POOL_SYNC_INTERVAL_SECS,
     DEFAULT_UPSTREAM_BASE_URL, DEFAULT_USAGE_ROLLUP_INTERVAL_SECS, DEFAULT_USER_AGENT,
     ENV_CONSOLE_SERVICE_URL, ENV_DEEPSEEK_BASE_URL, ENV_EDGE_BIND, ENV_INJECT_INCLUDE_USAGE,
-    ENV_METER_POLL_INTERVAL_SECS, ENV_POOL_SYNC_INTERVAL_SECS, ENV_UPSTREAM_BASE_URL,
-    ENV_USAGE_ROLLUP_INTERVAL_SECS, ENV_USER_AGENT, collect, parse_service_token,
+    ENV_LOCAL_OPENAI_BASE_URL, ENV_METER_POLL_INTERVAL_SECS, ENV_POOL_SYNC_INTERVAL_SECS,
+    ENV_UPSTREAM_BASE_URL, ENV_USAGE_ROLLUP_INTERVAL_SECS, ENV_USER_AGENT, collect,
+    parse_service_token,
 };
 use crate::env::{optional, parse_bool};
 use crate::meter_poll::{DEFAULT_METER_POLL_INTERVAL_SECS, spawn_meter_poll_loop};
 use crate::pool_sync::spawn_pool_sync_loop;
-use crate::shared_upstream::{PROVIDER_DEEPSEEK, PROVIDER_OPENCODE_GO, SharedUpstream};
+use crate::shared_upstream::{
+    PROVIDER_DEEPSEEK, PROVIDER_LOCAL_OPENAI, PROVIDER_OPENCODE_GO, SharedUpstream,
+};
 use crate::system::{hex, now_unix_millis, secure_random_bytes};
 use crate::{AppError, ProductionForwarder};
 
@@ -47,6 +51,7 @@ pub struct ProxyBinConfig {
     edge_bind: String,
     upstream_base_url: String,
     deepseek_base_url: String,
+    local_openai_base_url: String,
     user_agent: String,
     inject_include_usage: bool,
     console_url: String,
@@ -82,18 +87,8 @@ impl ProxyBinConfig {
         if !crate::validate::valid_bind(&edge_bind) {
             return Err(AppError::Config("invalid edge bind address"));
         }
-        let upstream_base_url = optional(&vars, ENV_UPSTREAM_BASE_URL, DEFAULT_UPSTREAM_BASE_URL);
-        if !crate::validate::valid_service_url(&upstream_base_url) {
-            return Err(AppError::Config("invalid upstream base url"));
-        }
-        let deepseek_base_url = optional(
-            &vars,
-            ENV_DEEPSEEK_BASE_URL,
-            DeepSeekConfig::DEFAULT_BASE_URL,
-        );
-        if !crate::validate::valid_service_url(&deepseek_base_url) {
-            return Err(AppError::Config("invalid deepseek base url"));
-        }
+        let (upstream_base_url, deepseek_base_url, local_openai_base_url) =
+            provider_base_urls(&vars)?;
         let user_agent = optional(&vars, ENV_USER_AGENT, DEFAULT_USER_AGENT);
         let inject_include_usage =
             parse_bool(vars.get(ENV_INJECT_INCLUDE_USAGE).map(String::as_str), true)?;
@@ -118,6 +113,7 @@ impl ProxyBinConfig {
             edge_bind,
             upstream_base_url,
             deepseek_base_url,
+            local_openai_base_url,
             user_agent,
             inject_include_usage,
             console_url,
@@ -144,6 +140,32 @@ impl ProxyBinConfig {
     pub fn console_url(&self) -> &str {
         &self.console_url
     }
+}
+
+fn provider_base_urls(
+    vars: &std::collections::HashMap<String, String>,
+) -> Result<(String, String, String), AppError> {
+    let upstream = optional(vars, ENV_UPSTREAM_BASE_URL, DEFAULT_UPSTREAM_BASE_URL);
+    if !crate::validate::valid_service_url(&upstream) {
+        return Err(AppError::Config("invalid upstream base url"));
+    }
+    let deepseek = optional(
+        vars,
+        ENV_DEEPSEEK_BASE_URL,
+        DeepSeekConfig::DEFAULT_BASE_URL,
+    );
+    if !crate::validate::valid_service_url(&deepseek) {
+        return Err(AppError::Config("invalid deepseek base url"));
+    }
+    let local = optional(
+        vars,
+        ENV_LOCAL_OPENAI_BASE_URL,
+        LocalOpenAiConfig::DEFAULT_BASE_URL,
+    );
+    if !crate::validate::valid_service_url(&local) {
+        return Err(AppError::Config("invalid local openai base url"));
+    }
+    Ok((upstream, deepseek, local))
 }
 
 fn parse_interval(raw: Option<&String>, default: u64) -> Result<u64, AppError> {
@@ -212,6 +234,7 @@ pub async fn build_proxy(config: &ProxyBinConfig) -> Result<ProxyServices, AppEr
         crate::provider_registry::ProviderAssemblyConfig {
             opencode_base_url: config.upstream_base_url.clone(),
             deepseek_base_url: config.deepseek_base_url.clone(),
+            local_openai_base_url: config.local_openai_base_url.clone(),
             user_agent: config.user_agent.clone(),
         },
     );
@@ -263,57 +286,92 @@ fn boot_deepseek_upstream(config: &ProxyBinConfig) -> Result<SharedUpstream, App
     ))
 }
 
+/// Constructs the boot local-openai upstream handle. Per-key base URLs replace
+/// it at the first pool sync; the placeholder boot value only seeds the partition.
+fn boot_local_openai_upstream(config: &ProxyBinConfig) -> Result<SharedUpstream, AppError> {
+    let local_config = LocalOpenAiConfig::new(
+        config.local_openai_base_url.clone(),
+        config.user_agent.clone(),
+    )
+    .map_err(|_| AppError::Config("invalid local openai configuration"))?;
+    Ok(SharedUpstream::from_local_openai(
+        LocalOpenAiClient::new(local_config)
+            .map_err(|_| AppError::Adapter("local-openai client construction failed"))?,
+    ))
+}
+
 fn build_forwarders(
     config: &ProxyBinConfig,
     client: &ocp_internal_client::InternalClient,
     material: &SharedKeyMaterial,
     rollup_accumulator: &Arc<ocp_internal_client::UsageRollupAccumulator>,
 ) -> Result<Vec<(String, Arc<ProductionForwarder>)>, AppError> {
-    let upstream = boot_opencode_upstream(config)?;
-    let deepseek_upstream = boot_deepseek_upstream(config)?;
     // docs/architecture/07-provider-plugging.md: one forwarder per provider
     // partition, each with its own pool, usage extension, and upstream
     // client; the router owns only model-prefix dispatch.
-    let opencode_forwarder = Arc::new(
+    let opencode = provider_forwarder(
+        config,
+        client,
+        material,
+        rollup_accumulator,
+        boot_opencode_upstream(config)?,
+        Some(Arc::new(ocp_upstream_opencode_go::OpenCodeGoUsageExtension)),
+        PROVIDER_OPENCODE_GO,
+    );
+    let deepseek = provider_forwarder(
+        config,
+        client,
+        material,
+        rollup_accumulator,
+        boot_deepseek_upstream(config)?,
+        Some(Arc::new(DeepSeekUsageExtension::with_published_prices(
+            Arc::new(|| now_unix_millis() / 1000),
+        ))),
+        PROVIDER_DEEPSEEK,
+    );
+    let local_openai = provider_forwarder(
+        config,
+        client,
+        material,
+        rollup_accumulator,
+        boot_local_openai_upstream(config)?,
+        Some(Arc::new(LocalOpenAiUsageExtension)),
+        PROVIDER_LOCAL_OPENAI,
+    );
+    Ok(vec![
+        (PROVIDER_OPENCODE_GO.to_owned(), opencode),
+        (PROVIDER_DEEPSEEK.to_owned(), deepseek),
+        (PROVIDER_LOCAL_OPENAI.to_owned(), local_openai),
+    ])
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "composition inputs travel together once"
+)]
+fn provider_forwarder(
+    config: &ProxyBinConfig,
+    client: &ocp_internal_client::InternalClient,
+    material: &SharedKeyMaterial,
+    rollup_accumulator: &Arc<ocp_internal_client::UsageRollupAccumulator>,
+    upstream: SharedUpstream,
+    extension: Option<SharedUsageExtension>,
+    provider: &'static str,
+) -> Arc<ProductionForwarder> {
+    Arc::new(
         wire_forwarder(
             config,
             client,
             material.clone(),
             upstream,
-            Some(Arc::new(ocp_upstream_opencode_go::OpenCodeGoUsageExtension)),
+            extension,
             Arc::clone(rollup_accumulator),
-            stream_usage_injection(PROVIDER_OPENCODE_GO),
+            stream_usage_injection(provider),
         )
-        .with_provider(PROVIDER_OPENCODE_GO),
-    );
-    let deepseek_forwarder = Arc::new(
-        wire_forwarder(
-            config,
-            client,
-            material.clone(),
-            deepseek_upstream,
-            Some(Arc::new(DeepSeekUsageExtension::with_published_prices(
-                Arc::new(|| now_unix_millis() / 1000),
-            ))),
-            Arc::clone(rollup_accumulator),
-            stream_usage_injection(PROVIDER_DEEPSEEK),
-        )
-        .with_provider(PROVIDER_DEEPSEEK),
-    );
-    Ok(vec![
-        (
-            PROVIDER_OPENCODE_GO.to_owned(),
-            Arc::clone(&opencode_forwarder),
-        ),
-        (
-            PROVIDER_DEEPSEEK.to_owned(),
-            Arc::clone(&deepseek_forwarder),
-        ),
-    ])
+        .with_provider(provider),
+    )
 }
 
-/// Wires the runtime forwarder: remote validation, remote key material, an
-/// empty boot pool (spec rule 0), and the rollup-backed usage sink.
 /// Reads one provider's declared stream-usage-injection capability from the
 /// static catalog; an unknown provider never injects.
 fn stream_usage_injection(provider: &str) -> bool {
@@ -325,6 +383,8 @@ fn stream_usage_injection(provider: &str) -> bool {
         .is_some_and(|definition| definition.stream_usage_injection)
 }
 
+/// Wires the runtime forwarder: remote validation, remote key material, an
+/// empty boot pool (spec rule 0), and the rollup-backed usage sink.
 fn wire_forwarder(
     config: &ProxyBinConfig,
     client: &ocp_internal_client::InternalClient,

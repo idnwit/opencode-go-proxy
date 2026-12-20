@@ -1354,6 +1354,7 @@ dependencies = [
  "ocp-kernel-quota",
  "ocp-metrics-engine",
  "ocp-mock-deepseek",
+ "ocp-mock-local-openai",
  "ocp-mock-opencode-go",
  "ocp-pipeline-transforms",
  "ocp-storage-contract",
@@ -1361,6 +1362,7 @@ dependencies = [
  "ocp-storage-sql",
  "ocp-upstream-contract",
  "ocp-upstream-deepseek",
+ "ocp-upstream-local-openai",
  "ocp-upstream-opencode-go",
  "parking_lot",
  "reqwest",
@@ -1551,6 +1553,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ocp-mock-local-openai"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "parking_lot",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "ocp-mock-opencode-go"
 version = "0.2.0"
 dependencies = [
@@ -1575,6 +1587,16 @@ name = "ocp-pipeline-transforms"
 version = "0.2.0"
 dependencies = [
  "ocp-pipeline-core",
+ "serde_json",
+]
+
+[[package]]
+name = "ocp-pipeline-translate"
+version = "0.2.0"
+dependencies = [
+ "ocp-pipeline-core",
+ "ocp-pipeline-frames",
+ "serde",
  "serde_json",
 ]
 
@@ -1632,6 +1654,21 @@ version = "0.2.0"
 dependencies = [
  "ocp-pipeline-core",
  "ocp-pipeline-transforms",
+ "ocp-upstream-contract",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "ocp-upstream-local-openai"
+version = "0.2.0"
+dependencies = [
+ "ocp-mock-local-openai",
+ "ocp-pipeline-core",
+ "ocp-pipeline-transforms",
+ "ocp-pipeline-translate",
  "ocp-upstream-contract",
  "reqwest",
  "serde",

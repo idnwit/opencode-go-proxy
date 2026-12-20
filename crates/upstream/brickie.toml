@@ -1,4 +1,4 @@
-exports = ["contract", "opencode-go", "deepseek", "mocks"]
+exports = ["contract", "opencode-go", "deepseek", "local-openai", "mocks"]
 [[brick]]
 name = "contract"
 members = ["path:contract/"]
@@ -19,8 +19,14 @@ tags = ["adapter"]
 desc = "DeepSeek upstream HTTP adapter with price-list cost completion"
 
 [[brick]]
+name = "local-openai"
+members = ["path:local-openai/"]
+tags = ["adapter"]
+desc = "Unauthenticated local OpenAI-compatible adapter with protocol translation"
+
+[[brick]]
 name = "mocks"
-members = ["path:mocks/opencode-go/", "path:mocks/deepseek/"]
+members = ["path:mocks/opencode-go/", "path:mocks/deepseek/", "path:mocks/local-openai/"]
 tags = ["kit"]
 desc = "Reusable mock provider servers for end-to-end tests and dev containers"
 independent = true

@@ -72,11 +72,23 @@ Prebuilt binaries (`opencode-go-{proxy,console}-v*-x86_64-unknown-linux-musl.tar
 | `OCP_SERVICE_TOKEN_PROXY` | **required** (≥32 chars) | Must match console service |
 | `OCP_CONSOLE_SERVICE_URL` | `http://127.0.0.1:8081` | Console base URL (HTTPS or loopback HTTP) |
 | `OCP_EDGE_BIND` | `127.0.0.1:8080` | Listen address |
-| `OCP_UPSTREAM_BASE_URL` | opencode-go default | Upstream provider base URL override |
+| `OCP_UPSTREAM_BASE_URL` | opencode-go default | opencode-go provider base URL override |
+| `OCP_DEEPSEEK_BASE_URL` | DeepSeek production default | DeepSeek provider base URL override |
+| `OCP_LOCAL_OPENAI_BASE_URL` | `http://127.0.0.1:8009` | Local OpenAI-compatible/ninfer-rs base URL override |
 | `OCP_USER_AGENT` | `opencode-go-proxy/0.1` | Upstream User-Agent prefix |
 | `OCP_POOL_SYNC_INTERVAL_SECS` | `10` | Pool sync interval |
 | `OCP_METER_POLL_INTERVAL_SECS` | `60` | Upstream usage & free-models poll interval |
 | `OCP_INJECT_INCLUDE_USAGE` | `true` | Inject `stream_options.include_usage` on chat completions |
+
+## Local OpenAI-compatible provider
+
+The `local-openai` provider targets an unauthenticated ninfer-rs/OpenAI-compatible server. Add it in the console key pool with any non-empty printable placeholder credential (it is only local pool identity material and is never sent upstream) and optional JSON config such as:
+
+```json
+{"base_url":"http://10.10.0.116:8009"}
+```
+
+When `base_url` is omitted the proxy uses `OCP_LOCAL_OPENAI_BASE_URL`. Models are namespaced as `local-openai/<catalog-id>`; Chat Completions is native, while Anthropic Messages and OpenAI Responses are translated inside the provider adapter.
 
 ## Development
 

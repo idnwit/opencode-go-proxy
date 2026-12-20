@@ -50,7 +50,7 @@ flowchart TD
 | Catalog shape | how model catalog and free models derive | models.dev v2 | openai-standard |
 
 1. A client protocol outside the provider's native set is translated by the provider adapter when it implements that pair; otherwise the request fails with `protocol_not_supported` before any upstream call. `TBD: exact error shape and status code`
-2. Translation, when active, is simply a non-identity transform: bodies are parsed and re-serialized, so byte-identical forwarding no longer applies to that exchange. The pipe framing is uniform — pass-through exchanges are exactly those whose transform chain is the identity, and they keep the byte-identical contract of `01-downstream-api.md`.
+2. Translation, when active, is simply a non-identity transform: bodies are parsed and re-serialized, so byte-identical forwarding no longer applies to that exchange. The pipe framing is uniform — pass-through exchanges are exactly those whose transform chain is the identity, and they keep the byte-identical contract of `01-downstream-api.md`. Translation behavior itself is owned by `09-protocol-translation.md`.
 
 ## Per-key provider config
 

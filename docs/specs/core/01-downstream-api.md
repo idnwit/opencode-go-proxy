@@ -20,7 +20,7 @@ Abstract: The proxy exposes three pass-through protocol families so existing cod
 
 ## Authentication
 
-1. Inference endpoints require `Authorization: Bearer <downstream key>`.
+1. Inference endpoints require `Authorization: Bearer <downstream key>`. Anthropic SDK shaped clients may present the same downstream key in `x-api-key`; `Authorization` wins when both exist.
 2. Missing or unknown keys return `401` with no upstream call.
 3. The downstream key never appears in logs or upstream traffic.
 
@@ -28,7 +28,7 @@ Abstract: The proxy exposes three pass-through protocol families so existing cod
 
 | Header | Rule |
 |---|---|
-| `Authorization` | the downstream credential never crosses the boundary; what replaces it is provider behavior |
+| `Authorization`, `x-api-key` | the downstream credential never crosses the boundary; what replaces it is provider behavior |
 | Session headers | forwarding, synthesis, and upstream injection are provider behavior (the core supplies the sticky session id; see `02-key-pool.md`) |
 | `User-Agent` | chaining rules are provider behavior |
 | Request body | forwarded byte-for-byte on pass-through exchanges; translated exchanges are the exception of `08-provider-routing.md` |
