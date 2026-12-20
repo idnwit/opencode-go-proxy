@@ -68,3 +68,36 @@ pub(crate) async fn pool_key_detail<B: ConsoleOperations>(
         Err(_) => Err(internal_error()),
     }
 }
+
+/// Route path constant of the meter-refresh mutation; same path as the
+/// detail screen, disjoint method.
+pub const POOL_KEY_METER_REFRESH_ROUTE: &str = "/admin/pool/keys/{id}/meter-refresh";
+
+/// POST `/admin/pool/keys/{id}/meter-refresh` — records the operator's
+/// meter-refresh request and redirects back to the detail screen
+/// (`docs/specs/core/06-account-service.md` refresh-on-demand). The quota
+/// values themselves update within one pool-sync round; the redirect
+/// carries no promise they already have.
+pub(crate) async fn pool_key_meter_refresh<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(id): Path<String>,
+) -> Result<Response, Response> {
+    let identity = authenticate(&state, &headers, &uri).await?;
+    require_admin(&identity)?;
+    let result = state
+        .ops
+        .pool_key_meter_refresh(identity_clone(&identity), KeyId::new(id.clone()))
+        .await;
+    match result {
+        Ok(()) => {
+            Ok(axum::response::Redirect::to(&format!("/admin/pool/keys/{id}")).into_response())
+        }
+        Err(ConsoleError::NotFound) => Err(StatusCode::NOT_FOUND.into_response()),
+        Err(error) => {
+            tracing::warn!(error = ?error, "meter refresh failed");
+            Err(internal_error())
+        }
+    }
+}

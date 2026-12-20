@@ -36,6 +36,7 @@ struct FakeAccount {
     authoritative: Arc<Mutex<Vec<AuthoritativeKeyWire>>>,
     report_records: Arc<Mutex<Vec<serde_json::Value>>>,
     sync_requests: Arc<Mutex<Vec<serde_json::Value>>>,
+    meter_refresh: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakeAccount {
@@ -44,6 +45,7 @@ impl FakeAccount {
             authoritative: Arc::new(Mutex::new(vec![key])),
             report_records: Arc::new(Mutex::new(Vec::new())),
             sync_requests: Arc::new(Mutex::new(Vec::new())),
+            meter_refresh: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -112,7 +114,8 @@ async fn sync(
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
     state.sync_requests.lock().expect("syncs").push(json);
     let keys = state.authoritative.lock().expect("authoritative").clone();
-    Json(PoolSyncResponse::new(keys)).into_response()
+    let refresh = std::mem::take(&mut *state.meter_refresh.lock().expect("refresh"));
+    Json(PoolSyncResponse::new(keys).with_meter_refresh(refresh)).into_response()
 }
 
 fn price_overrides() -> String {
@@ -444,4 +447,48 @@ async fn deepseek_priced_models_ride_pool_sync() {
     );
     assert_eq!(flash["cache_read"]["peak"], RATE_HIT);
     assert_eq!(flash["output"]["peak"], RATE_OUTPUT);
+}
+
+/// Refresh-on-demand (`docs/specs/core/06-account-service.md`): key ids in
+/// the sync response's meter_refresh list are polled immediately after the
+/// round, outside the fixed interval — proven by an extra balance fetch at
+/// the mock beyond the periodic baseline.
+#[tokio::test]
+async fn meter_refresh_keys_are_polled_immediately_after_the_round() {
+    let mock = MockDeepseek::spawn_on("127.0.0.1:0", vec![]).await;
+    let key = deepseek_key(mock.url());
+    let key_id = key.key_id().to_owned();
+    let account = FakeAccount::new(key);
+    account
+        .meter_refresh
+        .lock()
+        .expect("refresh")
+        .push(key_id.clone());
+    let console_url = account.spawn().await;
+    let _edge = boot_remote(&console_url).await;
+
+    // The round carrying the refresh applies within a couple of sync
+    // intervals; the immediate poll is an extra balance fetch beyond the
+    // periodic baseline, so counting hits over a window proves the channel.
+    let baseline = mock
+        .captures()
+        .iter()
+        .filter(|capture| capture.path == "/user/balance")
+        .count();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let hits = mock
+            .captures()
+            .iter()
+            .filter(|capture| capture.path == "/user/balance")
+            .count();
+        if hits > baseline {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "case=no immediate balance poll after meter_refresh round"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
 }

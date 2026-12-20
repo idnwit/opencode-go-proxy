@@ -609,6 +609,10 @@ fn admin_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
             handlers_pool_key::POOL_KEY_USAGE_ROUTE,
             get(handlers_pool_key::pool_key_detail::<B>),
         )
+        .route(
+            handlers_pool_key::POOL_KEY_METER_REFRESH_ROUTE,
+            post(handlers_pool_key::pool_key_meter_refresh::<B>),
+        )
 }
 
 async fn static_tokens_css() -> impl IntoResponse {

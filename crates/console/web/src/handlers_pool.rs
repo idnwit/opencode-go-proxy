@@ -373,6 +373,7 @@ mod provider_tests {
         let definitions = vec![ocp_upstream_contract::ProviderDefinition {
             id: "cloud".into(),
             name: "Cloud".into(),
+            stream_usage_injection: false,
             supports_balance: true,
             schema_json:
                 r#"{"properties":{"base_url":{"type":"string"},"prices":{"type":"object"}}}"#.into(),

@@ -76,6 +76,10 @@ impl PoolRuntime for RegistryPoolInspector {
         statuses_of(&self.registry, now)
     }
 
+    fn request_meter_refresh(&self, key: &KeyId) {
+        self.registry.request_meter_refresh(key.as_str());
+    }
+
     fn priced_models(&self, key: &KeyId) -> Vec<ocp_upstream_contract::PricedModel> {
         use ocp_upstream_contract::{ModelPricing, PriceRate, PricedModel};
         let split = |rate: &ocp_internal_api::PriceRateWire| match &rate.offpeak {

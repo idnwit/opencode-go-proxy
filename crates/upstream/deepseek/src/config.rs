@@ -44,6 +44,7 @@ pub fn definition() -> ProviderDefinition {
         id: "deepseek".to_owned(),
         name: "DeepSeek Cloud".to_owned(),
         supports_balance: true,
+        stream_usage_injection: false,
         schema_json: serde_json::json!({
             "$id":"deepseek/v1", "type":"object", "additionalProperties":false,
             "properties": {

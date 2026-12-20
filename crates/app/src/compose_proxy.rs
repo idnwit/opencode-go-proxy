@@ -282,6 +282,7 @@ fn build_forwarders(
             upstream,
             Some(Arc::new(ocp_upstream_opencode_go::OpenCodeGoUsageExtension)),
             Arc::clone(rollup_accumulator),
+            stream_usage_injection(PROVIDER_OPENCODE_GO),
         )
         .with_provider(PROVIDER_OPENCODE_GO),
     );
@@ -295,6 +296,7 @@ fn build_forwarders(
                 Arc::new(|| now_unix_millis() / 1000),
             ))),
             Arc::clone(rollup_accumulator),
+            stream_usage_injection(PROVIDER_DEEPSEEK),
         )
         .with_provider(PROVIDER_DEEPSEEK),
     );
@@ -312,6 +314,17 @@ fn build_forwarders(
 
 /// Wires the runtime forwarder: remote validation, remote key material, an
 /// empty boot pool (spec rule 0), and the rollup-backed usage sink.
+/// Reads one provider's declared stream-usage-injection capability from the
+/// static catalog; an unknown provider never injects.
+fn stream_usage_injection(provider: &str) -> bool {
+    use ocp_upstream_contract::ProviderCatalog;
+    crate::provider_registry::StaticProviderCatalog
+        .definitions()
+        .into_iter()
+        .find(|definition| definition.id == provider)
+        .is_some_and(|definition| definition.stream_usage_injection)
+}
+
 fn wire_forwarder(
     config: &ProxyBinConfig,
     client: &ocp_internal_client::InternalClient,
@@ -319,13 +332,17 @@ fn wire_forwarder(
     upstream: SharedUpstream,
     usage_extension: Option<SharedUsageExtension>,
     rollup_accumulator: Arc<ocp_internal_client::UsageRollupAccumulator>,
+    stream_usage_injection: bool,
 ) -> ProductionForwarder {
     let clock: ClockFn = Arc::new(now_unix_millis);
     let ids: IdGenFn = Arc::new(|| format!("ur-{}", hex(&secure_random_bytes())));
+    // Injection is the provider-declared capability of
+    // docs/specs/core/08-provider-routing.md; the env flag remains a
+    // deployment escape hatch and can only further disable it.
     let rewrite = IngressRewriteConfig::new(
         String::new(),
         config.user_agent.clone(),
-        config.inject_include_usage,
+        config.inject_include_usage && stream_usage_injection,
     );
     Forwarder::new(
         upstream,

@@ -282,6 +282,16 @@ pub trait ConsoleOperations: Send + Sync + 'static {
         async { Err(ConsoleError::Backend) }
     }
 
+    /// Records an operator meter-refresh request for one pool key; admin
+    /// only. The default fails closed like every unimplemented mutation.
+    fn pool_key_meter_refresh(
+        &self,
+        _identity: ConsoleIdentity,
+        _key: KeyId,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send {
+        async { Err(ConsoleError::Backend) }
+    }
+
     /// Reads the injected clock in unix seconds.
     fn now_unix(&self) -> u64;
 }

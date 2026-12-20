@@ -272,6 +272,38 @@ where
         updated
     }
 
+    /// Polls the given keys' meters immediately, outside the fixed interval
+    /// (`docs/specs/core/06-account-service.md` refresh-on-demand). Keys not
+    /// in this partition's pool or without key material are skipped — the
+    /// caller broadcasts the same list to every partition forwarder.
+    pub async fn refresh_meters_now(&self, key_ids: &[String]) {
+        if key_ids.is_empty() {
+            return;
+        }
+        let now = (self.clock)() / 1000;
+        let secrets = match self.key_material().secrets().await {
+            Ok(secrets) => secrets,
+            Err(_) => return,
+        };
+        let pooled: std::collections::HashSet<String> = self
+            .pool_statuses(now)
+            .iter()
+            .map(|status| status.key_id().as_str().to_owned())
+            .collect();
+        for key_id in key_ids {
+            if !pooled.contains(key_id) {
+                continue;
+            }
+            let Some(secret) = secrets.get(key_id.as_str()) else {
+                continue;
+            };
+            let id = KeyId::new(key_id.clone());
+            let credential = UpstreamCredential::new(secret.clone());
+            self.poll_one_meter(&id, &credential, now).await;
+            self.refresh_priced_models(&id, &credential).await;
+        }
+    }
+
     /// Refreshes one key's priced-model entries from the provider catalog;
     /// a failed fetch keeps the last snapshot, exactly like meter polling.
     async fn refresh_priced_models(&self, id: &KeyId, credential: &UpstreamCredential) {

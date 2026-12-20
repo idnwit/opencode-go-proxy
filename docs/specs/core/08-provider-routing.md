@@ -81,3 +81,7 @@ Each provider adapter exposes a normalized view of its model catalog for display
 2. Providers whose catalog carries no prices (DeepSeek) attach the provider's published price list hardcoded in the adapter; a key's configured price overrides replace the matching published rates for that key's display.
 3. A rate the provider cannot know stays absent; the console never invents or converts prices, and never sums or averages peak with off-peak.
 4. The proxy refreshes entries during the meter/catalog poll round per key and reports them in pool sync; the console renders them on the key detail screen with the same freshness semantics as meters. Entries are display data only: routing, eligibility, and cost completion never read them.
+
+## Provider ingress capabilities
+
+Each provider declaration carries its ingress-transform capabilities. v1 defines one: `stream_usage_injection` — whether the provider's Chat Completions streams withhold the final usage chunk unless the request asks via `stream_options.include_usage`. The proxy injects the flag only for declaring providers and only into explicitly streaming bodies (`04-metering.md` rule 2); pass-through byte-identity is otherwise untouched. DeepSeek does not declare it: its streams carry usage on the finish chunk regardless, and the real service rejects `stream_options` on non-streaming requests.

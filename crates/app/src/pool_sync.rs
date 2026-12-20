@@ -82,7 +82,17 @@ async fn sync_round(
             return false;
         }
     };
+    let refresh = response.meter_refresh().to_vec();
     apply_response(forwarders, material, response.keys(), now_secs, assembly);
+    // Refresh-on-demand (spec sync rule 7): the operator-requested keys are
+    // polled immediately after the round applies, outside the interval.
+    // Every partition forwarder receives the same list; keys outside a
+    // partition are skipped there.
+    if !refresh.is_empty() {
+        for (_, forwarder) in forwarders {
+            forwarder.refresh_meters_now(&refresh).await;
+        }
+    }
     true
 }
 

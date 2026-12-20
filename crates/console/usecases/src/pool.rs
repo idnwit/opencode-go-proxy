@@ -46,6 +46,12 @@ pub trait PoolRuntime: Send + Sync {
     fn add_key(&self, key: &KeyId) -> Result<(), KeyPoolError>;
     /// Removes one key from the live pool.
     fn remove_key(&self, key: &KeyId) -> Result<(), KeyPoolError>;
+    /// Records an operator request to refresh one key's upstream meter now
+    /// (`docs/specs/core/06-account-service.md` refresh-on-demand). The
+    /// request rides the next pool-sync round; delivery is at-most-once by
+    /// design. Default is a no-op for runtimes without a refresh channel.
+    fn request_meter_refresh(&self, _key: &KeyId) {}
+
     /// Returns the latest priced-model catalog entries reported for one
     /// key: display data for the key detail screen
     /// (`docs/specs/core/08-provider-routing.md` priced-model catalog). The

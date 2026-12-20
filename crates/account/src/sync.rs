@@ -49,6 +49,7 @@ struct AuthoritativeEntry {
 #[derive(Clone)]
 pub struct RuntimeRegistry {
     statuses: Arc<RwLock<HashMap<String, RuntimeKeyStatusWire>>>,
+    meter_refresh: Arc<RwLock<std::collections::HashSet<String>>>,
     latches: Arc<RwLock<HashSet<String>>>,
     authoritative: Arc<RwLock<BTreeMap<String, AuthoritativeEntry>>>,
 }
@@ -58,6 +59,7 @@ impl RuntimeRegistry {
     pub fn new() -> Self {
         Self {
             statuses: Arc::new(RwLock::new(HashMap::new())),
+            meter_refresh: Arc::new(RwLock::new(std::collections::HashSet::new())),
             latches: Arc::new(RwLock::new(HashSet::new())),
             authoritative: Arc::new(RwLock::new(BTreeMap::new())),
         }
@@ -66,6 +68,20 @@ impl RuntimeRegistry {
     /// Returns the last-known runtime status of one key, when reported.
     pub fn status(&self, key_id: &str) -> Option<RuntimeKeyStatusWire> {
         self.statuses.read().get(key_id).cloned()
+    }
+
+    /// Records an operator meter-refresh request for one key
+    /// (`docs/specs/core/06-account-service.md` refresh-on-demand).
+    pub fn request_meter_refresh(&self, key_id: &str) {
+        self.meter_refresh.write().insert(key_id.to_owned());
+    }
+
+    /// Drains pending meter-refresh requests: they ride exactly one sync
+    /// response and are then gone, intentionally at-most-once.
+    pub fn take_meter_refresh(&self) -> Vec<String> {
+        std::mem::take(&mut *self.meter_refresh.write())
+            .into_iter()
+            .collect()
     }
 
     /// Returns authoritative key ids, enablement, free-model eligibility, and persisted disable cause.
@@ -174,7 +190,8 @@ where
         .iter()
         .map(|key| authoritative_wire(registry, request, key))
         .collect();
-    Ok(PoolSyncResponse::new(keys))
+    let refresh = registry.take_meter_refresh();
+    Ok(PoolSyncResponse::new(keys).with_meter_refresh(refresh))
 }
 
 /// Records reports and applies conditional invalid-credential latches.

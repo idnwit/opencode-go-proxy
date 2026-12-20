@@ -393,11 +393,15 @@ fn quota_panel(view: &PoolKeyUsageView) -> View {
     } else {
         View::from(meters)
     };
+    let refresh_url = format!("/admin/pool/keys/{}/meter-refresh", view.key_id);
     view! {
         article(class="fe-panel") {
             div(class="fe-panel__head") {
                 h2(class="fe-panel__title") { "Quota windows" }
                 span(class="fe-panel__meta") { "fraction remaining" }
+                form(method="post", action=refresh_url, class="fe-panel__actions") {
+                    button(r#type="submit", class="fe-btn fe-btn--sm", title="Poll the upstream meter for this key now; values update within one sync round") { "Update quota" }
+                }
             }
             div(class="fe-panel__body") {
                 (body)
