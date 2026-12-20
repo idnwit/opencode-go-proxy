@@ -291,7 +291,11 @@ async fn chat_completions(
 
 async fn models(State(state): State<Arc<MockState>>, headers: HeaderMap) -> Response {
     capture(&state, "GET", "/v1/models", &headers, &[]);
-    json(r#"{"muse-large":{"id":"muse-large","name":"Muse Large"},"deepseek-v4":{"id":"deepseek-v4","name":"DeepSeek V4"}}"#.to_owned())
+    // Shape traced from the real service (2026-12): an OpenAI-list envelope
+    // whose entries carry models.dev-style cost metadata. muse-large is the
+    // free-tier model (zero prices drive free-model detection); deepseek-v4
+    // is paid.
+    json(r#"{"object":"list","data":[{"id":"muse-large","object":"model","owned_by":"opencode","name":"Muse Large","cost":{"text":{"input":{"price":0.0},"output":{"price":0.0}}}},{"id":"deepseek-v4","object":"model","owned_by":"opencode","name":"DeepSeek V4","cost":{"text":{"input":{"price":0.27,"cache":{"read":0.07}},"output":{"price":1.1}}}}]}"#.to_owned())
 }
 
 async fn usage(State(state): State<Arc<MockState>>, headers: HeaderMap) -> Response {
