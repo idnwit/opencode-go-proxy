@@ -1353,6 +1353,8 @@ dependencies = [
  "ocp-kernel-metering",
  "ocp-kernel-quota",
  "ocp-metrics-engine",
+ "ocp-mock-deepseek",
+ "ocp-mock-opencode-go",
  "ocp-pipeline-transforms",
  "ocp-storage-contract",
  "ocp-storage-inmem",
@@ -1538,6 +1540,24 @@ version = "0.2.0"
 [[package]]
 name = "ocp-metrics-engine"
 version = "0.2.0"
+
+[[package]]
+name = "ocp-mock-deepseek"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "ocp-mock-opencode-go"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "ocp-pipeline-core"

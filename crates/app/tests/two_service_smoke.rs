@@ -20,13 +20,11 @@ mod e2e {
     // This binary exercises a slice of the shared rig helpers; the rest
     // serves the other e2e binaries.
     #[allow(dead_code)]
-    pub mod fake;
-    #[allow(dead_code)]
     pub mod harness;
 }
 
-use e2e::fake::{Behavior, FakeUpstream};
 use e2e::harness::{create_token, eventually};
+use ocp_mock_opencode_go::{Behavior, MockUpstream};
 
 const SERVICE_TOKEN_PROXY: &str = "two-service-proxy-token-32chars-min!";
 const DEV_EMAIL: &str = "dev@example.com";
@@ -122,10 +120,13 @@ async fn boot_proxy(console_url: &str, upstream_url: &str) -> String {
 
 #[tokio::test]
 async fn two_service_split_proves_the_full_loop() {
-    let fake = FakeUpstream::spawn(vec![
-        (UPSTREAM_SECRET.to_owned(), Behavior::Valid),
-        (CONSOLE_ADDED_SECRET.to_owned(), Behavior::Valid),
-    ])
+    let fake = MockUpstream::spawn_on(
+        "127.0.0.1:0",
+        vec![
+            (UPSTREAM_SECRET.to_owned(), Behavior::Valid),
+            (CONSOLE_ADDED_SECRET.to_owned(), Behavior::Valid),
+        ],
+    )
     .await;
     let console_db = TempDb::new("two-service");
     let console = boot_console(&console_db.path()).await;

@@ -6,8 +6,6 @@
 
 mod e2e {
     #[allow(dead_code)]
-    pub mod fake;
-    #[allow(dead_code)]
     pub mod harness;
 }
 

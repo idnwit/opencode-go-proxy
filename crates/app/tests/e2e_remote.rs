@@ -18,11 +18,9 @@ use ocp_internal_api::{
 mod e2e {
     // This binary uses only the success path of the shared fake; the
     // behavior-table variants serve the other e2e binaries.
-    #[allow(dead_code)]
-    pub mod fake;
 }
 
-use e2e::fake::{Behavior, FakeUpstream};
+use ocp_mock_opencode_go::{Behavior, MockUpstream};
 
 const SERVICE_TOKEN: &str = "0123456789abcdef0123456789abcdef";
 const UPSTREAM_SECRET: &str = "oc_sk_remotekeymaterial1";
@@ -200,7 +198,7 @@ async fn inference_until_served(edge: &str, token: &str, client: &reqwest::Clien
 
 /// Waits until the upstream capture log shows a request authenticated with
 /// the given key material, or panics after the polling window.
-async fn wait_for_upstream_material(fake: &FakeUpstream, secret: &str) {
+async fn wait_for_upstream_material(fake: &MockUpstream, secret: &str) {
     for _ in 0..30 {
         if fake.captures().iter().any(|capture| {
             capture
@@ -217,8 +215,11 @@ async fn wait_for_upstream_material(fake: &FakeUpstream, secret: &str) {
 
 #[tokio::test]
 async fn remote_mode_validates_serves_syncs_and_reports() {
-    let fake_upstream =
-        FakeUpstream::spawn(vec![(UPSTREAM_SECRET.to_owned(), Behavior::Valid)]).await;
+    let fake_upstream = MockUpstream::spawn_on(
+        "127.0.0.1:0",
+        vec![(UPSTREAM_SECRET.to_owned(), Behavior::Valid)],
+    )
+    .await;
     let account = FakeAccount::new();
     let account_url = account.clone().spawn().await;
 
@@ -308,10 +309,13 @@ async fn pool_sync_reconciles_key_rotation_through_the_loop() {
     // propagate within one interval — an authoritative rotation removes the
     // old key and serves the new one without any restart.
     const ROTATED_SECRET: &str = "oc_sk_rotatedkeymaterial";
-    let fake_upstream = FakeUpstream::spawn(vec![
-        (UPSTREAM_SECRET.to_owned(), Behavior::Valid),
-        (ROTATED_SECRET.to_owned(), Behavior::Valid),
-    ])
+    let fake_upstream = MockUpstream::spawn_on(
+        "127.0.0.1:0",
+        vec![
+            (UPSTREAM_SECRET.to_owned(), Behavior::Valid),
+            (ROTATED_SECRET.to_owned(), Behavior::Valid),
+        ],
+    )
     .await;
     let account = FakeAccount::new();
     let account_url = account.clone().spawn().await;
@@ -359,8 +363,11 @@ async fn pool_sync_reconciles_key_rotation_through_the_loop() {
 async fn failed_sync_round_leaves_last_known_pool_serving() {
     // docs/specs/core/06-account-service.md pool-sync rule 1: a failed sync
     // round leaves the last-known pool in place; inference continues.
-    let fake_upstream =
-        FakeUpstream::spawn(vec![(UPSTREAM_SECRET.to_owned(), Behavior::Valid)]).await;
+    let fake_upstream = MockUpstream::spawn_on(
+        "127.0.0.1:0",
+        vec![(UPSTREAM_SECRET.to_owned(), Behavior::Valid)],
+    )
+    .await;
     let account = FakeAccount::new();
     let account_url = account.clone().spawn().await;
     let edge = boot_remote(fake_upstream.url(), account_url.as_str()).await;

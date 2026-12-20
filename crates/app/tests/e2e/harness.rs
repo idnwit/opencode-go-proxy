@@ -7,7 +7,7 @@ use ocp_app::{
     ENV_PUBLIC_BASE_URL, ENV_UPSTREAM_BASE_URL, ENV_UPSTREAM_KEYS, ProductionStorage, build,
 };
 
-use crate::e2e::fake::{Behavior, FakeUpstream};
+use ocp_mock_opencode_go::{Behavior, MockUpstream};
 
 /// Dev-mode console email; also the bootstrap admin, so the dev member is admin.
 pub const DEV_EMAIL: &str = "dev@example.com";
@@ -19,7 +19,7 @@ pub struct Rig {
     /// Console base URL.
     pub console: String,
     /// The fake upstream with its capture log.
-    pub fake: FakeUpstream,
+    pub fake: MockUpstream,
     /// The deterministic local user id of the dev member.
     pub dev_user_id: String,
     storage: ProductionStorage,
@@ -29,7 +29,7 @@ impl Rig {
     /// Boots the full composition with the given upstream keys and fake
     /// behavior table, dev auth active.
     pub async fn boot(upstream_keys: &[&str], behaviors: Vec<(String, Behavior)>) -> Self {
-        let fake = FakeUpstream::spawn(behaviors).await;
+        let fake = MockUpstream::spawn_on("127.0.0.1:0", behaviors).await;
         let keys = upstream_keys.join(",");
         let pairs: Vec<(String, String)> = [
             (ENV_EDGE_BIND, "127.0.0.1:0"),

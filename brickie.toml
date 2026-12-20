@@ -341,3 +341,9 @@ lines = 60
 bricks = "tag:bin"
 cognitive = 3
 lines = 20
+
+[[link]]
+from = "app"
+to = "upstream/mocks"
+kinds = ["uses"]
+reason = "End-to-end tests boot the reusable mock provider servers in-process"

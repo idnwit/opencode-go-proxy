@@ -30,7 +30,9 @@ workspace
 ├─ crates/upstream/     provider boundary
 │  ├─ contract/        streaming, catalog, meter ports
 │  ├─ opencode-go/     first provider adapter — reference implementation of `07-provider-plugging.md`
-│  └─ <provider>/      one crate per additional provider; horizontal growth
+│  ├─ <provider>/      one crate per additional provider; horizontal growth
+│  └─ mocks/           one reusable mock server crate per provider — in-process
+│                      for cargo e2e tests, standalone binary for dev containers
 ├─ crates/console/      console UI subsystem
 │  ├─ usecases/        operations, view models, identity ports
 │  ├─ web/             server-rendered htmx transport, including /admin/*
