@@ -37,6 +37,7 @@ fn forwarder(
         key_material,
         keypool,
         rewrite_config(),
+        fakes::test_usage_extension(),
         fixed_clock(),
         id_gen(),
         sink,

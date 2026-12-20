@@ -1,0 +1,30 @@
+[package]
+name = "ocp-upstream-deepseek"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ocp-upstream-contract = { path = "../../../crates/upstream/contract" }
+ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
+ocp-pipeline-transforms = { path = "../../../crates/pipeline/transforms" }
+reqwest = { version = "0.12.12", default-features = false, features = [
+    "rustls-tls",
+    "stream",
+] }
+serde = { version = "1.0.210", features = ["derive"] }
+serde_json = "1.0.128"
+tokio = { version = "1.41", features = ["time"] }
+
+[dev-dependencies]
+tokio = { version = "1.41", features = [
+    "macros",
+    "rt-multi-thread",
+    "net",
+    "time",
+    "io-util",
+    "sync",
+] }
+
+[lints]
+workspace = true

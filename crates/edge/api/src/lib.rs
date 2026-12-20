@@ -98,6 +98,7 @@ pub struct InferenceRequest {
     body: Vec<u8>,
     credential: DownstreamCredential,
     session_id: Option<String>,
+    routed_model: Option<String>,
 }
 
 impl InferenceRequest {
@@ -140,7 +141,27 @@ impl InferenceRequest {
             body,
             credential,
             session_id,
+            routed_model: None,
         })
+    }
+
+    pub fn with_routed_model(mut self, model: String) -> Self {
+        self.routed_model = Some(model);
+        self
+    }
+
+    pub fn routed_model(&self) -> Option<&str> {
+        self.routed_model.as_deref()
+    }
+
+    /// Replaces the body through one transformation, keeping every other
+    /// validated field. Used by the provider router for the sanctioned
+    /// model-prefix strip of `docs/specs/core/08-provider-routing.md`; the
+    /// body carries no validation invariants of its own, so the transform
+    /// never re-validates.
+    pub fn map_body(mut self, transform: impl FnOnce(&[u8]) -> Vec<u8>) -> Self {
+        self.body = transform(&self.body);
+        self
     }
 
     /// Returns the protocol family.
@@ -207,6 +228,14 @@ pub trait InferenceExchange {
 pub trait InferenceHandler {
     /// The live exchange implementation returned by this handler.
     type Exchange: InferenceExchange;
+
+    fn catalog(
+        &self,
+        credential: &str,
+    ) -> impl Future<Output = Result<Vec<u8>, ProxyError>> + Send {
+        let _ = credential;
+        async { Ok(b"{\"object\":\"list\",\"data\":[]}".to_vec()) }
+    }
 
     /// Opens one authenticated, quota-checked forwarding exchange.
     fn open(

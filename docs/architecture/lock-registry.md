@@ -96,6 +96,14 @@ All locks are `parking_lot` types per `.rules/architecture.md` §Ownership rule 
 - **Why a lock**: recording must be callable from synchronous, possibly non-async contexts — stream finalization runs from `Drop` where no `.await` exists, the exact constraint of entry 9. Every operation is a bounded CPU increment; key cardinality is bounded by pool size.
 - **Why nothing simpler**: a channel `send().await` is impossible in `Drop` and `try_send` would silently drop quality data under burst load; a `watch` snapshot cannot perform atomic multi-field increments. No mutation performs I/O, so no cross-await hazard exists to justify an owner actor.
 
+### 12. Provider runtime snapshots — `crates/app/src/shared_upstream.rs`, `crates/edge/forward/src/service.rs`
+
+- **Locks**: per-provider `parking_lot::RwLock` maps for credential-bound clients and per-key usage extensions; one `RwLock<Option<Vec<u8>>>` for the provider catalog cache.
+- **State protected**: validated, RAM-only client assemblies, immutable usage-extension handles, and the last successful catalog payload.
+- **Call sites**: `replace_clients` and `update_key_extensions` during pool sync; `client_for` and usage-fact construction during inference; `refresh_free_models` writes the catalog after I/O and `catalog` clones it for authenticated discovery.
+- **Why a lock**: sync and inference run concurrently; reads clone immutable handles and release guards before any I/O. Writes replace bounded snapshots assembled outside the lock.
+- **Why nothing simpler**: immutable `Arc` alone cannot replace snapshots after configuration changes; an actor adds a request-path round trip, while `watch` requires equivalent snapshot plumbing without simplifying these synchronous lookups.
+
 ## Review checklist
 
 When a PR touches any entry's file:

@@ -9,7 +9,7 @@ use ocp_pipeline_core::{
     Action, Direction, Frame, ProtocolFamily, Transform, TransformContext, UsageObservation,
 };
 use ocp_pipeline_frames::{FrameDecoder, FrameDecoderMode};
-use ocp_pipeline_transforms::EgressMetering;
+use ocp_pipeline_transforms::{EgressMetering, SharedUsageExtension};
 
 use crate::NONSTREAM_SHADOW_CAP;
 
@@ -24,13 +24,21 @@ pub(crate) struct MeterShadow {
 }
 
 impl MeterShadow {
-    pub(crate) fn new(is_sse: bool, protocol: ProtocolFamily, request_model: Option<&str>) -> Self {
+    pub(crate) fn new(
+        is_sse: bool,
+        protocol: ProtocolFamily,
+        request_model: Option<&str>,
+        extension: Option<SharedUsageExtension>,
+    ) -> Self {
         let mode = if is_sse {
             FrameDecoderMode::ServerSentEvents
         } else {
             FrameDecoderMode::BodyChunks
         };
         let mut metering = EgressMetering::new();
+        if let Some(extension) = extension {
+            metering = metering.with_extension(extension);
+        }
         // docs/specs/core/04-metering.md: the record model source is the
         // request body; Anthropic response payloads never carry one, so the
         // transform needs it up front or streaming Anthropic exchanges can
@@ -75,8 +83,7 @@ impl MeterShadow {
     }
 
     fn observe(&mut self, frame: Frame) {
-        let context =
-            TransformContext::new(Direction::UpstreamToDownstream, self.protocol, None, None);
+        let context = TransformContext::new(Direction::UpstreamToDownstream, self.protocol, None);
         for action in self.metering.transform(frame, &context) {
             if let Action::Emit(observation) = action {
                 self.observation = Some(observation);

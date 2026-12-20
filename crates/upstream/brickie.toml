@@ -1,4 +1,4 @@
-exports = ["contract", "opencode-go"]
+exports = ["contract", "opencode-go", "deepseek"]
 [[brick]]
 name = "contract"
 members = ["path:contract/"]
@@ -11,3 +11,9 @@ name = "opencode-go"
 members = ["path:opencode-go/"]
 tags = ["adapter"]
 desc = "opencode-go upstream HTTP adapter"
+
+[[brick]]
+name = "deepseek"
+members = ["path:deepseek/"]
+tags = ["adapter"]
+desc = "DeepSeek upstream HTTP adapter with price-list cost completion"

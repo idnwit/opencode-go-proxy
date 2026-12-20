@@ -35,6 +35,7 @@ fn forwarder(
         StorageKeyMaterial::new(Arc::clone(&storage)),
         keypool,
         IngressRewriteConfig::new(String::new(), "opencode-go-proxy/0.1".to_owned(), true),
+        fakes::test_usage_extension(),
         fixed_clock(),
         id_gen(),
         sink,

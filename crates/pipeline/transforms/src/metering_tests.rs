@@ -1,19 +1,26 @@
-//! Tests for the egress metering transform.
+//! Tests for the egress metering transform — provider-neutral mechanics only.
 //!
-//! Fixtures are shaped on the opencode-go wire shapes documented in
-//! `docs/specs/providers/01-opencode-go.md`: usage carries the `opencode`
-//! extension with `cost`, `billing_source`, `allowance`, and a normalized
-//! `tokens` block. Credentials in fixtures are fake.
+//! Extraction points, byte-identical forwarding, reassembly bounds, model
+//! precedence, and extension merge mechanics live here. Everything asserting
+//! provider-specific payload extensions (`usage.opencode` cost, billing,
+//! normalized tokens) lives with the provider adapter under
+//! `crates/upstream/opencode-go` per `docs/architecture/07-provider-plugging.md`.
+//! Fixtures may carry provider extension blocks as opaque extra payload: the
+//! neutral extraction must ignore them.
+
+use std::sync::Arc;
 
 use ocp_pipeline_core::{
-    Action, BodyChunk, Direction, Frame, HeaderBlock, ProtocolFamily, SseEvent, Transform,
-    TransformContext,
+    Action, BodyChunk, Direction, Frame, HeaderBlock, ObservedTokens, ProtocolFamily, SseEvent,
+    Transform, TransformContext,
 };
+use serde_json::Value;
 
 use crate::EgressMetering;
+use crate::usage::{CostFields, TokenFills, UsageExtension};
 
 fn downstream_context(protocol: ProtocolFamily) -> TransformContext {
-    TransformContext::new(Direction::UpstreamToDownstream, protocol, None, None)
+    TransformContext::new(Direction::UpstreamToDownstream, protocol, None)
 }
 
 fn sse_frame(raw: &str) -> Frame {
@@ -68,7 +75,7 @@ const CHAT_COMPLETIONS_USAGE_CHUNK: &str = r#"data: {"id":"chatcmpl-fake03","obj
 "#;
 
 #[test]
-fn anthropic_message_delta_yields_usage_observation() {
+fn anthropic_message_delta_yields_native_usage_observation() {
     let mut metering = EgressMetering::new();
     let frame = sse_frame(ANTHROPIC_MESSAGE_DELTA);
     let raw = frame.as_bytes().to_vec();
@@ -88,13 +95,11 @@ fn anthropic_message_delta_yields_usage_observation() {
     assert_eq!(obs.output_tokens(), Some(87));
     assert_eq!(obs.cache_read_tokens(), Some(1200));
     assert_eq!(obs.cache_write_tokens(), Some(341));
-    assert_eq!(
-        obs.cost().map(|c| c.as_decimal_lexeme()),
-        Some("0.00234100"),
-        "cost lexeme must be exact"
+    assert!(
+        obs.cost().is_none(),
+        "provider cost blocks are invisible to neutral extraction"
     );
-    assert_eq!(obs.billing_source(), Some("go"));
-    assert_eq!(obs.allowance().map(|a| a.as_decimal_lexeme()), Some("87"));
+    assert!(obs.billing_source().is_none());
 }
 
 #[test]
@@ -110,11 +115,6 @@ fn responses_completed_yields_usage_observation() {
     assert_eq!(obs.reasoning_tokens(), Some(42));
     assert_eq!(obs.cache_read_tokens(), Some(512));
     assert_eq!(obs.model(), Some("muse-large"));
-    assert_eq!(
-        obs.cost().map(|c| c.as_decimal_lexeme()),
-        Some("0.00120450")
-    );
-    assert_eq!(obs.billing_source(), Some("go-plus"));
 }
 
 #[test]
@@ -293,31 +293,10 @@ fn upstream_direction_frames_are_not_observed() {
         Direction::DownstreamToUpstream,
         ProtocolFamily::AnthropicMessages,
         None,
-        None,
     );
     let actions = metering.transform(sse_frame(ANTHROPIC_MESSAGE_DELTA), &context);
     let (_, emitted) = split_actions(actions);
     assert!(emitted.is_empty());
-}
-
-#[test]
-fn opencode_tokens_fill_gaps_when_native_fields_absent() {
-    let chunk = r#"data: {"id":"x","object":"chat.completion.chunk","choices":[],"usage":{"opencode":{"cost":0.00000100,"billing_source":"go","tokens":{"input":11,"output":22,"reasoning":5,"cache_read":3,"cache_write_5m":4,"cache_write_1h":6}}}}
-
-"#;
-    let mut metering = EgressMetering::new();
-    let actions = metering.transform(
-        sse_frame(chunk),
-        &downstream_context(ProtocolFamily::OpenAiChatCompletions),
-    );
-    let (_, emitted) = split_actions(actions);
-    assert_eq!(emitted.len(), 1);
-    let obs = &emitted[0];
-    assert_eq!(obs.input_tokens(), Some(11));
-    assert_eq!(obs.output_tokens(), Some(22));
-    assert_eq!(obs.reasoning_tokens(), Some(5));
-    assert_eq!(obs.cache_read_tokens(), Some(3));
-    assert_eq!(obs.cache_write_tokens(), Some(10), "write_5m + write_1h");
 }
 
 #[test]
@@ -335,27 +314,6 @@ fn absent_cost_yields_tokens_only_observation() {
     assert!(emitted[0].cost().is_none());
     assert!(emitted[0].billing_source().is_none());
     assert_eq!(emitted[0].input_tokens(), Some(10));
-}
-
-#[test]
-fn cost_lexeme_is_never_reformatted() {
-    for lexeme in ["0.10", "1e-5", "0.000000001"] {
-        let chunk = format!(
-            "data: {{\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"choices\":[],\"usage\":{{\"prompt_tokens\":1,\"completion_tokens\":1,\"opencode\":{{\"cost\":{lexeme}}}}}}}\n\n"
-        );
-        let mut metering = EgressMetering::new();
-        let actions = metering.transform(
-            sse_frame(&chunk),
-            &downstream_context(ProtocolFamily::OpenAiChatCompletions),
-        );
-        let (_, emitted) = split_actions(actions);
-        assert_eq!(emitted.len(), 1, "lexeme={lexeme}");
-        assert_eq!(
-            emitted[0].cost().map(|c| c.as_decimal_lexeme()),
-            Some(lexeme),
-            "lexeme={lexeme} must survive byte-exact"
-        );
-    }
 }
 
 #[test]
@@ -445,79 +403,86 @@ fn oversized_non_streaming_body_still_forwards_byte_identical() {
     );
 }
 
+/// Test double for the extension merge mechanics: fills every token field and
+/// emits fixed cost fields, so the tests can prove which values win.
+struct MergeProbe;
+
+impl UsageExtension for MergeProbe {
+    fn fill_tokens(&self, _usage: &Value, _native: &ObservedTokens) -> TokenFills {
+        TokenFills {
+            input: Some(1),
+            output: Some(2),
+            reasoning: Some(3),
+            cache_read: Some(4),
+            cache_write: Some(5),
+        }
+    }
+
+    fn cost_fields(
+        &self,
+        _usage: &Value,
+        model: Option<&str>,
+        tokens: &ObservedTokens,
+    ) -> CostFields {
+        // The probe echoes what it was given so tests can verify the final
+        // post-merge tokens reach cost resolution.
+        assert_eq!(model, Some("probe-model"));
+        assert_eq!(tokens.input(), Some(10));
+        CostFields {
+            cost_lexeme: Some("0.5".to_owned()),
+            billing_source: Some("probe".to_owned()),
+            allowance_lexeme: Some("0.25".to_owned()),
+        }
+    }
+}
+
 #[test]
-fn subscription_zero_cost_falls_back_to_nonzero_list_cost() {
-    let body = br#"{"id":"chatcmpl-1","object":"chat.completion","model":"beam-contributor","usage":{"prompt_tokens":51,"completion_tokens":31,"cost":0,"opencode":{"billing_source":"go","list_cost":0.0042,"allowance":0,"tokens":{"input":51,"output":31}}}}"#;
-    let mut metering = EgressMetering::new();
+fn extension_fills_only_fields_native_extraction_lacks() {
+    let chunk = r#"data: {"id":"x","object":"chat.completion.chunk","model":"probe-model","choices":[],"usage":{"prompt_tokens":10}}
+
+"#;
+    let mut metering = EgressMetering::new().with_extension(Arc::new(MergeProbe));
     let actions = metering.transform(
-        Frame::BodyChunk(BodyChunk::from_bytes(body.to_vec())),
+        sse_frame(chunk),
         &downstream_context(ProtocolFamily::OpenAiChatCompletions),
     );
     let (_, emitted) = split_actions(actions);
     assert_eq!(emitted.len(), 1);
     let obs = &emitted[0];
+    assert_eq!(obs.input_tokens(), Some(10), "native wins over the fill");
+    assert_eq!(
+        obs.output_tokens(),
+        Some(2),
+        "fill lands when native absent"
+    );
+    assert_eq!(obs.reasoning_tokens(), Some(3));
+    assert_eq!(obs.cache_read_tokens(), Some(4));
+    assert_eq!(obs.cache_write_tokens(), Some(5));
     assert_eq!(
         obs.cost().map(|c| c.as_decimal_lexeme()),
-        Some("0.0042"),
-        "subscription zero cost is a routing artifact; list_cost is the consumption measure"
+        Some("0.5"),
+        "extension cost fields reach the observation"
     );
+    assert_eq!(obs.billing_source(), Some("probe"));
+    assert_eq!(obs.allowance().map(|a| a.as_decimal_lexeme()), Some("0.25"));
 }
 
 #[test]
-fn zero_cost_is_truthful_under_free_billing() {
-    let body = br#"{"id":"chatcmpl-1b","object":"chat.completion","model":"free-model","usage":{"prompt_tokens":51,"completion_tokens":31,"cost":0,"opencode":{"billing_source":"free","list_cost":0.0042,"allowance":0,"tokens":{"input":51,"output":31}}}}"#;
+fn no_extension_means_no_cost_fields() {
+    let chunk = r#"data: {"id":"x","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":10,"opencode":{"cost":0.5,"tokens":{"input":10}}}}
+
+"#;
     let mut metering = EgressMetering::new();
     let actions = metering.transform(
-        Frame::BodyChunk(BodyChunk::from_bytes(body.to_vec())),
+        sse_frame(chunk),
         &downstream_context(ProtocolFamily::OpenAiChatCompletions),
     );
     let (_, emitted) = split_actions(actions);
     assert_eq!(emitted.len(), 1);
+    assert!(emitted[0].cost().is_none());
     assert_eq!(
-        emitted[0].cost().map(|c| c.as_decimal_lexeme()),
-        Some("0"),
-        "free billing never falls back to list_cost"
+        emitted[0].output_tokens(),
+        None,
+        "provider token blocks stay invisible without the extension"
     );
-}
-
-#[test]
-fn message_delta_real_world_go_billing_collects_cost_and_allowance() {
-    // Real upstream shape (2026-12): subscription-billed Messages streams report
-    // top-level cost as zero with list_cost/allowance carrying fractional dollars.
-    let event = r#"data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"cache_creation_input_tokens":0,"cache_read_input_tokens":50304,"cost":0,"input_tokens":3245,"opencode":{"allowance":0.00060652,"billing_source":"go","list_cost":0.00101086,"tokens":{"cache_read":50304,"cache_write_1h":0,"cache_write_5m":0,"input":3245,"output":622,"reasoning":306}},"output_tokens":622}}"#;
-    let mut metering = EgressMetering::new();
-    let frame = sse_frame(event);
-    let actions = metering.transform(
-        frame,
-        &downstream_context(ProtocolFamily::AnthropicMessages),
-    );
-    let (_, emitted) = split_actions(actions);
-    assert_eq!(emitted.len(), 1);
-    let obs = &emitted[0];
-    assert_eq!(
-        obs.cost().map(|c| c.as_decimal_lexeme()),
-        Some("0.00101086"),
-        "go-billing zero cost falls back to list_cost"
-    );
-    assert_eq!(
-        obs.allowance().map(|a| a.as_decimal_lexeme()),
-        Some("0.00060652"),
-        "fractional-dollar allowance survives the wire"
-    );
-    assert_eq!(obs.cache_read_tokens(), Some(50304));
-    assert_eq!(obs.billing_source(), Some("go"));
-}
-
-#[test]
-fn list_cost_is_observed_when_opencode_cost_and_top_level_cost_are_absent() {
-    let body = br#"{"id":"chatcmpl-2","object":"chat.completion","model":"glm-5","usage":{"prompt_tokens":51,"completion_tokens":31,"opencode":{"billing_source":"go","list_cost":0.0042,"allowance":1,"tokens":{"input":51,"output":31}}}}"#;
-    let mut metering = EgressMetering::new();
-    let actions = metering.transform(
-        Frame::BodyChunk(BodyChunk::from_bytes(body.to_vec())),
-        &downstream_context(ProtocolFamily::OpenAiChatCompletions),
-    );
-    let (_, emitted) = split_actions(actions);
-    assert_eq!(emitted.len(), 1);
-    let obs = &emitted[0];
-    assert_eq!(obs.cost().map(|c| c.as_decimal_lexeme()), Some("0.0042"));
 }

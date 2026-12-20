@@ -157,6 +157,12 @@ kinds = ["uses"]
 reason = "Metering consumes usage observations produced by egress transforms"
 
 [[link]]
+from = "upstream"
+to = "pipeline/transforms"
+kinds = ["uses"]
+reason = "Provider adapters implement the usage-extension port with provider-specific extraction moved out of the pipeline"
+
+[[link]]
 from = "app"
 to = "edge/http"
 kinds = ["uses"]
@@ -304,6 +310,12 @@ from = "account"
 to = "console/usecases"
 kinds = ["uses", "implements"]
 reason = "The account service hosts console use cases in-process and implements their pool port"
+
+[[link]]
+from = "app"
+to = "upstream/deepseek"
+kinds = ["uses"]
+reason = "The composition root registers and assembles the approved DeepSeek provider adapter"
 
 [[complexity]]
 bricks = "tag:kit"

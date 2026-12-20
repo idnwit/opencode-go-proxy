@@ -126,4 +126,11 @@ fn kernel_meters(wire: &MetersWire) -> UpstreamMeters {
         convert(wire.weekly()),
         convert(wire.monthly()),
     )
+    .with_availability(wire.availability().map(|snapshot| {
+        ocp_kernel_keypool::AvailabilitySnapshot {
+            available: snapshot.available,
+            observed_at_unix: snapshot.observed_at_unix,
+            balances: snapshot.balances.clone(),
+        }
+    }))
 }

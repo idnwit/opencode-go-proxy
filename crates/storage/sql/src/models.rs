@@ -96,6 +96,10 @@ pub(crate) struct UpstreamKeyRow {
     #[unique]
     #[column(type = varchar(255))]
     pub(crate) secret: String,
+    #[column(type = varchar(64))]
+    pub(crate) provider: String,
+    #[column(type = text)]
+    pub(crate) config_json: Option<String>,
     pub(crate) enabled: bool,
     pub(crate) free_models_enabled: bool,
     pub(crate) trace_enabled: bool,

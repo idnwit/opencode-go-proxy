@@ -473,6 +473,9 @@ async fn delete_key_removes_row_and_returns_refreshed_live_fragment() {
 #[test]
 fn absent_meter_renders_dash_never_zero_percent() {
     let row = ocp_console_usecases::PoolKeyRow {
+        provider: "opencode-go".to_owned(),
+        availability: None,
+        supports_balance: false,
         key_id: KeyId::new("k1"),
         masked: "oc_sk_abcd…wxyz".to_owned(),
         added_at_unix: crate::testsupport::NOW - 86_400,
@@ -508,6 +511,9 @@ fn assert_no_hydration_artifacts(body: &str, case: &str) {
 #[test]
 fn pool_fragments_escape_hostile_text_and_strip_hydration_markers() {
     let row = ocp_console_usecases::PoolKeyRow {
+        provider: "opencode-go".to_owned(),
+        availability: None,
+        supports_balance: false,
         key_id: KeyId::new("k1"),
         masked: "</div><script>alert(1)</script>".to_owned(),
         added_at_unix: crate::testsupport::NOW - 86_400,

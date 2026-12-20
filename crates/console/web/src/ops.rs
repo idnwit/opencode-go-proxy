@@ -197,6 +197,21 @@ pub trait ConsoleOperations: Send + Sync + 'static {
         identity: ConsoleIdentity,
     ) -> impl Future<Output = Result<AdminPoolView, ConsoleError>> + Send;
 
+    fn provider_definitions(&self) -> Vec<ocp_upstream_contract::ProviderDefinition> {
+        Vec::new()
+    }
+
+    fn add_provider_key(
+        &self,
+        identity: ConsoleIdentity,
+        secret: String,
+        provider: String,
+        config: String,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send {
+        let _ = (identity, secret, provider, config);
+        async { Err(ConsoleError::InvalidInput) }
+    }
+
     /// Adds one upstream key at runtime; admin only.
     fn add_pool_key(
         &self,

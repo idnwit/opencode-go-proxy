@@ -19,7 +19,6 @@ fn upstream_context(protocol: ProtocolFamily) -> TransformContext {
     TransformContext::new(
         Direction::DownstreamToUpstream,
         protocol,
-        Some("sess-synthesized-123".to_owned()),
         Some(SecretHeader::new("Bearer oc_sk_fake_test_key".to_owned())),
     )
 }
@@ -69,21 +68,10 @@ fn authorization_is_replaced_with_upstream_key() {
 }
 
 #[test]
-fn session_header_synthesized_when_absent() {
-    let mut rewrite = IngressRewrite::new(config());
-    let head = "POST /openai/v1/responses HTTP/1.1\r\nHost: x\r\n\r\n";
-    let out = rewritten_head(rewrite.transform(
-        head_frame(head),
-        &upstream_context(ProtocolFamily::OpenAiResponses),
-    ));
-    assert!(
-        out.contains("x-opencode-session: sess-synthesized-123\r\n"),
-        "out={out}"
-    );
-}
-
-#[test]
-fn session_header_forwarded_unchanged_when_present() {
+fn client_session_header_passes_through_as_ordinary_header() {
+    // Session semantics are the provider adapter's structural behavior; the
+    // rewrite treats client session headers as ordinary pass-through headers
+    // (`docs/architecture/07-provider-plugging.md`).
     let mut rewrite = IngressRewrite::new(config());
     let head =
         "POST /openai/v1/responses HTTP/1.1\r\nx-opencode-session: client-own-session\r\n\r\n";
@@ -95,7 +83,6 @@ fn session_header_forwarded_unchanged_when_present() {
         out.contains("x-opencode-session: client-own-session\r\n"),
         "out={out}"
     );
-    assert!(!out.contains("sess-synthesized-123"), "out={out}");
 }
 
 #[test]
@@ -134,7 +121,6 @@ fn inbound_authorization_stripped_when_no_upstream_secret() {
     let context = TransformContext::new(
         Direction::DownstreamToUpstream,
         ProtocolFamily::OpenAiResponses,
-        Some("sess-1".to_owned()),
         None,
     );
     let out = rewritten_head(rewrite.transform(head_frame(head), &context));
@@ -254,7 +240,6 @@ fn downstream_direction_frames_pass_untouched() {
     let context = TransformContext::new(
         Direction::UpstreamToDownstream,
         ProtocolFamily::OpenAiChatCompletions,
-        None,
         None,
     );
     let body = br#"{"model":"m","messages":[]}"#;

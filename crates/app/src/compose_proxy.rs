@@ -21,23 +21,24 @@
 use std::fmt;
 use std::sync::Arc;
 
-use ocp_edge_forward::{ClockFn, Forwarder, IdGenFn, SharedKeyMaterial};
+use ocp_edge_forward::{ClockFn, Forwarder, IdGenFn, ProviderRouter, SharedKeyMaterial};
 use ocp_edge_http::{HttpConfig, HttpServer, inference_router};
 use ocp_kernel_keypool::KeyPool;
-use ocp_pipeline_transforms::IngressRewriteConfig;
+use ocp_pipeline_transforms::{IngressRewriteConfig, SharedUsageExtension};
+use ocp_upstream_deepseek::{DeepSeekClient, DeepSeekConfig, DeepSeekUsageExtension};
 use ocp_upstream_opencode_go::OpenCodeGoClient;
 
 use crate::config::{
     DEFAULT_CONSOLE_SERVICE_URL, DEFAULT_EDGE_BIND, DEFAULT_POOL_SYNC_INTERVAL_SECS,
     DEFAULT_UPSTREAM_BASE_URL, DEFAULT_USAGE_ROLLUP_INTERVAL_SECS, DEFAULT_USER_AGENT,
-    ENV_CONSOLE_SERVICE_URL, ENV_EDGE_BIND, ENV_INJECT_INCLUDE_USAGE, ENV_METER_POLL_INTERVAL_SECS,
-    ENV_POOL_SYNC_INTERVAL_SECS, ENV_UPSTREAM_BASE_URL, ENV_USAGE_ROLLUP_INTERVAL_SECS,
-    ENV_USER_AGENT, collect, parse_service_token,
+    ENV_CONSOLE_SERVICE_URL, ENV_DEEPSEEK_BASE_URL, ENV_EDGE_BIND, ENV_INJECT_INCLUDE_USAGE,
+    ENV_METER_POLL_INTERVAL_SECS, ENV_POOL_SYNC_INTERVAL_SECS, ENV_UPSTREAM_BASE_URL,
+    ENV_USAGE_ROLLUP_INTERVAL_SECS, ENV_USER_AGENT, collect, parse_service_token,
 };
 use crate::env::{optional, parse_bool};
 use crate::meter_poll::{DEFAULT_METER_POLL_INTERVAL_SECS, spawn_meter_poll_loop};
 use crate::pool_sync::spawn_pool_sync_loop;
-use crate::shared_upstream::SharedUpstream;
+use crate::shared_upstream::{PROVIDER_DEEPSEEK, PROVIDER_OPENCODE_GO, SharedUpstream};
 use crate::system::{hex, now_unix_millis, secure_random_bytes};
 use crate::{AppError, ProductionForwarder};
 
@@ -45,6 +46,7 @@ use crate::{AppError, ProductionForwarder};
 pub struct ProxyBinConfig {
     edge_bind: String,
     upstream_base_url: String,
+    deepseek_base_url: String,
     user_agent: String,
     inject_include_usage: bool,
     console_url: String,
@@ -84,6 +86,14 @@ impl ProxyBinConfig {
         if !crate::validate::valid_service_url(&upstream_base_url) {
             return Err(AppError::Config("invalid upstream base url"));
         }
+        let deepseek_base_url = optional(
+            &vars,
+            ENV_DEEPSEEK_BASE_URL,
+            DeepSeekConfig::DEFAULT_BASE_URL,
+        );
+        if !crate::validate::valid_service_url(&deepseek_base_url) {
+            return Err(AppError::Config("invalid deepseek base url"));
+        }
         let user_agent = optional(&vars, ENV_USER_AGENT, DEFAULT_USER_AGENT);
         let inject_include_usage =
             parse_bool(vars.get(ENV_INJECT_INCLUDE_USAGE).map(String::as_str), true)?;
@@ -107,6 +117,7 @@ impl ProxyBinConfig {
         Ok(Self {
             edge_bind,
             upstream_base_url,
+            deepseek_base_url,
             user_agent,
             inject_include_usage,
             console_url,
@@ -179,23 +190,12 @@ pub async fn build_proxy(config: &ProxyBinConfig) -> Result<ProxyServices, AppEr
     )
     .map_err(|_| AppError::Config("invalid console service configuration"))?;
     let material = SharedKeyMaterial::new();
-    let upstream_config = ocp_upstream_opencode_go::OpenCodeGoConfig::new(
-        config.upstream_base_url.clone(),
-        config.user_agent.clone(),
-    )
-    .map_err(|_| AppError::Config("invalid upstream configuration"))?;
-    let upstream = SharedUpstream::new(
-        OpenCodeGoClient::new(upstream_config)
-            .map_err(|_| AppError::Adapter("opencode-go client construction failed"))?,
-    );
     let rollup_accumulator = Arc::new(ocp_internal_client::UsageRollupAccumulator::new());
-    let forwarder = Arc::new(wire_forwarder(
-        config,
-        &client,
-        material.clone(),
-        upstream,
-        Arc::clone(&rollup_accumulator),
-    ));
+    let forwarders = build_forwarders(config, &client, &material, &rollup_accumulator)?;
+    let mut router = ProviderRouter::new(PROVIDER_OPENCODE_GO);
+    for (provider, forwarder) in &forwarders {
+        router = router.with_provider(provider, Arc::clone(forwarder));
+    }
     let (first_sync_tx, first_sync_rx) = tokio::sync::watch::channel(false);
     ocp_internal_client::spawn_usage_rollup_loop(
         Arc::new(client.clone()),
@@ -203,27 +203,96 @@ pub async fn build_proxy(config: &ProxyBinConfig) -> Result<ProxyServices, AppEr
         config.usage_rollup_interval_secs,
     );
     spawn_pool_sync_loop(
-        Arc::clone(&forwarder),
+        forwarders.clone(),
         client,
         material,
         config.sync_interval_secs,
         Arc::new(now_unix_millis),
         first_sync_tx,
+        crate::provider_registry::ProviderAssemblyConfig {
+            opencode_base_url: config.upstream_base_url.clone(),
+            deepseek_base_url: config.deepseek_base_url.clone(),
+            user_agent: config.user_agent.clone(),
+        },
     );
-    spawn_meter_poll_loop(
-        Arc::clone(&forwarder),
-        config.meter_poll_interval_secs,
-        first_sync_rx,
-    );
+    for (_, forwarder) in forwarders {
+        spawn_meter_poll_loop(
+            forwarder,
+            config.meter_poll_interval_secs,
+            first_sync_rx.clone(),
+        );
+    }
+    let router = Arc::new(router);
     let edge_config = HttpConfig::new(config.edge_bind.clone())
         .map_err(|_| AppError::Config("invalid edge bind"))?;
     // Inference endpoints only: admin actions live in the console htmx UI
     // under `/admin/*`; the proxy edge carries no admin surface.
-    let edge = HttpServer::new(edge_config, inference_router(Arc::clone(&forwarder)));
+    let edge = HttpServer::new(edge_config, inference_router(router));
     Ok(ProxyServices {
         edge,
         bind: config.edge_bind.clone(),
     })
+}
+
+fn build_forwarders(
+    config: &ProxyBinConfig,
+    client: &ocp_internal_client::InternalClient,
+    material: &SharedKeyMaterial,
+    rollup_accumulator: &Arc<ocp_internal_client::UsageRollupAccumulator>,
+) -> Result<Vec<(String, Arc<ProductionForwarder>)>, AppError> {
+    let upstream_config = ocp_upstream_opencode_go::OpenCodeGoConfig::new(
+        config.upstream_base_url.clone(),
+        config.user_agent.clone(),
+    )
+    .map_err(|_| AppError::Config("invalid upstream configuration"))?;
+    let upstream = SharedUpstream::from_opencode_go(
+        OpenCodeGoClient::new(upstream_config)
+            .map_err(|_| AppError::Adapter("opencode-go client construction failed"))?,
+    );
+    let deepseek_config =
+        DeepSeekConfig::new(config.deepseek_base_url.clone(), config.user_agent.clone())
+            .map_err(|_| AppError::Config("invalid deepseek configuration"))?;
+    let deepseek_upstream = SharedUpstream::from_deepseek(
+        DeepSeekClient::new(deepseek_config)
+            .map_err(|_| AppError::Adapter("deepseek client construction failed"))?,
+    );
+    // docs/architecture/07-provider-plugging.md: one forwarder per provider
+    // partition, each with its own pool, usage extension, and upstream
+    // client; the router owns only model-prefix dispatch.
+    let opencode_forwarder = Arc::new(
+        wire_forwarder(
+            config,
+            client,
+            material.clone(),
+            upstream,
+            Some(Arc::new(ocp_upstream_opencode_go::OpenCodeGoUsageExtension)),
+            Arc::clone(rollup_accumulator),
+        )
+        .with_provider(PROVIDER_OPENCODE_GO),
+    );
+    let deepseek_forwarder = Arc::new(
+        wire_forwarder(
+            config,
+            client,
+            material.clone(),
+            deepseek_upstream,
+            Some(Arc::new(DeepSeekUsageExtension::with_published_prices(
+                Arc::new(|| now_unix_millis() / 1000),
+            ))),
+            Arc::clone(rollup_accumulator),
+        )
+        .with_provider(PROVIDER_DEEPSEEK),
+    );
+    Ok(vec![
+        (
+            PROVIDER_OPENCODE_GO.to_owned(),
+            Arc::clone(&opencode_forwarder),
+        ),
+        (
+            PROVIDER_DEEPSEEK.to_owned(),
+            Arc::clone(&deepseek_forwarder),
+        ),
+    ])
 }
 
 /// Wires the runtime forwarder: remote validation, remote key material, an
@@ -233,6 +302,7 @@ fn wire_forwarder(
     client: &ocp_internal_client::InternalClient,
     material: SharedKeyMaterial,
     upstream: SharedUpstream,
+    usage_extension: Option<SharedUsageExtension>,
     rollup_accumulator: Arc<ocp_internal_client::UsageRollupAccumulator>,
 ) -> ProductionForwarder {
     let clock: ClockFn = Arc::new(now_unix_millis);
@@ -250,6 +320,7 @@ fn wire_forwarder(
         ocp_edge_forward::MaterialMode::Remote(material),
         KeyPool::new(vec![]),
         rewrite,
+        usage_extension,
         clock,
         ids,
         ocp_internal_client::remote_usage_sink_with_rollup(client.clone(), rollup_accumulator),

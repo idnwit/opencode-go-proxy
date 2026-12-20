@@ -1,55 +1,152 @@
-//! Cloneable upstream-client handle used only by the composition root.
+// roadmap: RM-A4
+//! The type-level provider registry: one cloneable upstream handle per
+//! registered provider, unified behind a single enum so per-provider
+//! forwarders share one concrete type.
+//!
+//! `docs/architecture/07-provider-plugging.md`: providers extend the system
+//! horizontally — registering one means adding one variant here plus its
+//! composition wiring, never a core conditional. The enum is exhaustive at
+//! compile time, which is exactly what the static registry wants: adding a
+//! provider without wiring its dispatch is a compile error, not a runtime
+//! surprise.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use ocp_upstream_contract::{
-    ModelCatalog, UpstreamClient, UpstreamCredential, UpstreamError, UpstreamRequest,
-    UpstreamResponseHead, UpstreamUsage,
+    ModelCatalog, UpstreamClient, UpstreamCredential, UpstreamError, UpstreamExchange,
+    UpstreamRequest, UpstreamResponseHead, UpstreamUsage,
 };
+use ocp_upstream_deepseek::{DeepSeekClient, DeepSeekExchange};
 use ocp_upstream_opencode_go::{OpenCodeGoClient, OpenCodeGoExchange};
 
-/// Cloneable handle sharing the one opencode-go HTTP client connection pool.
+/// The registered provider ids of `docs/specs/core/08-provider-routing.md`.
+pub(crate) const PROVIDER_OPENCODE_GO: &str = "opencode-go";
+pub(crate) const PROVIDER_DEEPSEEK: &str = "deepseek";
+
+/// Cloneable upstream handle dispatching to one registered provider client.
+#[derive(Clone)]
+enum ProviderClient {
+    /// The opencode-go subscription upstream.
+    OpenCodeGo(Arc<OpenCodeGoClient>),
+    /// The DeepSeek pay-as-you-go upstream.
+    DeepSeek(Arc<DeepSeekClient>),
+}
+
 #[derive(Clone)]
 pub struct SharedUpstream {
-    inner: Arc<OpenCodeGoClient>,
+    inner: ProviderClient,
+    clients: Arc<parking_lot::RwLock<Option<std::collections::HashMap<String, ProviderClient>>>>,
 }
 
 impl SharedUpstream {
-    /// Creates a shared upstream handle from the concrete v1 client.
-    pub(crate) fn new(client: OpenCodeGoClient) -> Self {
+    pub(crate) fn replace_clients(
+        &self,
+        clients: std::collections::HashMap<String, SharedUpstream>,
+    ) {
+        *self.clients.write() = Some(
+            clients
+                .into_iter()
+                .map(|(secret, client)| (secret, client.inner))
+                .collect(),
+        );
+    }
+
+    fn client_for(&self, credential: &UpstreamCredential) -> Result<ProviderClient, UpstreamError> {
+        match &*self.clients.read() {
+            Some(clients) => clients
+                .get(credential.expose())
+                .cloned()
+                .ok_or(UpstreamError::InvalidCredential),
+            None => Ok(self.inner.clone()),
+        }
+    }
+
+    /// Creates a shared upstream handle from the opencode-go client.
+    pub(crate) fn from_opencode_go(client: OpenCodeGoClient) -> Self {
         Self {
-            inner: Arc::new(client),
+            inner: ProviderClient::OpenCodeGo(Arc::new(client)),
+            clients: Arc::default(),
+        }
+    }
+
+    /// Creates a shared upstream handle from the DeepSeek client.
+    pub(crate) fn from_deepseek(client: DeepSeekClient) -> Self {
+        Self {
+            inner: ProviderClient::DeepSeek(Arc::new(client)),
+            clients: Arc::default(),
+        }
+    }
+}
+
+/// The live exchange of one registered provider, dispatched by variant.
+pub enum SharedExchange {
+    /// An opencode-go exchange.
+    OpenCodeGo(OpenCodeGoExchange),
+    /// A DeepSeek exchange.
+    DeepSeek(DeepSeekExchange),
+}
+
+impl UpstreamExchange for SharedExchange {
+    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, UpstreamError> {
+        match self {
+            Self::OpenCodeGo(exchange) => exchange.next_chunk().await,
+            Self::DeepSeek(exchange) => exchange.next_chunk().await,
+        }
+    }
+
+    async fn cancel(self) -> Result<(), UpstreamError> {
+        match self {
+            Self::OpenCodeGo(exchange) => exchange.cancel().await,
+            Self::DeepSeek(exchange) => exchange.cancel().await,
         }
     }
 }
 
 impl UpstreamClient for SharedUpstream {
-    type Exchange = OpenCodeGoExchange;
+    type Exchange = SharedExchange;
 
     async fn open_exchange(
         &self,
         request: UpstreamRequest,
         credential: &UpstreamCredential,
     ) -> Result<(UpstreamResponseHead, Self::Exchange), UpstreamError> {
-        self.inner.open_exchange(request, credential).await
+        match self.client_for(credential)? {
+            ProviderClient::OpenCodeGo(client) => {
+                let (head, exchange) = client.open_exchange(request, credential).await?;
+                Ok((head, SharedExchange::OpenCodeGo(exchange)))
+            }
+            ProviderClient::DeepSeek(client) => {
+                let (head, exchange) = client.open_exchange(request, credential).await?;
+                Ok((head, SharedExchange::DeepSeek(exchange)))
+            }
+        }
     }
 
     async fn model_catalog(
         &self,
         credential: &UpstreamCredential,
     ) -> Result<ModelCatalog, UpstreamError> {
-        self.inner.model_catalog(credential).await
+        match self.client_for(credential)? {
+            ProviderClient::OpenCodeGo(client) => client.model_catalog(credential).await,
+            ProviderClient::DeepSeek(client) => client.model_catalog(credential).await,
+        }
     }
 
     async fn usage(&self, credential: &UpstreamCredential) -> Result<UpstreamUsage, UpstreamError> {
-        self.inner.usage(credential).await
+        match self.client_for(credential)? {
+            ProviderClient::OpenCodeGo(client) => client.usage(credential).await,
+            ProviderClient::DeepSeek(client) => client.usage(credential).await,
+        }
     }
 
     async fn free_models(
         &self,
         credential: &UpstreamCredential,
     ) -> Result<HashSet<String>, UpstreamError> {
-        self.inner.free_models(credential).await
+        match self.client_for(credential)? {
+            ProviderClient::OpenCodeGo(client) => client.free_models(credential).await,
+            ProviderClient::DeepSeek(client) => client.free_models(credential).await,
+        }
     }
 }

@@ -18,8 +18,9 @@ pub use report::{
     UsageRollupRequest, UsageRollupResponse, UsageStatusWire,
 };
 pub use sync::{
-    AuthoritativeKeyWire, DisableCauseWire, FailureClassWire, KeyMaterial, MeterSnapshotWire,
-    MeterStatusWire, MetersWire, PoolSyncRequest, PoolSyncResponse, RuntimeKeyStatusWire,
+    AuthoritativeKeyWire, AvailabilityWire, DisableCauseWire, FailureClassWire, KeyMaterial,
+    MeterSnapshotWire, MeterStatusWire, MetersWire, PoolSyncRequest, PoolSyncResponse,
+    RuntimeKeyStatusWire,
 };
 pub use token::{ServiceToken, ServiceTokenError};
 pub use validate::{KeyHash, QuotaVerdict, ValidateRequest, ValidateResponse};

@@ -14,6 +14,8 @@ fn key_from_row(row: UpstreamKeyRow) -> Result<StoredUpstreamKey, StorageError> 
         row.enabled,
         row.created_at_unix,
     )
+    .with_provider(row.provider)
+    .with_config_json(row.config_json)
     .with_free_models_enabled(row.free_models_enabled)
     .with_trace_enabled(row.trace_enabled)
     .with_last_enabled_at_unix(row.last_enabled_at_unix)
@@ -59,6 +61,8 @@ async fn write_key(tx: &mut Transaction<'_>, key: &StoredUpstreamKey) -> Result<
         Some(mut row) => {
             row.update()
                 .secret(secret)
+                .provider(key.provider())
+                .config_json(key.config_json().map(str::to_owned))
                 .enabled(key.enabled())
                 .free_models_enabled(key.free_models_enabled())
                 .trace_enabled(key.trace_enabled())
@@ -73,6 +77,8 @@ async fn write_key(tx: &mut Transaction<'_>, key: &StoredUpstreamKey) -> Result<
             UpstreamKeyRow::create()
                 .id(key.id().as_str())
                 .secret(secret)
+                .provider(key.provider())
+                .config_json(key.config_json().map(str::to_owned))
                 .enabled(key.enabled())
                 .free_models_enabled(key.free_models_enabled())
                 .trace_enabled(key.trace_enabled())

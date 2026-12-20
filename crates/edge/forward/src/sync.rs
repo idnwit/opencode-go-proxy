@@ -270,6 +270,9 @@ where
     /// Refreshes the cached `free_models` set from the provider catalog with
     /// one key's credential; a failed poll keeps the last snapshot.
     async fn refresh_free_models(&self, credential: &UpstreamCredential) -> bool {
+        if let Ok(catalog) = self.upstream.model_catalog(credential).await {
+            *self.catalog_cache.write() = Some(catalog.as_bytes().to_vec());
+        }
         match self.upstream.free_models(credential).await {
             Ok(models) => {
                 tracing::info!(count = models.len(), "free_models refreshed");
@@ -341,6 +344,13 @@ fn meters_wire(status: &KeyStatus) -> MetersWire {
         convert(meters.weekly()),
         convert(meters.monthly()),
     )
+    .with_availability(meters.availability().map(|snapshot| {
+        ocp_internal_api::AvailabilityWire {
+            available: snapshot.available,
+            observed_at_unix: snapshot.observed_at_unix,
+            balances: snapshot.balances.clone(),
+        }
+    }))
 }
 
 /// Converts the forwarder ops snapshot into the sync-report wire payload of

@@ -13,7 +13,7 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, Response, StatusCode, Uri};
 use axum::response::IntoResponse;
-use axum::routing::{Router, post};
+use axum::routing::{Router, get, post};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use ocp_edge_api::{
@@ -59,6 +59,7 @@ where
     H::Exchange: InferenceExchange + Send + 'static,
 {
     Router::new()
+        .route("/openai/v1/models", get(catalog::<H>))
         .route("/anthropic/v1/messages", post(inference::<H>))
         .route("/openai/v1/responses", post(inference::<H>))
         .route("/openai/v1/chat/completions", post(inference::<H>))
@@ -217,6 +218,22 @@ fn proxy_error_response(error: ProxyError) -> Response<Body> {
         b"{\"type\":\"error\",\"error\":{\"type\":\"Error\",\"message\":\"internal\"}}".to_vec()
     });
     (status, [("content-type", "application/json")], body).into_response()
+}
+
+async fn catalog<H>(State(handler): State<Arc<H>>, headers: HeaderMap) -> Response<Body>
+where
+    H: InferenceHandler + Send + Sync + 'static,
+{
+    let Some(credential) = bearer(&headers) else {
+        return proxy_error_response(ProxyError::new(
+            ErrorCode::UnauthenticatedError,
+            "missing or unknown downstream key",
+        ));
+    };
+    match handler.catalog(&credential).await {
+        Ok(bytes) => ([("content-type", "application/json")], bytes).into_response(),
+        Err(error) => proxy_error_response(error),
+    }
 }
 
 #[cfg(test)]

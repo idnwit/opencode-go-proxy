@@ -360,3 +360,86 @@ pub(crate) fn id_gen() -> Arc<dyn Fn() -> String + Send + Sync> {
         format!("ur-{}", *guard)
     })
 }
+
+/// Test-support usage extension replicating the opencode-go wire extension
+/// minimally, so edge integration tests can assert that extension-produced
+/// cost fields flow through the metering plumbing into usage records. The
+/// real logic lives in `crates/upstream/opencode-go` and is covered by its
+/// own tests; edge tests prove plumbing, not provider semantics
+/// (`docs/architecture/07-provider-plugging.md`).
+pub(crate) struct TestUsageExtension;
+
+impl ocp_pipeline_transforms::UsageExtension for TestUsageExtension {
+    fn fill_tokens(
+        &self,
+        usage: &serde_json::Value,
+        _native: &ocp_pipeline_core::ObservedTokens,
+    ) -> ocp_pipeline_transforms::TokenFills {
+        let oc_tokens = usage.get("opencode").and_then(|oc| oc.get("tokens"));
+        let pick = |key: &str| {
+            oc_tokens
+                .and_then(|t| t.get(key))
+                .and_then(serde_json::Value::as_u64)
+        };
+        let cache_write = pick("cache_write").or_else(|| {
+            match (pick("cache_write_5m"), pick("cache_write_1h")) {
+                (None, None) => None,
+                (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+            }
+        });
+        ocp_pipeline_transforms::TokenFills {
+            input: pick("input"),
+            output: pick("output"),
+            reasoning: pick("reasoning"),
+            cache_read: pick("cache_read"),
+            cache_write,
+        }
+    }
+
+    fn cost_fields(
+        &self,
+        usage: &serde_json::Value,
+        _model: Option<&str>,
+        _tokens: &ocp_pipeline_core::ObservedTokens,
+    ) -> ocp_pipeline_transforms::CostFields {
+        fn lexeme(v: &serde_json::Value) -> Option<&str> {
+            match v {
+                serde_json::Value::Number(n) => Some(n.as_str()),
+                _ => None,
+            }
+        }
+        let nonzero = |l: &str| l.bytes().any(|b| b != b'0' && b != b'.');
+        let opencode = usage.get("opencode");
+        let billing_source = opencode
+            .and_then(|oc| oc.get("billing_source"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        let oc_cost = opencode.and_then(|oc| oc.get("cost")).and_then(lexeme);
+        let top_cost = usage.get("cost").and_then(lexeme);
+        let list_cost = opencode.and_then(|oc| oc.get("list_cost")).and_then(lexeme);
+        let mut cost = [oc_cost, top_cost]
+            .into_iter()
+            .flatten()
+            .find(|c| nonzero(c));
+        if cost.is_none() {
+            let subscription = matches!(billing_source.as_deref(), Some("go") | Some("go-plus"));
+            if subscription && let Some(list) = list_cost.filter(|l| nonzero(l)) {
+                cost = Some(list);
+            }
+        }
+        let cost = cost.or(oc_cost).or(top_cost).or(list_cost);
+        ocp_pipeline_transforms::CostFields {
+            cost_lexeme: cost.map(str::to_owned),
+            billing_source,
+            allowance_lexeme: opencode
+                .and_then(|oc| oc.get("allowance"))
+                .and_then(lexeme)
+                .map(str::to_owned),
+        }
+    }
+}
+
+/// The injected extension handle every test forwarder wires.
+pub(crate) fn test_usage_extension() -> Option<ocp_pipeline_transforms::SharedUsageExtension> {
+    Some(Arc::new(TestUsageExtension))
+}

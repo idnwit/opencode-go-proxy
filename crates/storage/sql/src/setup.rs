@@ -126,6 +126,7 @@ pub(crate) async fn open_sqlite_file(path: &Path) -> Result<SqlStorage, StorageE
 async fn open_remote(url: &str, dialect: DatabaseDialect) -> Result<SqlStorage, StorageError> {
     let mut db = model_builder().connect(url).await.map_err(map_error)?;
     crate::migrate::ensure_remote_ops_checkpoint_table(&mut db, dialect).await?;
+    crate::migrate::ensure_remote_upstream_key_columns(&mut db, dialect).await?;
     match schema::preflight(&mut db, dialect).await? {
         SchemaState::Ready => Ok(SqlStorage { db }),
         SchemaState::Fresh => {

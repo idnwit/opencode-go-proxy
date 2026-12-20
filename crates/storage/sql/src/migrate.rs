@@ -17,6 +17,15 @@ use crate::uri::DatabaseDialect;
 pub(crate) async fn migrate_existing_schema(db: &mut Db) -> Result<(), StorageError> {
     ensure_bool_column(db, "upstream_keys", "free_models_enabled", true).await?;
     ensure_bool_column(db, "upstream_keys", "trace_enabled", false).await?;
+    ensure_text_column(
+        db,
+        "upstream_keys",
+        "provider",
+        "varchar(64)",
+        Some("opencode-go"),
+    )
+    .await?;
+    ensure_text_column(db, "upstream_keys", "config_json", "text", None).await?;
     ensure_bool_column(db, "members", "trace_enabled", false).await?;
     ensure_bool_column(db, "tokens", "trace_enabled", false).await?;
     ensure_rollup_tables(db).await?;
@@ -111,6 +120,49 @@ async fn ensure_rollup_tables(db: &mut Db) -> Result<(), StorageError> {
             delta_count INTEGER NOT NULL
         )",
     )
+    .exec(db)
+    .await
+    .map_err(|_| StorageError::Unavailable)?;
+    Ok(())
+}
+
+/// Adds one missing text-flavored column to a pre-existing table.
+///
+/// `provider` is not nullable and backfills the default provider id so
+/// pre-upgrade keys route exactly as before; `config_json` is nullable and
+/// needs no default. No-op when the table itself does not exist yet — fresh
+/// databases receive the full schema from `push_schema`.
+#[cfg(feature = "sqlite")]
+async fn ensure_text_column(
+    db: &mut Db,
+    table: &str,
+    column: &str,
+    column_type: &str,
+    backfill: Option<&str>,
+) -> Result<(), StorageError> {
+    let rows = toasty::sql::query(format!("PRAGMA table_info(\"{table}\")"))
+        .exec(db)
+        .await
+        .map_err(|_| StorageError::Unavailable)?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let has_column = rows.iter().any(|row| {
+        row.as_record()
+            .and_then(|record| record.as_slice().get(1))
+            .and_then(toasty::stmt::Value::as_str)
+            == Some(column)
+    });
+    if has_column {
+        return Ok(());
+    }
+    let constraint = match backfill {
+        Some(value) => format!(" NOT NULL DEFAULT '{value}'"),
+        None => String::new(),
+    };
+    toasty::sql::query(format!(
+        "ALTER TABLE \"{table}\" ADD COLUMN \"{column}\" {column_type}{constraint}"
+    ))
     .exec(db)
     .await
     .map_err(|_| StorageError::Unavailable)?;
@@ -439,5 +491,59 @@ pub(crate) async fn ensure_remote_ops_checkpoint_table(
         .exec(db)
         .await
         .map_err(|_| StorageError::Unavailable)?;
+    Ok(())
+}
+
+/// Adds the multi-provider columns to a pre-existing remote `upstream_keys`
+/// table (`docs/specs/core/08-provider-routing.md`): `provider` backfills the
+/// default provider id so pre-upgrade keys route exactly as before, and
+/// `config_json` is nullable. Idempotent probes keep the operation additive
+/// and re-runnable, matching the migration design of this module.
+#[cfg(any(feature = "postgresql", feature = "mysql"))]
+pub(crate) async fn ensure_remote_upstream_key_columns(
+    db: &mut Db,
+    dialect: DatabaseDialect,
+) -> Result<(), StorageError> {
+    if dialect == DatabaseDialect::Sqlite {
+        return Ok(());
+    }
+    let probe = match dialect {
+        DatabaseDialect::Postgres => {
+            "SELECT column_name::text FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'upstream_keys'"
+        }
+        DatabaseDialect::Mysql => {
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'upstream_keys'"
+        }
+        DatabaseDialect::Sqlite => unreachable!(),
+    };
+    let rows = toasty::sql::query(probe)
+        .exec(db)
+        .await
+        .map_err(|_| StorageError::Unavailable)?;
+    let columns: Vec<String> = rows
+        .iter()
+        .filter_map(|row| row.as_record())
+        .filter_map(|record| record.as_slice().first())
+        .filter_map(|value| value.as_str().map(str::to_owned))
+        .collect();
+    if columns.is_empty() {
+        // The table itself does not exist yet: fresh databases receive the
+        // full schema from `push_schema`.
+        return Ok(());
+    }
+    if !columns.iter().any(|c| c == "provider") {
+        toasty::sql::query(
+            "ALTER TABLE upstream_keys ADD COLUMN provider varchar(64) NOT NULL DEFAULT 'opencode-go'",
+        )
+        .exec(db)
+        .await
+        .map_err(|_| StorageError::Unavailable)?;
+    }
+    if !columns.iter().any(|c| c == "config_json") {
+        toasty::sql::query("ALTER TABLE upstream_keys ADD COLUMN config_json text")
+            .exec(db)
+            .await
+            .map_err(|_| StorageError::Unavailable)?;
+    }
     Ok(())
 }

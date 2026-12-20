@@ -5,3 +5,5 @@ Provider specs compose `../core/` contracts. They own provider-specific translat
 Provider specs never redefine provider-neutral terms. Add shared terms to `../core/00-glossary.md` first.
 
 Resolved: the first upstream contract is `01-opencode-go.md` (pass-through of Responses, Chat Completions, and Messages).
+
+Each provider spec declares the capability row of `../core/08-provider-routing.md` (native protocols, session semantics, cost source, meter shape, catalog shape) plus the provider's config schema field set. Provider ids are lowercase and stable: they appear in model prefixes and key records.

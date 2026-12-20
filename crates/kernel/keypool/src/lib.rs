@@ -6,8 +6,8 @@ mod types;
 
 pub use machine::{KeyPool, METER_STALENESS_SECS};
 pub use types::{
-    DisableReason, FailureKind, KeyId, KeyLifecycle, KeyPoolError, KeySelection, KeyStatus,
-    MeterPolicy, MeterSnapshot, MeterStatus, SessionId, UpstreamMeters,
+    AvailabilitySnapshot, DisableReason, FailureKind, KeyId, KeyLifecycle, KeyPoolError,
+    KeySelection, KeyStatus, MeterPolicy, MeterSnapshot, MeterStatus, SessionId, UpstreamMeters,
 };
 
 /// Unix timestamp in seconds, supplied explicitly to keep the state machine deterministic.

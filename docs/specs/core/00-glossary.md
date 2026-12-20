@@ -8,7 +8,14 @@ Abstract: This file defines the terms used by all proxy specs. Add new concepts 
 | Term | Meaning |
 |---|---|
 | Downstream client | The coding agent or tool that calls the proxy |
-| Upstream provider | The external inference service the proxy calls (opencode-go) |
+| Upstream provider | An external inference service the proxy calls (opencode-go, deepseek, …) |
+| Provider id | Opaque lowercase identifier naming one upstream provider kind in the pool |
+| Provider adapter | The isolated module owning all provider-specific behavior behind the core/provider boundary (`08-provider-routing.md`) |
+| Model prefix | First `/`-separated segment of a request model name; selects the provider when it matches a provider id |
+| Default provider | The provider receiving bare model names; `opencode-go` unless configured otherwise |
+| Native protocol | A downstream protocol family a provider serves without translation |
+| Protocol translation | Provider-adapter conversion between a downstream protocol family and a provider-native one |
+| Provider config | Per-key JSON validated against the provider adapter's published schema |
 | Internal user | A company member with a downstream key issued by the proxy |
 | Downstream key | Secret (`ocp_…`) authenticating an internal user to the proxy |
 | Upstream key | opencode-go credential (`oc_sk_…`) held by the proxy in its pool |

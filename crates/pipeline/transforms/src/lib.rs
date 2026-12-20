@@ -14,3 +14,4 @@ mod usage_edit_tests;
 
 pub use metering::EgressMetering;
 pub use rewrite::{IngressRewrite, IngressRewriteConfig};
+pub use usage::{CostFields, SharedUsageExtension, TokenFills, UsageExtension};

@@ -1,0 +1,87 @@
+use std::sync::Arc;
+
+use ocp_pipeline_transforms::SharedUsageExtension;
+use ocp_upstream_contract::{ProviderCatalog, ProviderConfigError, ProviderDefinition};
+use ocp_upstream_deepseek::{DeepSeekClient, DeepSeekConfig, DeepSeekUsageExtension};
+use ocp_upstream_opencode_go::{OpenCodeGoClient, OpenCodeGoConfig, OpenCodeGoUsageExtension};
+
+use crate::shared_upstream::SharedUpstream;
+
+pub(crate) struct StaticProviderCatalog;
+
+impl ProviderCatalog for StaticProviderCatalog {
+    fn definitions(&self) -> Vec<ProviderDefinition> {
+        vec![
+            ocp_upstream_opencode_go::config_schema::definition(),
+            ocp_upstream_deepseek::config::definition(),
+        ]
+    }
+
+    fn validate(
+        &self,
+        provider: &str,
+        credential: &str,
+        config_json: &str,
+    ) -> Result<(), ProviderConfigError> {
+        match provider {
+            "opencode-go" => {
+                ocp_upstream_opencode_go::config_schema::validate_key(credential, config_json)
+            }
+            "deepseek" => ocp_upstream_deepseek::config::validate_key(credential, config_json),
+            _ => Err(ProviderConfigError),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct ProviderAssemblyConfig {
+    pub opencode_base_url: String,
+    pub deepseek_base_url: String,
+    pub user_agent: String,
+}
+
+impl ProviderAssemblyConfig {
+    pub fn assemble(
+        &self,
+        provider: &str,
+        credential: &str,
+        json: &str,
+    ) -> Result<(SharedUpstream, SharedUsageExtension), ProviderConfigError> {
+        StaticProviderCatalog.validate(provider, credential, json)?;
+        match provider {
+            "opencode-go" => {
+                let config =
+                    ocp_upstream_opencode_go::config_schema::OpenCodeGoKeyConfig::parse(json)?;
+                let config = OpenCodeGoConfig::new(
+                    config
+                        .base_url
+                        .unwrap_or_else(|| self.opencode_base_url.clone()),
+                    self.user_agent.clone(),
+                )
+                .map_err(|_| ProviderConfigError)?;
+                let client = OpenCodeGoClient::new(config).map_err(|_| ProviderConfigError)?;
+                Ok((
+                    SharedUpstream::from_opencode_go(client),
+                    Arc::new(OpenCodeGoUsageExtension),
+                ))
+            }
+            "deepseek" => {
+                let config = ocp_upstream_deepseek::config::DeepSeekKeyConfig::parse(json)?;
+                let extension = DeepSeekUsageExtension::new(
+                    config.price_list(),
+                    Arc::new(|| crate::system::now_unix_millis() / 1000),
+                );
+                let config = DeepSeekConfig::new(
+                    config
+                        .base_url
+                        .unwrap_or_else(|| self.deepseek_base_url.clone()),
+                    self.user_agent.clone(),
+                )
+                .map_err(|_| ProviderConfigError)?;
+                let client = DeepSeekClient::new(config).map_err(|_| ProviderConfigError)?;
+                Ok((SharedUpstream::from_deepseek(client), Arc::new(extension)))
+            }
+            _ => Err(ProviderConfigError),
+        }
+    }
+}

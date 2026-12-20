@@ -145,10 +145,14 @@ impl fmt::Debug for SecretHeader {
 }
 
 /// Per-request facts available to a synchronous transform.
+///
+/// Upstream session affinity is not part of this context: session semantics
+/// are the provider adapter's structural behavior
+/// (`docs/architecture/07-provider-plugging.md`), carried by the upstream
+/// contract rather than by frame rewriting.
 pub struct TransformContext {
     direction: Direction,
     protocol: ProtocolFamily,
-    session_id: Option<String>,
     authorization: Option<SecretHeader>,
 }
 
@@ -157,13 +161,11 @@ impl TransformContext {
     pub fn new(
         direction: Direction,
         protocol: ProtocolFamily,
-        session_id: Option<String>,
         authorization: Option<SecretHeader>,
     ) -> Self {
         Self {
             direction,
             protocol,
-            session_id,
             authorization,
         }
     }
@@ -176,11 +178,6 @@ impl TransformContext {
     /// Returns the downstream protocol family.
     pub fn protocol(&self) -> ProtocolFamily {
         self.protocol
-    }
-
-    /// Returns the upstream session id when one is available.
-    pub fn session_id(&self) -> Option<&str> {
-        self.session_id.as_deref()
     }
 
     /// Returns the upstream authorization secret when injection is required.
@@ -235,27 +232,27 @@ impl ObservedTokens {
     }
 
     /// Returns observed input tokens.
-    pub(crate) fn input(&self) -> Option<u64> {
+    pub fn input(&self) -> Option<u64> {
         self.input
     }
 
     /// Returns observed output tokens.
-    pub(crate) fn output(&self) -> Option<u64> {
+    pub fn output(&self) -> Option<u64> {
         self.output
     }
 
     /// Returns observed reasoning tokens.
-    pub(crate) fn reasoning(&self) -> Option<u64> {
+    pub fn reasoning(&self) -> Option<u64> {
         self.reasoning
     }
 
     /// Returns observed cache-read tokens.
-    pub(crate) fn cache_read(&self) -> Option<u64> {
+    pub fn cache_read(&self) -> Option<u64> {
         self.cache_read
     }
 
     /// Returns observed cache-write tokens.
-    pub(crate) fn cache_write(&self) -> Option<u64> {
+    pub fn cache_write(&self) -> Option<u64> {
         self.cache_write
     }
 }

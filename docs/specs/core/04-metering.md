@@ -13,7 +13,7 @@ Abstract: Every inference response is metered by parsing token and cost data out
 | Responses | `usage` object | `response.completed` event |
 | Messages | `usage` object | `message_delta` event carrying final usage |
 
-1. Cost data comes from the `usage.opencode` extension: `cost`, `billing_source`, `allowance`, `list_cost`, `tokens`.
+1. Cost data source is provider-declared capability (`08-provider-routing.md`): `upstream-reported` providers carry cost in the response (opencode-go uses the `usage.opencode` extension: `cost`, `billing_source`, `allowance`, `list_cost`, `tokens`); `price-list` providers report tokens only and cost is computed per rule 4 of Cost normalization.
 2. When a client omits `stream_options.include_usage` on Chat Completions, the proxy injects it and strips the synthetic usage chunk only if upstream would not have sent it otherwise. `TBD: confirm upstream behavior with and without the flag`
 3. Aborted or errored streams record whatever usage was observed, flagged `incomplete`.
 
@@ -43,7 +43,7 @@ Abstract: Every inference response is metered by parsing token and cost data out
 1. Cost comes from upstream-reported `usage.opencode.cost` (falling back to top-level `usage.cost`, then `usage.opencode.list_cost`); the proxy uses it as-is and never computes prices itself. Zero is not always truthful: under subscription billing (`billing_source` of `go` or `go-plus`) upstream reports `cost` as `0` because nothing is billed to the balance — the consumption measure then lives in `list_cost`. When `cost` resolves to zero under subscription billing and `list_cost` is non-zero, `list_cost` is the recorded cost. Under `free` or `byok` billing a zero cost is truthful and never falls back.
 2. Cost is stored as integer micro-USD (1/1,000,000 dollar); floating point never enters metering or quota paths. `allowance` is upstream-reported fractional-dollar subscription consumption and normalizes to integer micro-USD by the same exact decimal conversion. `TBD: confirm upstream allowance units beyond the observed fractional-dollar shape`
 3. A response without upstream cost data records tokens only; cost fields stay absent.
-4. TODO: if a future provider does not report per-request cost, compute it from a price list derived from its catalog. Out of scope for the opencode-go adapter.
+4. Providers whose cost source is `price-list` report no per-request cost; the proxy computes cost as `sum(tokens × price)` using the provider's declared price list (exact decimal arithmetic, integer micro-USD at write time). The price list is provider config or catalog-derived — provider behavior; the computation itself is provider-adapter behavior feeding the same record schema. Fields with unknown price stay absent: a partially priced response records only the known parts. `TBD: mixed known/unknown token-class pricing granularity`
 
 ## Shadow stream parsing
 

@@ -86,6 +86,9 @@ impl PoolRuntime for NullPoolRuntime {
 
 /// One rendered pool row: metadata, runtime state, and latest meters.
 pub struct PoolKeyRow {
+    pub provider: String,
+    pub availability: Option<ocp_kernel_keypool::AvailabilitySnapshot>,
+    pub supports_balance: bool,
     /// Opaque key id used in action URLs; never key material.
     pub key_id: KeyId,
     /// Masked display form: `oc_sk_` prefix, body fragment, last four.
@@ -143,6 +146,21 @@ pub struct AdminPoolView {
 /// fragments. The only key-material-derived string that may ever render
 /// (`docs/specs/console/06-key-pool.md` invariant — never the full key).
 pub fn mask_upstream_key(secret: &str) -> String {
+    if let Some(body) = secret.strip_prefix("sk-") {
+        let tail: String = body
+            .chars()
+            .rev()
+            .take(4)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        return if body.chars().count() >= 8 {
+            format!("sk-…{tail}")
+        } else {
+            "sk-…".to_owned()
+        };
+    }
     let Some(body) = secret.strip_prefix("oc_sk_") else {
         return "oc_sk_…".to_owned();
     };
@@ -291,6 +309,9 @@ fn build_row(
             .flatten()
             .any(|m| m.status() == MeterStatus::RateLimited);
     PoolKeyRow {
+        provider: record.provider().to_owned(),
+        availability: status.meters().availability().cloned(),
+        supports_balance: false,
         key_id: status.key_id().clone(),
         masked: mask_upstream_key(record.secret().expose()),
         added_at_unix: record.created_at_unix(),
@@ -324,6 +345,7 @@ fn fresh_meters(meters: &UpstreamMeters, now: UnixSeconds) -> UpstreamMeters {
         keep(meters.weekly(), now),
         keep(meters.monthly(), now),
     )
+    .with_availability(meters.availability().cloned())
 }
 
 /// Joins one stored key with its runtime status.

@@ -1,3 +1,4 @@
+// roadmap: RM-A3
 //! Upstream-direction URL, header, and targeted body rewrite.
 //!
 //! Implements the rewrite stage of `docs/architecture/02-transform-pipeline.md`
@@ -6,7 +7,6 @@
 //! - the request path gains the upstream base path prefix,
 //! - `Authorization` is replaced with the upstream key, or stripped when no
 //!   upstream key is configured,
-//! - `x-opencode-session` is forwarded when present, synthesized otherwise,
 //! - `User-Agent` is replaced with the proxy agent plus the client's agent,
 //! - Chat Completions bodies gain `stream_options.include_usage` when missing.
 //!
@@ -164,21 +164,19 @@ fn rewrite_head(
         out.push_str(secret.expose());
         out.push_str("\r\n");
     }
-    if !state.saw_session
-        && let Some(session) = context.session_id()
-    {
-        out.push_str("x-opencode-session: ");
-        out.push_str(session);
-        out.push_str("\r\n");
-    }
     out.push_str("\r\n");
     Some(out.into_bytes())
 }
 
 /// Which managed headers the inbound head already carried.
+///
+/// Session headers are absent here deliberately: upstream session injection
+/// is the provider adapter's structural behavior (`docs/architecture/07-provider-plugging.md`),
+/// carried by the upstream contract's session field rather than by header
+/// rewriting — the header-level logic that once lived here never reached the
+/// wire because the structured contract re-injects it downstream of parsing.
 #[derive(Default)]
 struct RewriteState {
-    saw_session: bool,
     saw_authorization: bool,
 }
 
@@ -204,10 +202,6 @@ fn rewrite_header_line(
     match name.trim().to_ascii_lowercase().as_str() {
         "authorization" => rewrite_authorization(name, context, out, state),
         "user-agent" => rewrite_user_agent(name, value, config, out),
-        "x-opencode-session" => {
-            state.saw_session = true;
-            push_line(out, line);
-        }
         _ => push_line(out, line),
     }
 }

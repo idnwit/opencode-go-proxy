@@ -92,9 +92,11 @@ const USAGE_COLUMNS: [ColumnSpec; 19] = [
     nn("total_ms"),
 ];
 
-const UPSTREAM_KEY_COLUMNS: [ColumnSpec; 8] = [
+const UPSTREAM_KEY_COLUMNS: [ColumnSpec; 10] = [
     nn("id"),
     nn("secret"),
+    nn("provider"),
+    nullable("config_json"),
     nn("enabled"),
     nn("free_models_enabled"),
     nn("trace_enabled"),

@@ -118,15 +118,39 @@ impl MeterSnapshot {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AvailabilitySnapshot {
+    pub available: bool,
+    pub observed_at_unix: u64,
+    pub balances: Vec<(String, String)>,
+}
+
 /// Rolling, weekly, and monthly upstream meter observations.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpstreamMeters {
     rolling: Option<MeterSnapshot>,
     weekly: Option<MeterSnapshot>,
     monthly: Option<MeterSnapshot>,
+    availability: Option<AvailabilitySnapshot>,
 }
 
 impl UpstreamMeters {
+    pub fn with_availability(mut self, availability: Option<AvailabilitySnapshot>) -> Self {
+        self.availability = availability;
+        self
+    }
+
+    pub fn availability(&self) -> Option<&AvailabilitySnapshot> {
+        self.availability.as_ref()
+    }
+
+    pub(crate) fn unavailable(&self, now: u64) -> bool {
+        self.availability.as_ref().is_some_and(|snapshot| {
+            !snapshot.available
+                && now.saturating_sub(snapshot.observed_at_unix) < crate::METER_STALENESS_SECS
+        })
+    }
+
     /// Creates a meter set; absent meters are unknown.
     pub fn new(
         rolling: Option<MeterSnapshot>,
@@ -137,6 +161,7 @@ impl UpstreamMeters {
             rolling,
             weekly,
             monthly,
+            availability: None,
         }
     }
 

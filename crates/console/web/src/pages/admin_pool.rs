@@ -230,7 +230,7 @@ fn row_view(row: &PoolKeyRow, now: u64) -> View {
     let detail_href = format!("/admin/pool/keys/{}", row.key_id.as_str());
     let detail_href_hx = detail_href.clone();
     let detail_aria = format!("Usage detail for key {}", row.masked);
-    let added = format!("added {}", fmt::date(row.added_at_unix));
+    let added = format!("{} · added {}", row.provider, fmt::date(row.added_at_unix));
     let state = state_cell(row);
     let sticky = row.sticky_sessions.to_string();
     let rolling = meter_cell(row.rolling.as_ref(), now);
@@ -239,6 +239,7 @@ fn row_view(row: &PoolKeyRow, now: u64) -> View {
     let free_models = free_models_cell(row);
     let trace = trace_cell(row);
     let action = action_cell(row);
+    let balance = super::provider_form::balance_cell(row, now);
     view! {
         tr(class=class) {
             td {
@@ -261,6 +262,7 @@ fn row_view(row: &PoolKeyRow, now: u64) -> View {
             td { (rolling) }
             td { (weekly) }
             td { (monthly) }
+            td { (balance) }
             td { (free_models) }
             td { (trace) }
             td(class="fe-table__actions fe-table__actions--visible") { (action) }
@@ -325,7 +327,7 @@ fn pool_rows(view: &AdminPoolView, now: u64) -> View {
         };
         return view! {
             tr {
-                td(class="fe-table__empty", colspan="9") { (empty) }
+                td(class="fe-table__empty", colspan="10") { (empty) }
             }
         };
     }
@@ -347,6 +349,7 @@ fn table_panel(rows: View, note: String) -> View {
                                 th { "Rolling 5h" }
                                 th { "Weekly" }
                                 th { "Monthly" }
+                                th { "Balance / availability" }
                                 th { "Free models" }
                                 th { "Trace" }
                                 th(class="fe-table__actions", "aria-label"="Actions") {}
@@ -491,3 +494,5 @@ pub(crate) fn add_key_dialog(error: Option<&str>) -> String {
         }
     })
 }
+
+pub(crate) use super::provider_form::render as provider_key_dialog;

@@ -11,6 +11,7 @@ mod local_ops;
 mod meter_poll;
 mod pool;
 mod pool_sync;
+mod provider_registry;
 mod seeding;
 mod serve;
 mod shared_storage;
