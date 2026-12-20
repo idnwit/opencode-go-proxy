@@ -76,6 +76,34 @@ impl PoolRuntime for RegistryPoolInspector {
         statuses_of(&self.registry, now)
     }
 
+    fn priced_models(&self, key: &KeyId) -> Vec<ocp_upstream_contract::PricedModel> {
+        use ocp_upstream_contract::{ModelPricing, PriceRate, PricedModel};
+        let split = |rate: &ocp_internal_api::PriceRateWire| match &rate.offpeak {
+            Some(offpeak) => PriceRate::split(rate.peak.clone(), offpeak.clone()),
+            None => PriceRate::flat(rate.peak.clone()),
+        };
+        self.registry
+            .status(key.as_str())
+            .map(|status| {
+                status
+                    .models()
+                    .iter()
+                    .map(|model| {
+                        let pricing = (model.input.is_some()
+                            || model.cache_read.is_some()
+                            || model.output.is_some())
+                        .then(|| ModelPricing {
+                            input: model.input.as_ref().map(split),
+                            cache_read: model.cache_read.as_ref().map(split),
+                            output: model.output.as_ref().map(split),
+                        });
+                        PricedModel::new(model.id.clone(), model.name.clone(), pricing)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     fn set_enabled(&self, _key: &KeyId, _enabled: bool) -> Result<(), KeyPoolError> {
         // The console use case already persisted the enablement change;
         // the next sync round applies it to the proxy's runtime pool.

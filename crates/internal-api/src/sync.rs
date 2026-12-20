@@ -182,6 +182,38 @@ impl MetersWire {
     }
 }
 
+/// One rate dimension of a model's display pricing on the wire: exact
+/// decimal lexemes in USD per million tokens, optionally split peak/off-peak
+/// (`docs/specs/core/08-provider-routing.md` priced-model catalog).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PriceRateWire {
+    /// The peak or only rate lexeme.
+    pub peak: String,
+    /// The off-peak rate lexeme, when the dimension splits by hour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offpeak: Option<String>,
+}
+
+/// One normalized catalog model entry for display. Entries are display data
+/// only; selection, routing, and metering never read them.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PricedModelWire {
+    /// The provider-native model id.
+    pub id: String,
+    /// The display name, when the catalog carries one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Non-cached or cache-miss input rate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<PriceRateWire>,
+    /// Cache-read input rate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read: Option<PriceRateWire>,
+    /// Output rate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<PriceRateWire>,
+}
+
 /// Per-key runtime status the proxy reports upstream in the sync request.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct RuntimeKeyStatusWire {
@@ -194,6 +226,8 @@ pub struct RuntimeKeyStatusWire {
     last_failure: Option<FailureClassWire>,
     #[serde(skip_serializing_if = "Option::is_none")]
     invalid_credential_observed_at_unix: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    models: Vec<PricedModelWire>,
 }
 
 impl RuntimeKeyStatusWire {
@@ -206,7 +240,19 @@ impl RuntimeKeyStatusWire {
             cooldown_until_unix: None,
             last_failure: None,
             invalid_credential_observed_at_unix: None,
+            models: Vec::new(),
         }
+    }
+
+    /// Attaches the priced-model catalog entries observed for this key.
+    pub fn with_models(mut self, models: Vec<PricedModelWire>) -> Self {
+        self.models = models;
+        self
+    }
+
+    /// Returns the priced-model catalog entries reported for this key.
+    pub fn models(&self) -> &[PricedModelWire] {
+        &self.models
     }
 
     /// Attaches the cooldown expiry instant when the key is cooling.
@@ -263,6 +309,8 @@ impl<'de> Deserialize<'de> for RuntimeKeyStatusWire {
             cooldown_until_unix: Option<u64>,
             last_failure: Option<FailureClassWire>,
             invalid_credential_observed_at_unix: Option<u64>,
+            #[serde(default)]
+            models: Vec<PricedModelWire>,
         }
         let raw = Raw::deserialize(deserializer)?;
         if raw.last_failure == Some(FailureClassWire::InvalidCredential)
@@ -276,7 +324,8 @@ impl<'de> Deserialize<'de> for RuntimeKeyStatusWire {
             RuntimeKeyStatusWire::new(raw.key_id, raw.sticky_sessions, raw.meters)
                 .with_cooldown_until(raw.cooldown_until_unix)
                 .with_last_failure(raw.last_failure)
-                .with_invalid_credential_observed_at(raw.invalid_credential_observed_at_unix),
+                .with_invalid_credential_observed_at(raw.invalid_credential_observed_at_unix)
+                .with_models(raw.models),
         )
     }
 }
@@ -651,5 +700,37 @@ mod tests {
         let legacy: AuthoritativeKeyWire = serde_json::from_str(legacy_raw).unwrap();
         assert!(!legacy.trace_enabled());
         assert!(legacy.free_models_enabled());
+    }
+
+    #[test]
+    fn runtime_status_models_survive_roundtrip() {
+        let status =
+            RuntimeKeyStatusWire::new("key".to_owned(), 0, MetersWire::new(None, None, None))
+                .with_models(vec![crate::PricedModelWire {
+                    id: "deepseek-flash".to_owned(),
+                    name: Some("DeepSeek-V4.1-Flash".to_owned()),
+                    input: Some(crate::PriceRateWire {
+                        peak: "0.30".to_owned(),
+                        offpeak: Some("0.15".to_owned()),
+                    }),
+                    cache_read: None,
+                    output: Some(crate::PriceRateWire {
+                        peak: "1.20".to_owned(),
+                        offpeak: None,
+                    }),
+                }]);
+        let json = serde_json::to_string(&PoolSyncRequest::new(vec![status.clone()])).expect("ser");
+        let back: PoolSyncRequest = serde_json::from_str(&json).expect("de");
+        let models = back.keys()[0].models();
+        assert_eq!(models.len(), 1, "case=models survive the roundtrip");
+        assert_eq!(models[0].id, "deepseek-flash");
+        assert_eq!(
+            models[0]
+                .input
+                .as_ref()
+                .and_then(|rate| rate.offpeak.as_deref()),
+            Some("0.15"),
+            "case=offpeak survives"
+        );
     }
 }

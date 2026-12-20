@@ -120,18 +120,29 @@ pub enum DeepSeekConfigError {
 /// Concrete DeepSeek upstream client.
 pub struct DeepSeekClient {
     config: DeepSeekConfig,
+    price_list: crate::price::PriceList,
     http: reqwest::Client,
 }
 
 impl DeepSeekClient {
     /// Creates a client handle; no network connection is opened eagerly.
-    pub fn new(config: DeepSeekConfig) -> Result<Self, DeepSeekConfigError> {
+    /// The price list is the key's merged rate card: published prices plus
+    /// configured overrides, shared with cost completion so display and
+    /// metering can never diverge.
+    pub fn new(
+        config: DeepSeekConfig,
+        price_list: crate::price::PriceList,
+    ) -> Result<Self, DeepSeekConfigError> {
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .use_rustls_tls()
             .build()
             .map_err(|_| DeepSeekConfigError::TransportInit)?;
-        Ok(Self { config, http })
+        Ok(Self {
+            config,
+            price_list,
+            http,
+        })
     }
 
     fn endpoint(&self, path: &str) -> String {
@@ -185,6 +196,14 @@ impl DeepSeekClient {
 }
 
 impl UpstreamClient for DeepSeekClient {
+    fn priced_models(
+        &self,
+        _credential: &UpstreamCredential,
+        catalog_bytes: &[u8],
+    ) -> Vec<ocp_upstream_contract::PricedModel> {
+        crate::priced::priced_models(catalog_bytes, &self.price_list)
+    }
+
     type Exchange = DeepSeekExchange;
 
     async fn open_exchange(

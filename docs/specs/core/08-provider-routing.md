@@ -72,3 +72,12 @@ flowchart TD
 
 - Resolved: the authenticated catalog merges the last successful poll snapshots in deterministic model-id order; non-default entries carry `<provider>/<model>`. Default-provider model ids that would be interpreted as a registered prefix are also namespaced with the default provider id. Providers with no configured keys contribute no entries. Poll failures preserve cached catalog data; discovery never polls synchronously on the inference hot path.
 - TBD: should the sticky session key include the provider id implicitly through the key id, or explicitly for operator visibility?
+
+## Priced model catalog
+
+Each provider adapter exposes a normalized view of its model catalog for display: a list of entries `{id, name?, pricing?}` where pricing is a set of rate dimensions (input, cache-read, output) as exact decimal strings in USD per million tokens, each optionally split into peak/off-peak rates.
+
+1. Providers whose catalog carries prices (opencode-go) derive the normalized entries from the fetched catalog bytes; the parse is adapter behavior.
+2. Providers whose catalog carries no prices (DeepSeek) attach the provider's published price list hardcoded in the adapter; a key's configured price overrides replace the matching published rates for that key's display.
+3. A rate the provider cannot know stays absent; the console never invents or converts prices, and never sums or averages peak with off-peak.
+4. The proxy refreshes entries during the meter/catalog poll round per key and reports them in pool sync; the console renders them on the key detail screen with the same freshness semantics as meters. Entries are display data only: routing, eligibility, and cost completion never read them.

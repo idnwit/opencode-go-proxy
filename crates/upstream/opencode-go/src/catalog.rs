@@ -64,7 +64,7 @@ pub(crate) fn parse_free_models(body: &[u8]) -> Result<HashSet<String>, Upstream
 }
 
 #[cfg(test)]
-mod tests {
+mod catalog_free_tests {
     use super::*;
 
     #[test]
@@ -135,5 +135,99 @@ mod tests {
             let err = parse_free_models(payload).expect_err("expected error");
             assert_eq!(err, UpstreamError::MalformedResponse, "case={name}");
         }
+    }
+}
+
+/// Trims insignificant trailing zeros: `0.0` renders as `0`, `1.10` as
+/// `1.1`. Pure display normalization of one and the same decimal value.
+fn normalize_lexeme(lexeme: &str) -> String {
+    if !lexeme.contains('.') {
+        return lexeme.to_owned();
+    }
+    let trimmed = lexeme.trim_end_matches('0').trim_end_matches('.');
+    trimmed.to_owned()
+}
+
+/// Parses the catalog payload into the provider-neutral priced-model view of
+/// `docs/specs/core/08-provider-routing.md`. opencode-go carries prices in
+/// its catalog, so entries derive entirely from the payload; the flat rates
+/// apply at all hours. Prices convert to per-million lexemes without binary
+/// floating point in the output: the payload's decimal notation is preserved
+/// by scaling the lexeme, not the number.
+pub fn parse_priced_models(body: &[u8]) -> Vec<ocp_upstream_contract::PricedModel> {
+    use ocp_upstream_contract::{ModelPricing, PriceRate, PricedModel};
+    let Ok(envelope) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for model in envelope["data"].as_array().into_iter().flatten() {
+        let Some(id) = model["id"].as_str() else {
+            continue;
+        };
+        let text = &model["cost"]["text"];
+        let rate = |pointer: &str| -> Option<PriceRate> {
+            let node = pointer.split('/').fold(text, |node, key| &node[key]);
+            // Catalog prices are already per million tokens (verified
+            // against live `list_cost` arithmetic); the lexeme passes through
+            // untouched — `Number`'s display is the shortest round-trip
+            // decimal, so no binary floating-point error reaches the output.
+            let lexeme = node.as_f64().map(|_| node.to_string())?;
+            Some(PriceRate::flat(normalize_lexeme(&lexeme)))
+        };
+        let pricing = ModelPricing {
+            input: rate("input/price"),
+            cache_read: rate("input/cache/read"),
+            output: rate("output/price"),
+        };
+        let pricing =
+            (pricing.input.is_some() || pricing.cache_read.is_some() || pricing.output.is_some())
+                .then_some(pricing);
+        out.push(PricedModel::new(
+            id.to_owned(),
+            model["name"].as_str().map(str::to_owned),
+            pricing,
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod catalog_priced_tests {
+    use super::*;
+
+    #[test]
+    fn priced_models_parse_real_shape() {
+        let body = br#"{"object":"list","data":[
+            {"id":"muse-large","name":"Muse Large","cost":{"text":{"input":{"price":0.0,"cache":{"read":0.0}},"output":{"price":0.0}}}},
+            {"id":"deepseek-v4","name":"DeepSeek V4","cost":{"text":{"input":{"price":0.27,"cache":{"read":0.07}},"output":{"price":1.1}}}}
+        ]}"#;
+        let models = parse_priced_models(body);
+        assert_eq!(models.len(), 2, "case=both entries");
+        let paid = &models[1];
+        assert_eq!(paid.id(), "deepseek-v4");
+        let pricing = paid.pricing().expect("pricing");
+        assert_eq!(pricing.input.as_ref().expect("input").peak(), "0.27");
+        assert_eq!(pricing.cache_read.as_ref().expect("cache").peak(), "0.07");
+        assert_eq!(pricing.output.as_ref().expect("output").peak(), "1.1");
+        assert!(
+            pricing.input.as_ref().expect("input").offpeak().is_none(),
+            "case=flat rate"
+        );
+        let free = &models[0];
+        assert_eq!(
+            free.pricing()
+                .and_then(|p| p.input.as_ref())
+                .map(|r| r.peak()),
+            Some("0"),
+            "case=free model zero price"
+        );
+    }
+
+    #[test]
+    fn priced_models_tolerate_missing_cost() {
+        let body = br#"{"object":"list","data":[{"id":"bare"}]}"#;
+        let models = parse_priced_models(body);
+        assert_eq!(models.len(), 1);
+        assert!(models[0].pricing().is_none(), "case=no pricing invented");
     }
 }

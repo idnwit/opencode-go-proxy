@@ -12,6 +12,7 @@ mod decimal;
 mod error;
 mod exchange;
 mod price;
+mod priced;
 mod usage_ext;
 mod wire;
 

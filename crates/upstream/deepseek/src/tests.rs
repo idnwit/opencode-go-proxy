@@ -219,7 +219,7 @@ fn adapter_usage_is_meterless() {
             "opencode-go-proxy/0.1".to_owned(),
         )
         .expect("config");
-        let client = crate::DeepSeekClient::new(config).expect("client");
+        let client = crate::DeepSeekClient::new(config, crate::PriceList::published()).expect("client");
         let credential = ocp_upstream_contract::UpstreamCredential::new("sk-test".to_owned());
         let usage = crate::client::parse_balance(br#"{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"110.00"}]}"#).expect("valid balance");
         assert!(usage.availability().expect("availability").available);

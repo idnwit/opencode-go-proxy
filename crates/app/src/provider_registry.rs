@@ -67,8 +67,10 @@ impl ProviderAssemblyConfig {
             }
             "deepseek" => {
                 let config = ocp_upstream_deepseek::config::DeepSeekKeyConfig::parse(json)?;
+                let price_list = config.price_list();
+                let extension_price_list = price_list.clone();
                 let extension = DeepSeekUsageExtension::new(
-                    config.price_list(),
+                    price_list,
                     Arc::new(|| crate::system::now_unix_millis() / 1000),
                 );
                 let config = DeepSeekConfig::new(
@@ -78,7 +80,8 @@ impl ProviderAssemblyConfig {
                     self.user_agent.clone(),
                 )
                 .map_err(|_| ProviderConfigError)?;
-                let client = DeepSeekClient::new(config).map_err(|_| ProviderConfigError)?;
+                let client = DeepSeekClient::new(config, extension_price_list)
+                    .map_err(|_| ProviderConfigError)?;
                 Ok((SharedUpstream::from_deepseek(client), Arc::new(extension)))
             }
             _ => Err(ProviderConfigError),

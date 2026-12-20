@@ -175,8 +175,31 @@ where
         // docs/specs/core/06-account-service.md sync rule 3: the cumulative
         // ops counters ride every sync round; the console computes deltas
         // between successive reports keyed by the process boot id.
-        runtime_report(&self.pool_statuses(now))
-            .with_ops(Some(ops_report_wire(&self.ops.snapshot())))
+        let report = runtime_report(&self.pool_statuses(now))
+            .with_ops(Some(ops_report_wire(&self.ops.snapshot())));
+        self.attach_priced_models(report)
+    }
+
+    /// Rebuilds the sync request with priced-model entries attached per key.
+    /// Keys are matched by id across the report; entries are display data,
+    /// so a missing key simply keeps an empty list.
+    fn attach_priced_models(&self, request: PoolSyncRequest) -> PoolSyncRequest {
+        let models = self.priced_models.read().clone();
+        if models.is_empty() {
+            return request;
+        }
+        let keys = request
+            .keys()
+            .iter()
+            .map(|status| {
+                let entries = models
+                    .get(status.key_id())
+                    .map(|entries| entries.iter().map(priced_model_wire).collect())
+                    .unwrap_or_default();
+                status.clone().with_models(entries)
+            })
+            .collect();
+        PoolSyncRequest::new(keys).with_ops(request.ops().cloned())
     }
 
     /// Applies one authoritative key set to the runtime pool.
@@ -242,11 +265,37 @@ where
             if self.poll_one_meter(&id, &credential, now).await {
                 updated += 1;
             }
-            if !free_models_refreshed && enabled_for_catalog {
-                free_models_refreshed = self.refresh_free_models(&credential).await;
-            }
+            self.refresh_priced_models(&id, &credential).await;
+            free_models_refreshed = self
+                .maybe_refresh_free_models(&credential, enabled_for_catalog, free_models_refreshed)
+                .await;
         }
         updated
+    }
+
+    /// Refreshes one key's priced-model entries from the provider catalog;
+    /// a failed fetch keeps the last snapshot, exactly like meter polling.
+    async fn refresh_priced_models(&self, id: &KeyId, credential: &UpstreamCredential) {
+        if let Ok(catalog) = self.upstream.model_catalog(credential).await {
+            let parsed = self.upstream.priced_models(credential, catalog.as_bytes());
+            self.priced_models
+                .write()
+                .insert(id.as_str().to_owned(), parsed);
+        }
+    }
+
+    /// Refreshes the free-models set at most once per round, for the first
+    /// enabled key whose fetch succeeds.
+    async fn maybe_refresh_free_models(
+        &self,
+        credential: &UpstreamCredential,
+        enabled: bool,
+        already_refreshed: bool,
+    ) -> bool {
+        if already_refreshed || !enabled {
+            return already_refreshed;
+        }
+        self.refresh_free_models(credential).await
     }
 
     /// Polls `/v1/usage` for one key and pushes the meter snapshot into the
@@ -419,4 +468,28 @@ pub fn ops_report_wire(snapshot: &crate::ops::OpsSnapshot) -> OpsReportWire {
         })
         .collect();
     OpsReportWire::new(snapshot.boot_id.clone(), snapshot.bounds_ms.to_vec(), keys)
+}
+
+/// Conversion from the provider-neutral contract view to the wire shape;
+/// lives here because internal-api deliberately knows nothing of the
+/// upstream contract.
+fn rate_wire(rate: &ocp_upstream_contract::PriceRate) -> ocp_internal_api::PriceRateWire {
+    ocp_internal_api::PriceRateWire {
+        peak: rate.peak().to_owned(),
+        offpeak: rate.offpeak().map(str::to_owned),
+    }
+}
+
+/// Converts one contract catalog entry to wire form.
+pub fn priced_model_wire(
+    model: &ocp_upstream_contract::PricedModel,
+) -> ocp_internal_api::PricedModelWire {
+    let pricing = model.pricing();
+    ocp_internal_api::PricedModelWire {
+        id: model.id().to_owned(),
+        name: model.name().map(str::to_owned),
+        input: pricing.and_then(|p| p.input.as_ref()).map(rate_wire),
+        cache_read: pricing.and_then(|p| p.cache_read.as_ref()).map(rate_wire),
+        output: pricing.and_then(|p| p.output.as_ref()).map(rate_wire),
+    }
 }

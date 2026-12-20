@@ -63,6 +63,10 @@ where
     keypool: Mutex<KeyPool>,
     free_models: RwLock<HashSet<String>>,
     pub(crate) catalog_cache: RwLock<Option<Vec<u8>>>,
+    /// Latest priced-model catalog entries per key id: display data reported
+    /// in pool sync, never read by selection or metering.
+    pub(crate) priced_models:
+        RwLock<std::collections::HashMap<String, Vec<ocp_upstream_contract::PricedModel>>>,
     traced_upstream_keys: RwLock<HashSet<KeyId>>,
     rewrite_config: IngressRewriteConfig,
     usage_extension: Option<SharedUsageExtension>,
@@ -138,6 +142,7 @@ where
             keypool: Mutex::new(keypool),
             free_models: RwLock::new(HashSet::new()),
             catalog_cache: RwLock::new(None),
+            priced_models: RwLock::new(std::collections::HashMap::new()),
             traced_upstream_keys: RwLock::new(HashSet::new()),
             rewrite_config,
             usage_extension,

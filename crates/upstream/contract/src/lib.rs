@@ -237,6 +237,88 @@ impl ModelCatalog {
     }
 }
 
+/// One rate dimension of a model's display pricing: exact decimal lexemes
+/// in USD per million tokens, optionally split into peak and off-peak rates
+/// (`docs/specs/core/08-provider-routing.md` priced-model catalog).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PriceRate {
+    peak: String,
+    offpeak: Option<String>,
+}
+
+impl PriceRate {
+    /// Creates a single-rate dimension applying at all hours.
+    pub fn flat(rate: String) -> Self {
+        Self {
+            peak: rate,
+            offpeak: None,
+        }
+    }
+
+    /// Creates a rate dimension split into peak and off-peak rates.
+    pub fn split(peak: String, offpeak: String) -> Self {
+        Self {
+            peak,
+            offpeak: Some(offpeak),
+        }
+    }
+
+    /// Returns the peak or only rate lexeme.
+    pub fn peak(&self) -> &str {
+        &self.peak
+    }
+
+    /// Returns the off-peak rate lexeme when the dimension splits by hour.
+    pub fn offpeak(&self) -> Option<&str> {
+        self.offpeak.as_deref()
+    }
+}
+
+/// The display pricing of one catalog model. Dimensions are independent:
+/// a provider that cannot know one leaves it absent, and the console never
+/// invents it.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ModelPricing {
+    /// Non-cached or cache-miss input tokens.
+    pub input: Option<PriceRate>,
+    /// Cache-read input tokens.
+    pub cache_read: Option<PriceRate>,
+    /// Output tokens.
+    pub output: Option<PriceRate>,
+}
+
+/// One normalized catalog entry for display: the provider-neutral view of
+/// `docs/specs/core/08-provider-routing.md` priced-model catalog. Entries
+/// are display data only; routing, eligibility, and metering never read them.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PricedModel {
+    id: String,
+    name: Option<String>,
+    pricing: Option<ModelPricing>,
+}
+
+impl PricedModel {
+    /// Creates one entry.
+    pub fn new(id: String, name: Option<String>, pricing: Option<ModelPricing>) -> Self {
+        Self { id, name, pricing }
+    }
+
+    /// Returns the provider-native model id.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Returns the display name when the catalog carries one.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// Returns the pricing, when the provider knows any rate.
+    pub fn pricing(&self) -> Option<&ModelPricing> {
+        self.pricing.as_ref()
+    }
+}
+
 /// One live upstream response body exchange.
 pub trait UpstreamExchange {
     /// Reads the next upstream body chunk in order.
@@ -258,6 +340,20 @@ pub trait UpstreamClient {
         request: UpstreamRequest,
         credential: &UpstreamCredential,
     ) -> impl Future<Output = Result<(UpstreamResponseHead, Self::Exchange), UpstreamError>> + Send;
+
+    /// Parses catalog bytes into the normalized priced-model display view of
+    /// `docs/specs/core/08-provider-routing.md`. The client owns every input
+    /// the parse needs — catalog-derived prices, published rate cards, key
+    /// config overrides — so the caller stays provider-neutral. The default
+    /// yields no entries: a provider without a catalog view displays nothing
+    /// rather than inventing data.
+    fn priced_models(
+        &self,
+        _credential: &UpstreamCredential,
+        _catalog_bytes: &[u8],
+    ) -> Vec<PricedModel> {
+        Vec::new()
+    }
 
     /// Reads the provider model catalog.
     fn model_catalog(
