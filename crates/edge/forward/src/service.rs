@@ -24,7 +24,7 @@ use ocp_kernel_keypool::{
 };
 use ocp_kernel_quota::ModelId;
 use ocp_pipeline_core::ProtocolFamily;
-use ocp_pipeline_transforms::{IngressRewrite, IngressRewriteConfig};
+use ocp_pipeline_transforms::{IngressRewrite, IngressRewriteConfig, SharedUsageExtension};
 use ocp_upstream_contract::{UpstreamClient, UpstreamResponseHead};
 
 use crate::ForwardExchange;
@@ -62,8 +62,12 @@ where
     key_material: K,
     keypool: Mutex<KeyPool>,
     free_models: RwLock<HashSet<String>>,
+    pub(crate) catalog_cache: RwLock<Option<Vec<u8>>>,
     traced_upstream_keys: RwLock<HashSet<KeyId>>,
     rewrite_config: IngressRewriteConfig,
+    usage_extension: Option<SharedUsageExtension>,
+    provider: Option<String>,
+    key_extensions: RwLock<HashMap<KeyId, SharedUsageExtension>>,
     pub(crate) clock: ClockFn,
     pub(crate) ids: IdGenFn,
     pub(crate) sink: UsageSink,
@@ -118,6 +122,7 @@ where
         key_material: K,
         keypool: KeyPool,
         rewrite_config: IngressRewriteConfig,
+        usage_extension: Option<SharedUsageExtension>,
         clock: ClockFn,
         ids: IdGenFn,
         sink: UsageSink,
@@ -132,13 +137,26 @@ where
             key_material,
             keypool: Mutex::new(keypool),
             free_models: RwLock::new(HashSet::new()),
+            catalog_cache: RwLock::new(None),
             traced_upstream_keys: RwLock::new(HashSet::new()),
             rewrite_config,
+            usage_extension,
+            provider: None,
+            key_extensions: RwLock::new(HashMap::new()),
             clock,
             ids,
             sink,
             ops: std::sync::Arc::new(crate::ops::OpsCounters::new(boot_id)),
         }
+    }
+
+    pub fn with_provider(mut self, provider: impl Into<String>) -> Self {
+        self.provider = Some(provider.into());
+        self
+    }
+
+    pub fn update_key_extensions(&self, extensions: HashMap<KeyId, SharedUsageExtension>) {
+        *self.key_extensions.write() = extensions;
     }
 
     /// Returns the forwarder-owned cumulative ops counters.
@@ -282,6 +300,7 @@ where
             session_id: session.clone(),
             protocol: request.protocol(),
             request_model,
+            downstream_model: request.routed_model().map(str::to_owned),
             started_at_unix_ms,
             trace_enabled: validated.trace_enabled(),
         }
@@ -302,13 +321,21 @@ where
         UsageFacts {
             user_id: seed.user_id.clone(),
             downstream_key_id: seed.downstream_key_id.clone(),
-            upstream_key_id: key_id,
+            provider: self.provider.clone(),
+            downstream_model: seed.downstream_model.clone(),
+            upstream_key_id: key_id.clone(),
             session_id: seed.session_id.clone(),
             protocol: seed.protocol,
             request_model: seed.request_model.clone(),
             started_at_unix_ms: seed.started_at_unix_ms,
             first_byte_ms: None,
             request_body: captured_body,
+            usage_extension: self
+                .key_extensions
+                .read()
+                .get(&key_id)
+                .cloned()
+                .or_else(|| self.usage_extension.clone()),
         }
     }
 
@@ -357,6 +384,7 @@ pub(crate) struct UsageFactsSeed {
     pub(crate) session_id: SessionId,
     pub(crate) protocol: ProtocolFamily,
     pub(crate) request_model: Option<String>,
+    pub(crate) downstream_model: Option<String>,
     pub(crate) started_at_unix_ms: u64,
     pub(crate) trace_enabled: bool,
 }
@@ -382,6 +410,20 @@ where
 {
     type Exchange = ForwardExchange<U::Exchange>;
 
+    async fn catalog(&self, credential: &str) -> Result<Vec<u8>, ProxyError> {
+        self.validator
+            .validate(credential, UNKNOWN_MODEL, (self.clock)() / 1000)
+            .await?;
+        if self.pool_statuses((self.clock)() / 1000).is_empty() {
+            return Ok(b"{\"object\":\"list\",\"data\":[]}".to_vec());
+        }
+        Ok(self
+            .catalog_cache
+            .read()
+            .clone()
+            .unwrap_or_else(|| b"{\"object\":\"list\",\"data\":[]}".to_vec()))
+    }
+
     async fn open(&self, request: InferenceRequest) -> Result<Self::Exchange, ProxyError> {
         let started_at_unix_ms = (self.clock)();
         let now_secs = started_at_unix_ms / 1000;
@@ -390,8 +432,9 @@ where
         // A missing or unparseable model falls back to the never-matching
         // unknown model: total quota dimensions still enforce, per-model
         // dimensions never apply.
-        let model = request_model
-            .as_deref()
+        let model = request
+            .routed_model()
+            .or(request_model.as_deref())
             .filter(|m| ModelId::new(*m).is_ok())
             .unwrap_or(UNKNOWN_MODEL)
             .to_owned();

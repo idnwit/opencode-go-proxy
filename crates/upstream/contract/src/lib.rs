@@ -169,14 +169,29 @@ impl UpstreamMeter {
     }
 }
 
+pub struct UpstreamAvailability {
+    pub available: bool,
+    pub balances: Vec<(String, String)>,
+}
+
 /// Provider quota meters for one upstream credential.
 pub struct UpstreamUsage {
     rolling: Option<UpstreamMeter>,
     weekly: Option<UpstreamMeter>,
     monthly: Option<UpstreamMeter>,
+    availability: Option<UpstreamAvailability>,
 }
 
 impl UpstreamUsage {
+    pub fn with_availability(mut self, availability: UpstreamAvailability) -> Self {
+        self.availability = Some(availability);
+        self
+    }
+
+    pub fn availability(&self) -> Option<&UpstreamAvailability> {
+        self.availability.as_ref()
+    }
+
     /// Creates a provider usage snapshot.
     pub fn new(
         rolling: Option<UpstreamMeter>,
@@ -187,6 +202,7 @@ impl UpstreamUsage {
             rolling,
             weekly,
             monthly,
+            availability: None,
         }
     }
 
@@ -294,4 +310,25 @@ impl UpstreamError {
             Self::Cancelled => "upstream_cancelled",
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct ProviderDefinition {
+    pub id: String,
+    pub name: String,
+    pub schema_json: String,
+    pub supports_balance: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProviderConfigError;
+
+pub trait ProviderCatalog: Send + Sync {
+    fn definitions(&self) -> Vec<ProviderDefinition>;
+    fn validate(
+        &self,
+        provider: &str,
+        credential: &str,
+        config_json: &str,
+    ) -> Result<(), ProviderConfigError>;
 }

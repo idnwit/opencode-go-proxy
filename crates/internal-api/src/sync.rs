@@ -124,8 +124,15 @@ impl<'de> Deserialize<'de> for MeterSnapshotWire {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AvailabilityWire {
+    pub available: bool,
+    pub observed_at_unix: u64,
+    pub balances: Vec<(String, String)>,
+}
+
 /// Rolling, weekly, and monthly upstream meter observations; absent meters are unknown.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct MetersWire {
     #[serde(skip_serializing_if = "Option::is_none")]
     rolling: Option<MeterSnapshotWire>,
@@ -133,9 +140,20 @@ pub struct MetersWire {
     weekly: Option<MeterSnapshotWire>,
     #[serde(skip_serializing_if = "Option::is_none")]
     monthly: Option<MeterSnapshotWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    availability: Option<AvailabilityWire>,
 }
 
 impl MetersWire {
+    pub fn with_availability(mut self, availability: Option<AvailabilityWire>) -> Self {
+        self.availability = availability;
+        self
+    }
+
+    pub fn availability(&self) -> Option<&AvailabilityWire> {
+        self.availability.as_ref()
+    }
+
     /// Creates a meter set; absent meters are unknown.
     pub fn new(
         rolling: Option<MeterSnapshotWire>,
@@ -146,6 +164,7 @@ impl MetersWire {
             rolling,
             weekly,
             monthly,
+            availability: None,
         }
     }
 
@@ -312,6 +331,10 @@ pub enum DisableCauseWire {
 pub struct AuthoritativeKeyWire {
     key_id: String,
     material: KeyMaterial,
+    #[serde(default = "default_provider")]
+    provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    config_json: Option<String>,
     enabled: bool,
     #[serde(default = "default_true")]
     free_models_enabled: bool,
@@ -331,6 +354,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_provider() -> String {
+    "opencode-go".to_owned()
+}
+
 impl AuthoritativeKeyWire {
     /// Creates one authoritative key entry.
     pub fn new(
@@ -342,12 +369,26 @@ impl AuthoritativeKeyWire {
         Self {
             key_id,
             material,
+            provider: default_provider(),
+            config_json: None,
             enabled,
             free_models_enabled: true,
             trace_enabled: false,
             disable_cause,
             clear_invalid_credential: false,
         }
+    }
+
+    /// Sets the provider id this key serves.
+    pub fn with_provider(mut self, provider: String) -> Self {
+        self.provider = provider;
+        self
+    }
+
+    /// Sets the provider-specific config JSON document.
+    pub fn with_config_json(mut self, config_json: Option<String>) -> Self {
+        self.config_json = config_json;
+        self
     }
 
     /// Sets whether the key may be used for free-tier models.
@@ -375,6 +416,14 @@ impl AuthoritativeKeyWire {
     /// Returns the key material; handle as a secret.
     pub fn material(&self) -> &KeyMaterial {
         &self.material
+    }
+    /// Returns the provider id this key serves.
+    pub fn provider(&self) -> &str {
+        &self.provider
+    }
+    /// Returns the provider-specific config JSON document, when configured.
+    pub fn config_json(&self) -> Option<&str> {
+        self.config_json.as_deref()
     }
     /// Returns operator enablement.
     pub fn enabled(&self) -> bool {

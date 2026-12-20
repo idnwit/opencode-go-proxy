@@ -19,6 +19,7 @@ use ocp_kernel_metering::{
     Attribution, RequestTiming, UsageRecord, UsageRecordId, UsageStatus, record_from_observation,
 };
 use ocp_pipeline_core::{ObservedCost, ObservedTokens, ProtocolFamily, UsageObservation};
+use ocp_pipeline_transforms::SharedUsageExtension;
 
 use crate::{ClockFn, IdGenFn};
 
@@ -64,6 +65,8 @@ where
 
 /// Facts needed to build exactly one record for one exchange.
 pub(crate) struct UsageFacts {
+    pub(crate) provider: Option<String>,
+    pub(crate) downstream_model: Option<String>,
     pub(crate) user_id: UserId,
     pub(crate) downstream_key_id: DownstreamKeyId,
     pub(crate) upstream_key_id: KeyId,
@@ -73,6 +76,9 @@ pub(crate) struct UsageFacts {
     pub(crate) started_at_unix_ms: u64,
     pub(crate) first_byte_ms: Option<u64>,
     pub(crate) request_body: Option<String>,
+    /// Provider usage-extension handle injected by the composition root;
+    /// the forwarder never constructs one itself.
+    pub(crate) usage_extension: Option<SharedUsageExtension>,
 }
 
 /// Builds the record for one terminated exchange, or `None` when no model is
@@ -97,6 +103,10 @@ pub(crate) fn build_record(
         facts.upstream_key_id.clone(),
         facts.session_id.clone(),
     );
+    let attribution = match &facts.provider {
+        Some(provider) => attribution.with_provider(provider),
+        None => attribution,
+    };
     match record_from_observation(
         UsageRecordId::new(ids()),
         &observation,
@@ -126,8 +136,9 @@ fn effective_observation(
     match observation {
         Some(obs) => {
             let model = facts
-                .request_model
+                .downstream_model
                 .clone()
+                .or_else(|| facts.request_model.clone())
                 .or_else(|| obs.model().map(str::to_owned))?;
             Some(UsageObservation::new(
                 obs.protocol(),
@@ -146,16 +157,20 @@ fn effective_observation(
                     .map(|a| ObservedCost::from_decimal_lexeme(a.as_decimal_lexeme().to_owned())),
             ))
         }
-        None => facts.request_model.clone().map(|model| {
-            UsageObservation::new(
-                facts.protocol,
-                Some(model),
-                ObservedTokens::new(None, None, None, None, None),
-                None,
-                None,
-                None,
-            )
-        }),
+        None => facts
+            .downstream_model
+            .clone()
+            .or_else(|| facts.request_model.clone())
+            .map(|model| {
+                UsageObservation::new(
+                    facts.protocol,
+                    Some(model),
+                    ObservedTokens::new(None, None, None, None, None),
+                    None,
+                    None,
+                    None,
+                )
+            }),
     }
 }
 

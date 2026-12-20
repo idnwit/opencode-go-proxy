@@ -29,10 +29,16 @@ impl fmt::Debug for UpstreamKeySecret {
     }
 }
 
+/// The default provider id for keys created before the pool went
+/// multi-provider (`docs/specs/core/08-provider-routing.md`).
+pub const DEFAULT_PROVIDER_ID: &str = "opencode-go";
+
 /// Persistent upstream-key configuration; runtime cooldown state is not persisted.
 pub struct StoredUpstreamKey {
     id: KeyId,
     secret: UpstreamKeySecret,
+    provider: String,
+    config_json: Option<String>,
     enabled: bool,
     free_models_enabled: bool,
     trace_enabled: bool,
@@ -51,6 +57,8 @@ impl StoredUpstreamKey {
         Self {
             id,
             secret,
+            provider: DEFAULT_PROVIDER_ID.to_owned(),
+            config_json: None,
             enabled,
             free_models_enabled: true,
             trace_enabled: false,
@@ -62,6 +70,19 @@ impl StoredUpstreamKey {
                 Some(DisableReason::Manual)
             },
         }
+    }
+
+    /// Overrides the provider id; defaults to [`DEFAULT_PROVIDER_ID`].
+    pub fn with_provider(mut self, provider: String) -> Self {
+        self.provider = provider;
+        self
+    }
+
+    /// Overrides the provider-specific config JSON document
+    /// (`docs/specs/core/08-provider-routing.md` per-key config rule).
+    pub fn with_config_json(mut self, config_json: Option<String>) -> Self {
+        self.config_json = config_json;
+        self
     }
 
     /// Overrides whether the key may be used for free-tier models.
@@ -102,6 +123,14 @@ impl StoredUpstreamKey {
     /// Returns the stored credential.
     pub fn secret(&self) -> &UpstreamKeySecret {
         &self.secret
+    }
+    /// Returns the provider id this key serves.
+    pub fn provider(&self) -> &str {
+        &self.provider
+    }
+    /// Returns the provider-specific config JSON document, when configured.
+    pub fn config_json(&self) -> Option<&str> {
+        self.config_json.as_deref()
     }
     /// Returns operator enablement.
     pub fn enabled(&self) -> bool {

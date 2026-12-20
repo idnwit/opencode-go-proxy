@@ -68,7 +68,12 @@ where
         sink: UsageSink,
         ops: std::sync::Arc<OpsCounters>,
     ) -> Self {
-        let shadow = MeterShadow::new(is_sse, facts.protocol, facts.request_model.as_deref());
+        let shadow = MeterShadow::new(
+            is_sse,
+            facts.protocol,
+            facts.request_model.as_deref(),
+            facts.usage_extension.clone(),
+        );
         let response_capture = capture_response.then(Vec::new);
         Self {
             head,

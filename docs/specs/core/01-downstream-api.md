@@ -14,7 +14,7 @@ Abstract: The proxy exposes three pass-through protocol families so existing cod
 | OpenAI Chat Completions | `POST /openai/v1/chat/completions` | Pi, Hermes, generic tooling |
 | Model catalog | `GET /openai/v1/models` | any client discovery |
 
-1. Every inference path forwards to the same path suffix on the upstream Go base URL. The query string is part of that suffix and forwards unchanged. See `../providers/01-opencode-go.md`.
+1. Every inference path forwards to the provider selected by model-prefix routing (`08-provider-routing.md`); the path suffix mapping onto the upstream base URL is provider behavior. The query string is part of that suffix and forwards unchanged.
 2. Any other path returns `404` without contacting upstream.
 3. The catalog response may be cached for at most 300 seconds.
 
@@ -28,14 +28,13 @@ Abstract: The proxy exposes three pass-through protocol families so existing cod
 
 | Header | Rule |
 |---|---|
-| `Authorization` | replaced with the selected upstream key |
-| `x-opencode-session` | forwarded if present; synthesized if absent (see `02-key-pool.md`) |
-| Native client session headers | forwarded unchanged |
-| `User-Agent` | replaced with `opencode-go-proxy/<version>` plus the client's agent when known |
-| Request body | forwarded byte-for-byte, uncompressed or as received |
-| Response body | forwarded byte-for-byte |
+| `Authorization` | the downstream credential never crosses the boundary; what replaces it is provider behavior |
+| Session headers | forwarding, synthesis, and upstream injection are provider behavior (the core supplies the sticky session id; see `02-key-pool.md`) |
+| `User-Agent` | chaining rules are provider behavior |
+| Request body | forwarded byte-for-byte on pass-through exchanges; translated exchanges are the exception of `08-provider-routing.md` |
+| Response body | forwarded byte-for-byte on pass-through exchanges |
 
-1. `TBD: exact User-Agent format` pending upstream guidance on chained proxies.
+1. The core guarantees exactly two things for every provider: downstream credentials never leak upstream, and pass-through exchanges forward byte-identical. Every other header and rewrite rule is owned by the provider adapter (`08-provider-routing.md` boundary table).
 2. Hop-by-hop headers (`Connection`, `Transfer-Encoding`, `Content-Length`) are recomputed per leg.
 
 ## Streaming

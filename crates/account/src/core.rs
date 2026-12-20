@@ -108,6 +108,16 @@ where
         self
     }
 
+    pub fn with_provider_catalog(
+        mut self,
+        catalog: Arc<dyn ocp_upstream_contract::ProviderCatalog>,
+    ) -> Self {
+        if let Some(usecases) = Arc::get_mut(&mut self.usecases) {
+            usecases.set_provider_catalog(catalog);
+        }
+        self
+    }
+
     /// Attaches a live-request ring buffer log to the console use-case service.
     pub fn with_live_requests(
         mut self,

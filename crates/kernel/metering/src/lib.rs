@@ -102,6 +102,11 @@ pub struct Attribution {
 }
 
 impl Attribution {
+    pub fn with_provider(mut self, provider: impl Into<String>) -> Self {
+        self.provider = provider.into();
+        self
+    }
+
     /// Creates record attribution with the default `"opencode-go"` provider.
     pub fn new(
         user_id: UserId,

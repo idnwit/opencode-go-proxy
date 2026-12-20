@@ -240,6 +240,8 @@ fn authoritative_wire(
         enabled,
         cause,
     )
+    .with_provider(key.provider().to_owned())
+    .with_config_json(key.config_json().map(str::to_owned))
     .with_free_models_enabled(key.free_models_enabled())
     .with_clear_invalid_credential(clear_invalid_credential)
     .with_trace_enabled(key.trace_enabled())

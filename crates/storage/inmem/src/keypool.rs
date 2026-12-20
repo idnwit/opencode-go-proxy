@@ -70,6 +70,8 @@ impl KeyPoolStore for InMemoryStorage {
             enabled,
             copy.created_at_unix(),
         )
+        .with_provider(copy.provider().to_owned())
+        .with_config_json(copy.config_json().map(str::to_owned))
         .with_free_models_enabled(copy.free_models_enabled())
         .with_trace_enabled(copy.trace_enabled())
         .with_last_enabled_at_unix(last_enabled)
@@ -119,6 +121,8 @@ impl KeyPoolStore for InMemoryStorage {
             false,
             copy.created_at_unix(),
         )
+        .with_provider(copy.provider().to_owned())
+        .with_config_json(copy.config_json().map(str::to_owned))
         .with_free_models_enabled(copy.free_models_enabled())
         .with_trace_enabled(copy.trace_enabled())
         .with_last_enabled_at_unix(copy.last_enabled_at_unix())

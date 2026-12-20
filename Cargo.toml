@@ -22,6 +22,7 @@ members = [
     "crates/storage/inmem",
     "crates/storage/sql",
     "crates/upstream/contract",
+    "crates/upstream/deepseek",
     "crates/upstream/opencode-go",
     "crates/internal-api",
     "crates/internal-client",

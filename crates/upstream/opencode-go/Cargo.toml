@@ -7,6 +7,8 @@ edition.workspace = true
 [dependencies]
 parking_lot.workspace = true
 ocp-upstream-contract = { path = "../../../crates/upstream/contract" }
+ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
+ocp-pipeline-transforms = { path = "../../../crates/pipeline/transforms" }
 reqwest = { version = "0.12.12", default-features = false, features = [
     "rustls-tls",
     "stream",

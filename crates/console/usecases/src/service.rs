@@ -36,6 +36,7 @@ where
     pool: Box<dyn PoolRuntime>,
     meters: MeterCache,
     live_requests: Arc<dyn LiveRequestLog>,
+    provider_catalog: Option<Arc<dyn ocp_upstream_contract::ProviderCatalog>>,
 }
 
 impl<S, U> ConsoleUseCases<S, U>
@@ -63,7 +64,40 @@ where
             pool,
             meters: MeterCache::new(),
             live_requests: Arc::new(NullLiveRequestLog),
+            provider_catalog: None,
         }
+    }
+
+    pub fn set_provider_catalog(
+        &mut self,
+        catalog: Arc<dyn ocp_upstream_contract::ProviderCatalog>,
+    ) {
+        self.provider_catalog = Some(catalog);
+    }
+
+    pub fn provider_definitions(&self) -> Vec<ocp_upstream_contract::ProviderDefinition> {
+        self.provider_catalog
+            .as_ref()
+            .map_or_else(Vec::new, |catalog| catalog.definitions())
+    }
+
+    pub async fn add_provider_key(
+        &self,
+        identity: &ConsoleIdentity,
+        secret: &str,
+        provider: &str,
+        config: &str,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        let catalog = self
+            .provider_catalog
+            .as_ref()
+            .ok_or(ConsoleError::InvalidInput)?;
+        catalog
+            .validate(provider, secret.trim(), config)
+            .map_err(|_| ConsoleError::InvalidInput)?;
+        self.store_pool_key(identity, secret.trim(), Some((provider, config)))
+            .await
     }
 
     /// Attaches a live-request ring buffer log to this service.
@@ -311,14 +345,21 @@ where
         identity: &ConsoleIdentity,
     ) -> Result<pool::AdminPoolView, ConsoleError> {
         require_admin(identity)?;
-        pool::assemble(
+        let mut view = pool::assemble(
             self.storage(),
             self.upstream(),
             &*self.pool,
             &self.meters,
             self.now_unix(),
         )
-        .await
+        .await?;
+        let definitions = self.provider_definitions();
+        for row in &mut view.rows {
+            row.supports_balance = definitions
+                .iter()
+                .any(|definition| definition.id == row.provider && definition.supports_balance);
+        }
+        Ok(view)
     }
 
     /// Adds one upstream key at runtime; admin only.
@@ -339,6 +380,16 @@ where
         if !pool::valid_upstream_key_shape(secret) {
             return Err(ConsoleError::InvalidInput);
         }
+        self.store_pool_key(identity, secret, None).await
+    }
+
+    async fn store_pool_key(
+        &self,
+        identity: &ConsoleIdentity,
+        secret: &str,
+        provider: Option<(&str, &str)>,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
         let existing = self
             .storage()
             .list_upstream_keys()
@@ -355,6 +406,12 @@ where
             true,
             self.now_unix(),
         );
+        let record = match provider {
+            Some((id, json)) => record
+                .with_provider(id.to_owned())
+                .with_config_json(Some(json.to_owned())),
+            None => record,
+        };
         self.storage()
             .upsert_upstream_key(&record)
             .await

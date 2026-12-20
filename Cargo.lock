@@ -1358,7 +1358,9 @@ dependencies = [
  "ocp-storage-inmem",
  "ocp-storage-sql",
  "ocp-upstream-contract",
+ "ocp-upstream-deepseek",
  "ocp-upstream-opencode-go",
+ "parking_lot",
  "reqwest",
  "serde_json",
  "sha2 0.10.9",
@@ -1605,9 +1607,24 @@ name = "ocp-upstream-contract"
 version = "0.2.0"
 
 [[package]]
+name = "ocp-upstream-deepseek"
+version = "0.2.0"
+dependencies = [
+ "ocp-pipeline-core",
+ "ocp-pipeline-transforms",
+ "ocp-upstream-contract",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "ocp-upstream-opencode-go"
 version = "0.2.0"
 dependencies = [
+ "ocp-pipeline-core",
+ "ocp-pipeline-transforms",
  "ocp-upstream-contract",
  "parking_lot",
  "reqwest",

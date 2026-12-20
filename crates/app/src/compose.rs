@@ -128,6 +128,9 @@ fn wire_forwarder(
         key_material,
         keypool,
         rewrite,
+        Some(std::sync::Arc::new(
+            ocp_upstream_opencode_go::OpenCodeGoUsageExtension,
+        )),
         clock,
         ids,
         sink,
@@ -177,7 +180,7 @@ fn build_upstream(config: &AppConfig) -> Result<SharedUpstream, AppError> {
     let client_config = copy_upstream_config(config.upstream())?;
     let client = OpenCodeGoClient::new(client_config)
         .map_err(|_| AppError::Adapter("opencode-go client construction failed"))?;
-    Ok(SharedUpstream::new(client))
+    Ok(SharedUpstream::from_opencode_go(client))
 }
 
 /// Builds the console router, branching on the identity mode.

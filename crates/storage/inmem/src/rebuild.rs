@@ -53,6 +53,8 @@ pub(crate) fn upstream_key(source: &StoredUpstreamKey) -> StoredUpstreamKey {
         source.enabled(),
         source.created_at_unix(),
     )
+    .with_provider(source.provider().to_owned())
+    .with_config_json(source.config_json().map(str::to_owned))
     .with_free_models_enabled(source.free_models_enabled())
     .with_trace_enabled(source.trace_enabled())
     .with_last_enabled_at_unix(source.last_enabled_at_unix())
@@ -72,7 +74,8 @@ pub(crate) fn usage_record(source: &UsageRecord) -> UsageRecord {
             source.attribution().downstream_key_id().clone(),
             source.attribution().upstream_key_id().clone(),
             source.attribution().session_id().clone(),
-        ),
+        )
+        .with_provider(source.attribution().provider()),
         source.protocol(),
         source.model().map(str::to_owned),
         source.input_tokens(),

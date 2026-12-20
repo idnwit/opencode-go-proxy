@@ -3,7 +3,7 @@
 Status: draft
 Owns: the forwarding mechanism of the proxy core — how bytes become frames, frames become actions
 
-Abstract: The proxy core is a transform pipeline over byte frames in both directions. Every frame passes through a synchronous pure function that may rewrite it, partially parse it for metering, or forward it untouched. Parsers exist only for message types the proxy cares about; everything else passes through as bytes. The pipeline never buffers whole responses and never blocks on parsing.
+Abstract: The proxy core is a transform pipeline over byte frames in both directions. Every frame passes through a synchronous pure function that may rewrite it, partially parse it for metering, or forward it untouched. Parsers exist only for message types the proxy cares about; everything else passes through as bytes. The pipeline never buffers whole responses and never blocks on parsing. The chain is not fixed: each provider adapter assembles its own ingress and egress chains from shared primitives plus provider-specific stages (`07-provider-plugging.md`); this document owns the mechanism, not the chain contents.
 
 ## Model
 
@@ -19,7 +19,7 @@ flowchart LR
 ```
 
 1. A frame is one transport unit: headers block, body chunk, or one SSE event.
-2. The transform is a synchronous pure function: `(frame, context) → actions`. No async, no I/O inside.
+2. The transform is a synchronous pure function: `(frame, context) → actions`. No async, no I/O inside. An end-of-stream `flush` signal (`07-provider-plugging.md`) lets stateful transforms emit terminal frames; stateless transforms return empty.
 3. Actions: `forward(bytes)`, `replace(bytes)`, `emit(metering event)`, `drop`. `TBD: is drop ever valid downstream?`
 4. I/O lives at the pipeline edges only: frame readers, socket writers, metering sink.
 
@@ -46,9 +46,11 @@ flowchart LR
 
 | Invariant | Check |
 |---|---|
-| Unrecognized frames forward byte-identical | passthrough corpus test |
+| Unrecognized frames forward byte-identical on pass-through exchanges | passthrough corpus test |
 | Metering output never changes forwarded bytes | shadow-copy property test |
 | Transforms are sync: no async in their signatures | compile-time lint |
+
+The byte-identical invariant scopes to pass-through exchanges: translated exchanges (cross-protocol, `07-provider-plugging.md`) replace frames wholesale by design.
 
 ## Open questions
 

@@ -22,16 +22,17 @@ use crate::ProductionForwarder;
 /// round runs immediately — before it succeeds the pool is empty and
 /// validation fails closed, exactly spec rule 0.
 pub(crate) fn spawn_pool_sync_loop(
-    forwarder: Arc<ProductionForwarder>,
+    forwarders: Vec<(String, Arc<ProductionForwarder>)>,
     client: InternalClient,
     material: SharedKeyMaterial,
     interval_secs: u64,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     first_success: tokio::sync::watch::Sender<bool>,
+    assembly: crate::provider_registry::ProviderAssemblyConfig,
 ) {
     tokio::spawn(async move {
         loop {
-            if sync_round(&forwarder, &client, &material, clock()).await {
+            if sync_round(&forwarders, &client, &material, clock(), &assembly).await {
                 first_success.send_replace(true);
             }
             tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
@@ -42,13 +43,33 @@ pub(crate) fn spawn_pool_sync_loop(
 /// One sync round: report runtime state up, reconcile the authoritative set
 /// down. Clock reads are unix milliseconds to match the forwarder clock.
 async fn sync_round(
-    forwarder: &ProductionForwarder,
+    forwarders: &[(String, Arc<ProductionForwarder>)],
     client: &InternalClient,
     material: &SharedKeyMaterial,
     now_unix_ms: u64,
+    assembly: &crate::provider_registry::ProviderAssemblyConfig,
 ) -> bool {
     let now_secs = now_unix_ms / 1000;
-    let report = forwarder.pool_sync_report(now_secs);
+    let reports: Vec<_> = forwarders
+        .iter()
+        .map(|(_, forwarder)| forwarder.pool_sync_report(now_secs))
+        .collect();
+    let statuses = reports
+        .iter()
+        .flat_map(|report| report.keys().iter().cloned())
+        .collect();
+    let ops = reports.iter().find_map(|report| report.ops()).map(|first| {
+        ocp_internal_api::OpsReportWire::new(
+            first.boot_id().to_owned(),
+            first.bounds_ms().to_vec(),
+            reports
+                .iter()
+                .filter_map(|report| report.ops())
+                .flat_map(|ops| ops.keys().iter().cloned())
+                .collect(),
+        )
+    });
+    let report = ocp_internal_api::PoolSyncRequest::new(statuses).with_ops(ops);
     let response = match client.pool_sync(&report).await {
         Ok(response) => response,
         Err(error) => {
@@ -61,15 +82,69 @@ async fn sync_round(
             return false;
         }
     };
-    let keys = response.keys();
-    let materials: HashMap<String, String> = keys
-        .iter()
-        .map(|key| (key.key_id().to_owned(), key.material().expose().to_owned()))
-        .collect();
-    // Material lands before pool reconciliation so a key never enters the
-    // pool ahead of the secret it authenticates with.
-    material.replace_all(materials);
-    forwarder.apply_pool_sync(keys, now_secs);
-    tracing::debug!(keys = keys.len(), "pool sync round applied");
+    apply_response(forwarders, material, response.keys(), now_secs, assembly);
     true
+}
+
+fn apply_response(
+    forwarders: &[(String, Arc<ProductionForwarder>)],
+    material: &SharedKeyMaterial,
+    keys: &[ocp_internal_api::AuthoritativeKeyWire],
+    now: u64,
+    assembly: &crate::provider_registry::ProviderAssemblyConfig,
+) {
+    let mut materials = HashMap::new();
+    let mut valid = Vec::new();
+    for (provider, forwarder) in forwarders {
+        let mut clients = HashMap::new();
+        let mut extensions = HashMap::new();
+        let partition = assemble_partition(provider, keys, assembly);
+        for (key, client, extension) in partition {
+            clients.insert(key.material().expose().to_owned(), client);
+            extensions.insert(ocp_kernel_keypool::KeyId::new(key.key_id()), extension);
+            materials.insert(key.key_id().to_owned(), key.material().expose().to_owned());
+            valid.push(key);
+        }
+        forwarder.upstream().replace_clients(clients);
+        forwarder.update_key_extensions(extensions);
+    }
+    material.replace_all(materials);
+    for (provider, forwarder) in forwarders {
+        let partition: Vec<_> = valid
+            .iter()
+            .filter(|key| key.provider() == provider)
+            .cloned()
+            .collect();
+        forwarder.apply_pool_sync(&partition, now);
+    }
+}
+
+fn assemble_partition(
+    provider: &str,
+    keys: &[ocp_internal_api::AuthoritativeKeyWire],
+    assembly: &crate::provider_registry::ProviderAssemblyConfig,
+) -> Vec<(
+    ocp_internal_api::AuthoritativeKeyWire,
+    crate::shared_upstream::SharedUpstream,
+    ocp_pipeline_transforms::SharedUsageExtension,
+)> {
+    keys.iter()
+        .filter(|key| key.provider() == provider)
+        .filter_map(|key| {
+            match assembly.assemble(
+                provider,
+                key.material().expose(),
+                key.config_json().unwrap_or("{}"),
+            ) {
+                Ok((client, extension)) => Some((key.clone(), client, extension)),
+                Err(_) => {
+                    tracing::warn!(
+                        key_id = key.key_id(),
+                        "invalid provider configuration excluded from pool"
+                    );
+                    None
+                }
+            }
+        })
+        .collect()
 }

@@ -615,3 +615,12 @@ async fn set_pool_key_trace_enabled_requires_admin_and_persists() {
     let view = usecases.admin_pool(&admin()).await.expect("pool view");
     assert!(view.rows[0].trace_enabled, "case=row shows trace_enabled");
 }
+
+#[test]
+fn masks_standard_api_credentials_without_exposing_material() {
+    let secret = "sk-deepseek-synthetic-key";
+    let masked = mask_upstream_key(secret);
+    assert_eq!(masked, "sk-…-key");
+    assert!(!masked.contains("synthetic"));
+    assert_eq!(mask_upstream_key("sk-短"), "sk-…");
+}

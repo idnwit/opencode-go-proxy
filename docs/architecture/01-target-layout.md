@@ -12,7 +12,8 @@ workspace
 ├─ crates/pipeline/     pure frame pipeline subsystem
 │  ├─ core/            frame, action, transform, usage-observation contracts
 │  ├─ frames/          sans-I/O frame reader state machines
-│  └─ transforms/      ingress rewrite and egress metering transforms
+│  ├─ transforms/      provider-neutral reusable transform primitives
+│  └─ translate/       canonical IR and cross-protocol decode/encode stages (Phase B, `07-provider-plugging.md`)
 ├─ crates/kernel/       pure inference-control subsystem
 │  ├─ keypool/         sticky upstream-key selection, cooldown, failover
 │  ├─ metering/        usage normalization and append-only records
@@ -28,7 +29,8 @@ workspace
 │  └─ sqlite/          durable SQLite adapter for the console service
 ├─ crates/upstream/     provider boundary
 │  ├─ contract/        streaming, catalog, meter ports
-│  └─ opencode-go/     first provider adapter
+│  ├─ opencode-go/     first provider adapter — reference implementation of `07-provider-plugging.md`
+│  └─ <provider>/      one crate per additional provider; horizontal growth
 ├─ crates/console/      console UI subsystem
 │  ├─ usecases/        operations, view models, identity ports
 │  ├─ web/             server-rendered htmx transport, including /admin/*
@@ -66,7 +68,7 @@ The normative graph, exports, links, and complexity budgets live in `brickie.tom
 1. Dependencies point inward: features and adapters may use independent kits; kits never name HTTP frameworks, runtimes, sockets, or concrete adapters.
 2. `pipeline` and `kernel` are synchronous pure territory. Their public decision functions take time and external facts as inputs.
 3. `edge` coordinates behavior through storage, upstream, and identity ports. `console` calls account core use cases in process. Neither constructs concrete adapters.
-4. `app` selects `storage/sqlite` for the console-service binary and `storage/inmem` for single-process dev/test. It also selects `upstream/opencode-go` and `console/clerk`.
+4. `app` selects `storage/sqlite` for the console-service binary and `storage/inmem` for single-process dev/test. It also selects `console/clerk` and owns the static provider registry (`07-provider-plugging.md`): one factory per `upstream/<provider>` crate, keyed by provider id.
 5. Binaries contain process boot only. Reusable wiring never lives in `main`; each binary delegates to its `crates/app` composition root.
 6. Composite exports are deliberate. In particular, storage and upstream expose both a contract and a v1 adapter because the composition root must name the adapter while features must name only the contract.
 7. Peers inside `edge` and `console` do not form cycles; HTTP enters through service contracts or in-process use-case services supplied by the composition root.

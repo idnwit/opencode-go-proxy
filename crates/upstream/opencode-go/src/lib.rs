@@ -5,6 +5,7 @@ mod error;
 mod exchange;
 mod time;
 mod usage;
+mod usage_ext;
 mod wire;
 
 use std::collections::HashSet;
@@ -17,6 +18,7 @@ use ocp_upstream_contract::{
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue, USER_AGENT};
 
 pub use exchange::OpenCodeGoExchange;
+pub use usage_ext::OpenCodeGoUsageExtension;
 
 use crate::error::{classify_error_status, classify_transport_error};
 
@@ -255,3 +257,7 @@ mod tests;
 mod tests_helpers;
 #[cfg(test)]
 mod unit_tests;
+#[cfg(test)]
+mod usage_ext_tests;
+
+pub mod config_schema;

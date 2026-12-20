@@ -30,4 +30,11 @@ pub(crate) fn to_kernel_meters(usage: &UpstreamUsage, now: UnixSeconds) -> Upstr
         convert(usage.weekly(), now),
         convert(usage.monthly(), now),
     )
+    .with_availability(usage.availability().map(|snapshot| {
+        ocp_kernel_keypool::AvailabilitySnapshot {
+            available: snapshot.available,
+            balances: snapshot.balances.clone(),
+            observed_at_unix: now,
+        }
+    }))
 }

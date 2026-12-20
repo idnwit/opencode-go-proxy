@@ -1,3 +1,4 @@
+// roadmap: RM-A3
 //! Partial tolerant extraction of usage fields per protocol.
 //!
 //! Implements the extraction points of `docs/specs/core/04-metering.md`:
@@ -7,16 +8,74 @@
 //! it never fails — unparseable or unrecognized payloads yield `None`,
 //! and forwarding never depends on the outcome.
 //!
-//! Cost keeps the exact decimal lexeme observed on the wire
-//! (`arbitrary_precision` parse) so floating point never enters metering.
-//!
-//! Token precedence: protocol-native usage fields first, then the normalized
-//! `usage.opencode.tokens` block fills fields still absent. `cache_write`
-//! sums `cache_write_5m` and `cache_write_1h` when only the split buckets
-//! are reported.
+//! This module is provider-neutral per `docs/architecture/07-provider-plugging.md`:
+//! it extracts protocol-native token fields and the model only. Provider-specific
+//! payload extensions (cost blocks, normalized token fallbacks, allowance) are
+//! the provider adapter's behavior and arrive through the [`UsageExtension`]
+//! port — the pipeline never names a provider.
+
+use std::sync::Arc;
 
 use ocp_pipeline_core::{ObservedCost, ObservedTokens, ProtocolFamily, SseEvent, UsageObservation};
 use serde_json::Value;
+
+/// Token fields a provider extension fills when the protocol-native payload
+/// does not carry them. Native fields always win; a fill applies only when
+/// the native field is absent.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TokenFills {
+    /// Fill for input tokens.
+    pub input: Option<u64>,
+    /// Fill for output tokens.
+    pub output: Option<u64>,
+    /// Fill for reasoning tokens.
+    pub reasoning: Option<u64>,
+    /// Fill for cache-read tokens.
+    pub cache_read: Option<u64>,
+    /// Fill for cache-write tokens.
+    pub cache_write: Option<u64>,
+}
+
+/// Provider cost fields resolved after token extraction. Cost keeps the exact
+/// decimal lexeme observed or computed (`arbitrary_precision` parse) so
+/// floating point never enters metering.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CostFields {
+    /// The exact decimal cost lexeme, upstream-reported or price-computed.
+    pub cost_lexeme: Option<String>,
+    /// The upstream billing source when the provider reports one.
+    pub billing_source: Option<String>,
+    /// The exact decimal allowance-consumption lexeme.
+    pub allowance_lexeme: Option<String>,
+}
+
+/// Provider-specific usage extraction behavior, implemented once per provider
+/// adapter per `docs/architecture/07-provider-plugging.md`.
+///
+/// Both methods are pure functions of the wire payload plus already-extracted
+/// facts; implementations never perform I/O. The default implementations
+/// yield the identity pipe: no fills, no cost fields.
+pub trait UsageExtension: Send + Sync {
+    /// Extracts provider token fills for fields the native payload lacks.
+    fn fill_tokens(&self, _usage: &Value, _native: &ObservedTokens) -> TokenFills {
+        TokenFills::default()
+    }
+
+    /// Resolves provider cost fields after token extraction. `tokens` is the
+    /// final post-merge set (native first, fills applied), so price-list
+    /// providers can compute cost without re-deriving extraction.
+    fn cost_fields(
+        &self,
+        _usage: &Value,
+        _model: Option<&str>,
+        _tokens: &ObservedTokens,
+    ) -> CostFields {
+        CostFields::default()
+    }
+}
+
+/// Shared handle to one provider usage extension.
+pub type SharedUsageExtension = Arc<dyn UsageExtension>;
 
 /// Extracts a usage observation from one SSE event, if it carries terminal
 /// usage for the protocol.
@@ -29,6 +88,7 @@ pub(crate) fn extract_from_event(
     protocol: ProtocolFamily,
     event: &SseEvent,
     request_model: Option<&str>,
+    extension: Option<&SharedUsageExtension>,
 ) -> Option<UsageObservation> {
     let data: Value = serde_json::from_slice(event.data()).ok()?;
     let type_field = data.get("type").and_then(Value::as_str);
@@ -36,18 +96,24 @@ pub(crate) fn extract_from_event(
     match protocol {
         ProtocolFamily::AnthropicMessages if is_type("message_delta") => {
             let usage = data.get("usage")?;
-            build(protocol, model_of(&data), request_model, usage)
+            build(protocol, model_of(&data), request_model, usage, extension)
         }
         ProtocolFamily::OpenAiResponses if is_type("response.completed") => {
             let response = data.get("response")?;
             let usage = response.get("usage")?;
-            build(protocol, model_of(response), request_model, usage)
+            build(
+                protocol,
+                model_of(response),
+                request_model,
+                usage,
+                extension,
+            )
         }
         ProtocolFamily::OpenAiChatCompletions => {
             // Intermediate chunks carry `"usage": null` or no usage key at
             // all; `[DONE]` never parses as JSON above.
             let usage = data.get("usage").filter(|u| u.is_object())?;
-            build(protocol, model_of(&data), request_model, usage)
+            build(protocol, model_of(&data), request_model, usage, extension)
         }
         _ => None,
     }
@@ -63,6 +129,7 @@ pub(crate) fn extract_from_body(
     protocol: ProtocolFamily,
     body: &[u8],
     request_model: Option<&str>,
+    extension: Option<&SharedUsageExtension>,
 ) -> Option<UsageObservation> {
     let data: Value = serde_json::from_slice(body).ok()?;
     let marker_matches = match protocol {
@@ -80,7 +147,7 @@ pub(crate) fn extract_from_body(
         return None;
     }
     let usage = data.get("usage").filter(|u| u.is_object())?;
-    build(protocol, model_of(&data), request_model, usage)
+    build(protocol, model_of(&data), request_model, usage, extension)
 }
 
 fn model_of(payload: &Value) -> Option<String> {
@@ -95,6 +162,7 @@ fn build(
     response_model: Option<String>,
     request_model: Option<&str>,
     usage: &Value,
+    extension: Option<&SharedUsageExtension>,
 ) -> Option<UsageObservation> {
     if !usage.is_object() {
         return None;
@@ -102,103 +170,42 @@ fn build(
     // The request model is authoritative; the response payload model only
     // fills in when the request model was never captured.
     let model = request_model.map(str::to_owned).or(response_model);
-    let opencode = usage.get("opencode");
-    let oc_tokens = opencode.and_then(|oc| oc.get("tokens"));
-    let tokens = extract_tokens(protocol, usage, oc_tokens);
-    let billing_source = opencode
-        .and_then(|oc| oc.get("billing_source"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let oc_cost = opencode.and_then(|oc| oc.get("cost")).and_then(cost_lexeme);
-    let top_cost = usage.get("cost").and_then(cost_lexeme);
-    let list_cost = opencode
-        .and_then(|oc| oc.get("list_cost"))
-        .and_then(cost_lexeme);
-    let cost = resolve_cost(oc_cost, top_cost, list_cost, billing_source.as_deref())
-        .map(|lexeme| ObservedCost::from_decimal_lexeme(lexeme.to_owned()));
-    let allowance = opencode
-        .and_then(|oc| oc.get("allowance"))
-        .and_then(cost_lexeme)
-        .map(|lexeme| ObservedCost::from_decimal_lexeme(lexeme.to_owned()));
+    let native = extract_native_tokens(protocol, usage);
+    let fills = extension.map_or_else(TokenFills::default, |e| e.fill_tokens(usage, &native));
+    let tokens = ObservedTokens::new(
+        native.input().or(fills.input),
+        native.output().or(fills.output),
+        native.reasoning().or(fills.reasoning),
+        native.cache_read().or(fills.cache_read),
+        native.cache_write().or(fills.cache_write),
+    );
+    let cost_fields = extension.map_or_else(CostFields::default, |e| {
+        e.cost_fields(usage, model.as_deref(), &tokens)
+    });
     Some(UsageObservation::new(
         protocol,
         model,
         tokens,
-        cost,
-        billing_source,
-        allowance,
+        cost_fields
+            .cost_lexeme
+            .map(ObservedCost::from_decimal_lexeme),
+        cost_fields.billing_source,
+        cost_fields
+            .allowance_lexeme
+            .map(ObservedCost::from_decimal_lexeme),
     ))
 }
 
-/// Renders a JSON number as its exact observed lexeme.
-fn cost_lexeme(value: &Value) -> Option<&str> {
-    match value {
-        Value::Number(number) => Some(number.as_str()),
-        _ => None,
-    }
-}
-
-/// Whether a decimal lexeme carries any non-zero digit — `"0"`, `"0.0"`, and
-/// `"0.00"` are all zero regardless of formatting.
-fn lexeme_nonzero(lexeme: &str) -> bool {
-    lexeme.bytes().any(|b| (b'1'..=b'9').contains(&b))
-}
-
-/// Resolves the recorded cost per `docs/specs/core/04-metering.md` cost
-/// normalization rule 1: the first non-zero of `opencode.cost` then top-level
-/// `cost` wins; under subscription billing (`go`/`go-plus`) a zero `cost` is a
-/// billing-routing artifact rather than consumption truth, so a non-zero
-/// `list_cost` is recorded instead. Under `free`/`byok` or absent billing
-/// source the zero is truthful and the plain fallback chain applies.
-fn resolve_cost<'a>(
-    oc_cost: Option<&'a str>,
-    top_cost: Option<&'a str>,
-    list_cost: Option<&'a str>,
-    billing_source: Option<&str>,
-) -> Option<&'a str> {
-    for candidate in [oc_cost, top_cost].into_iter().flatten() {
-        if lexeme_nonzero(candidate) {
-            return Some(candidate);
-        }
-    }
-    let subscription = matches!(billing_source, Some("go") | Some("go-plus"));
-    if subscription && let Some(list) = list_cost.filter(|l| lexeme_nonzero(l)) {
-        return Some(list);
-    }
-    oc_cost.or(top_cost).or(list_cost)
-}
-
-fn extract_tokens(
-    protocol: ProtocolFamily,
-    usage: &Value,
-    oc_tokens: Option<&Value>,
-) -> ObservedTokens {
+/// Extracts protocol-native token fields only. Provider-specific normalized
+/// token blocks are the provider extension's concern, never this function's.
+fn extract_native_tokens(protocol: ProtocolFamily, usage: &Value) -> ObservedTokens {
     let native = NativeTokenPaths::for_protocol(protocol);
-    let pick = |native_path: NativePath, oc_key: &str| {
-        native_path.lookup(usage).or_else(|| {
-            oc_tokens
-                .and_then(|t| t.get(oc_key))
-                .and_then(Value::as_u64)
-        })
-    };
-    let cache_write = pick(native.cache_write, "cache_write").or_else(|| {
-        let write_5m = oc_tokens
-            .and_then(|t| t.get("cache_write_5m"))
-            .and_then(Value::as_u64);
-        let write_1h = oc_tokens
-            .and_then(|t| t.get("cache_write_1h"))
-            .and_then(Value::as_u64);
-        match (write_5m, write_1h) {
-            (None, None) => None,
-            (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
-        }
-    });
     ObservedTokens::new(
-        pick(native.input, "input"),
-        pick(native.output, "output"),
-        pick(native.reasoning, "reasoning"),
-        pick(native.cache_read, "cache_read"),
-        cache_write,
+        native.input.lookup(usage),
+        native.output.lookup(usage),
+        native.reasoning.lookup(usage),
+        native.cache_read.lookup(usage),
+        native.cache_write.lookup(usage),
     )
 }
 

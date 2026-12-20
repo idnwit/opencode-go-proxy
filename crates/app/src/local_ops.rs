@@ -325,6 +325,23 @@ where
         self.account.usecases.admin_pool(&identity).await
     }
 
+    fn provider_definitions(&self) -> Vec<ocp_upstream_contract::ProviderDefinition> {
+        self.account.usecases.provider_definitions()
+    }
+
+    async fn add_provider_key(
+        &self,
+        identity: ConsoleIdentity,
+        secret: String,
+        provider: String,
+        config: String,
+    ) -> Result<(), ConsoleError> {
+        self.account
+            .usecases
+            .add_provider_key(&identity, &secret, &provider, &config)
+            .await
+    }
+
     async fn add_pool_key(
         &self,
         identity: ConsoleIdentity,

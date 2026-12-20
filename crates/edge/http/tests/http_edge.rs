@@ -165,6 +165,7 @@ fn service(
         ocp_edge_forward::StorageKeyMaterial::new(Arc::clone(&storage)),
         KeyPool::new(vec![KeyId::new("key-a")]),
         IngressRewriteConfig::new(String::new(), "opencode-go-proxy/0.1".to_owned(), true),
+        None,
         Arc::new(|| NOW_MS),
         Arc::new(|| "ur-1".to_owned()),
         sink,

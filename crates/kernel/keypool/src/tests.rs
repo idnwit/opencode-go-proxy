@@ -810,3 +810,44 @@ fn removing_every_key_exhausts_the_pool() {
         "case=exhausted"
     );
 }
+
+#[test]
+fn availability_excludes_only_fresh_negative_evidence() {
+    let key = KeyId::new("a");
+    let mut pool = KeyPool::new(vec![key.clone()]);
+    assert!(pool.select(&session("unknown"), 100).is_ok());
+    let snapshot = crate::AvailabilitySnapshot {
+        available: false,
+        observed_at_unix: 100,
+        balances: vec![],
+    };
+    pool.update_meters(
+        &key,
+        crate::UpstreamMeters::new(None, None, None).with_availability(Some(snapshot)),
+    )
+    .unwrap();
+    assert!(matches!(
+        pool.select(&session("fresh"), 100),
+        Err(KeyPoolError::PoolExhausted)
+    ));
+    assert!(matches!(
+        pool.select_with_policy(
+            &session("free"),
+            crate::MeterPolicy::AllowRateLimitedFallback,
+            100
+        ),
+        Err(KeyPoolError::PoolExhausted)
+    ));
+    assert!(pool.select(&session("stale"), 700).is_ok());
+    let snapshot = crate::AvailabilitySnapshot {
+        available: true,
+        observed_at_unix: 701,
+        balances: vec![],
+    };
+    pool.update_meters(
+        &key,
+        crate::UpstreamMeters::new(None, None, None).with_availability(Some(snapshot)),
+    )
+    .unwrap();
+    assert!(pool.select(&session("refilled"), 701).is_ok());
+}

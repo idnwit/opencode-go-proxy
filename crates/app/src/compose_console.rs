@@ -146,7 +146,8 @@ pub async fn build_console(config: &ConsoleBinConfig) -> Result<ConsoleServices,
     let randomness: SharedRandomness = Arc::new(secure_random_bytes);
     let clock: ClockSource = Arc::new(now_unix_seconds);
     let mut core = AccountCore::new(storage.clone(), randomness, clock)
-        .with_bootstrap_admins(config.auth.bootstrap_admin_emails().to_vec());
+        .with_bootstrap_admins(config.auth.bootstrap_admin_emails().to_vec())
+        .with_provider_catalog(Arc::new(crate::provider_registry::StaticProviderCatalog));
     let live_requests = Arc::new(AccountRingBufferAdapter(Arc::clone(core.ring_buffer())));
     core = core.with_live_requests(live_requests);
     let core = Arc::new(core);

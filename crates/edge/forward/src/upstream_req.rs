@@ -18,9 +18,8 @@ use ocp_upstream_contract::{UpstreamHeader, UpstreamRequest};
 
 /// Headers managed structurally by the upstream adapter or the transport:
 /// they never pass through as plain upstream headers.
-const MANAGED_HEADERS: [&str; 8] = [
+const MANAGED_HEADERS: [&str; 7] = [
     "authorization",
-    "x-opencode-session",
     "user-agent",
     "host",
     "connection",
@@ -44,7 +43,6 @@ pub(crate) fn build_upstream_request(
     let context = TransformContext::new(
         Direction::DownstreamToUpstream,
         request.protocol(),
-        Some(session.to_owned()),
         Some(SecretHeader::new(upstream_secret.to_owned())),
     );
 

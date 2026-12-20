@@ -1,3 +1,4 @@
+// roadmap: RM-A3
 //! Downstream-direction partial parser that meters while preserving bytes.
 //!
 //! Implements the parse-for-metering stage of
@@ -18,7 +19,7 @@
 
 use ocp_pipeline_core::{Action, Direction, Frame, Transform, TransformContext, UsageObservation};
 
-use crate::usage::{extract_from_body, extract_from_event};
+use crate::usage::{SharedUsageExtension, extract_from_body, extract_from_event};
 
 /// Maximum bytes reassembled for non-streaming body metering.
 ///
@@ -35,6 +36,7 @@ pub struct EgressMetering {
     request_model: Option<String>,
     body_buffer: Vec<u8>,
     body_buffer_full: bool,
+    extension: Option<SharedUsageExtension>,
 }
 
 impl EgressMetering {
@@ -45,7 +47,17 @@ impl EgressMetering {
             request_model: None,
             body_buffer: Vec::new(),
             body_buffer_full: false,
+            extension: None,
         }
+    }
+
+    /// Attaches the provider usage extension for this stream
+    /// (`docs/architecture/07-provider-plugging.md`): provider-specific
+    /// payload extensions and cost fields are the adapter's behavior and
+    /// never live in the provider-neutral extraction itself.
+    pub fn with_extension(mut self, extension: SharedUsageExtension) -> Self {
+        self.extension = Some(extension);
+        self
     }
 
     /// Supplies the model id parsed from the request body.
@@ -92,12 +104,20 @@ impl EgressMetering {
         }
         let protocol = context.protocol();
         match frame {
-            Frame::ServerSentEvent(event) => {
-                extract_from_event(protocol, event, self.request_model.as_deref())
-            }
+            Frame::ServerSentEvent(event) => extract_from_event(
+                protocol,
+                event,
+                self.request_model.as_deref(),
+                self.extension.as_ref(),
+            ),
             Frame::BodyChunk(chunk) => {
                 self.accumulate(chunk.as_bytes());
-                extract_from_body(protocol, &self.body_buffer, self.request_model.as_deref())
+                extract_from_body(
+                    protocol,
+                    &self.body_buffer,
+                    self.request_model.as_deref(),
+                    self.extension.as_ref(),
+                )
             }
             Frame::Headers(_) => None,
         }

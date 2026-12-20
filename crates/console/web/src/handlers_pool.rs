@@ -2,7 +2,7 @@
 //! and mutation, enable/disable row mutations. Every route is admin-guarded
 //! like every `/admin` route (`docs/specs/console/06-key-pool.md` rule 3).
 
-use axum::extract::{Form, Path, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Response};
 
@@ -62,15 +62,23 @@ pub(crate) async fn add_key_form<B: ConsoleOperations>(
     State(state): State<Shared<B>>,
     headers: HeaderMap,
     uri: Uri,
+    Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Html<String>, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
-    Ok(Html(pages::admin_pool::add_key_dialog(None)))
+    Ok(Html(provider_dialog(
+        &state,
+        query.get("provider").map(String::as_str),
+        None,
+    )))
 }
 
 #[derive(serde::Deserialize)]
 pub(crate) struct AddKeyForm {
     key: String,
+    provider: Option<String>,
+    #[serde(flatten)]
+    fields: std::collections::HashMap<String, String>,
 }
 
 /// Adds one upstream key at runtime.
@@ -93,11 +101,9 @@ pub(crate) async fn add_key<B: ConsoleOperations>(
 ) -> Result<Response, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
-    match state
-        .ops
-        .add_pool_key(identity_clone(&identity), form.key)
-        .await
-    {
+    let selected = form.provider.clone();
+    let result = submit_key(&state, identity_clone(&identity), form).await;
+    match result {
         Ok(()) => {
             let view = state
                 .ops
@@ -116,9 +122,11 @@ pub(crate) async fn add_key<B: ConsoleOperations>(
             };
             Ok((
                 status,
-                Html(pages::admin_pool::add_key_dialog(Some(
-                    "Keys have the shape `oc_sk_` plus an alphanumeric body of at least 16 characters.",
-                ))),
+                Html(provider_dialog(&state, selected.as_deref(), Some(if selected.is_none() {
+                    "Keys have the shape `oc_sk_` plus an alphanumeric body of at least 16 characters."
+                } else {
+                    "Invalid credential or provider configuration. Check the selected provider and config fields."
+                }))),
             )
                 .into_response())
         }
@@ -130,9 +138,11 @@ pub(crate) async fn add_key<B: ConsoleOperations>(
             };
             Ok((
                 status,
-                Html(pages::admin_pool::add_key_dialog(Some(
-                    "This key is already in the pool.",
-                ))),
+                Html(provider_dialog(
+                    &state,
+                    selected.as_deref(),
+                    Some("This key is already in the pool."),
+                )),
             )
                 .into_response())
         }
@@ -295,4 +305,88 @@ pub(crate) async fn delete_key<B: ConsoleOperations>(
         .delete_pool_key(identity_clone(&identity), KeyId::new(id))
         .await;
     render_pool_mutation(&state, &identity, result).await
+}
+
+fn provider_dialog<B: ConsoleOperations>(
+    state: &Shared<B>,
+    selected: Option<&str>,
+    error: Option<&str>,
+) -> String {
+    let definitions = state.ops.provider_definitions();
+    if definitions.is_empty() {
+        return pages::admin_pool::add_key_dialog(error);
+    }
+    pages::admin_pool::provider_key_dialog(&definitions, selected, error)
+}
+
+fn form_config(
+    definitions: &[ocp_upstream_contract::ProviderDefinition],
+    provider: &str,
+    fields: &std::collections::HashMap<String, String>,
+) -> Result<String, ()> {
+    let definition = definitions
+        .iter()
+        .find(|definition| definition.id == provider)
+        .ok_or(())?;
+    let schema: serde_json::Value =
+        serde_json::from_str(&definition.schema_json).map_err(|_| ())?;
+    let properties = schema["properties"].as_object().ok_or(())?;
+    let mut config = serde_json::Map::new();
+    for (name, value) in fields {
+        let field = name.strip_prefix("config.").ok_or(())?;
+        let property = properties.get(field).ok_or(())?;
+        if value.trim().is_empty() {
+            continue;
+        }
+        let value = match property["type"].as_str() {
+            Some("object") => serde_json::from_str(value).map_err(|_| ())?,
+            Some("string") => serde_json::Value::String(value.trim().to_owned()),
+            _ => return Err(()),
+        };
+        config.insert(field.to_owned(), value);
+    }
+    Ok(serde_json::Value::Object(config).to_string())
+}
+
+async fn submit_key<B: ConsoleOperations>(
+    state: &Shared<B>,
+    identity: ocp_console_usecases::ConsoleIdentity,
+    form: AddKeyForm,
+) -> Result<(), ConsoleError> {
+    let Some(provider) = form.provider else {
+        return state.ops.add_pool_key(identity, form.key).await;
+    };
+    let config = form_config(&state.ops.provider_definitions(), &provider, &form.fields)
+        .map_err(|_| ConsoleError::InvalidInput)?;
+    state
+        .ops
+        .add_provider_key(identity, form.key, provider, config)
+        .await
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use super::*;
+
+    #[test]
+    fn form_values_are_validated_against_provider_schema() {
+        let definitions = vec![ocp_upstream_contract::ProviderDefinition {
+            id: "cloud".into(),
+            name: "Cloud".into(),
+            supports_balance: true,
+            schema_json:
+                r#"{"properties":{"base_url":{"type":"string"},"prices":{"type":"object"}}}"#.into(),
+        }];
+        let fields = std::collections::HashMap::from([
+            ("config.base_url".into(), "https://example.com".into()),
+            ("config.prices".into(), "{}".into()),
+        ]);
+        let config: serde_json::Value =
+            serde_json::from_str(&form_config(&definitions, "cloud", &fields).unwrap()).unwrap();
+        assert_eq!(config["base_url"], "https://example.com");
+        assert!(config["prices"].is_object());
+        assert!(form_config(&definitions, "unknown", &fields).is_err());
+        let fields = std::collections::HashMap::from([("config.unrecognized".into(), "x".into())]);
+        assert!(form_config(&definitions, "cloud", &fields).is_err());
+    }
 }

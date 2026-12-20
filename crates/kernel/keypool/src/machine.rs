@@ -382,6 +382,7 @@ impl KeyPool {
 
     fn is_active(&self, index: usize, now: UnixSeconds) -> bool {
         self.keys[index].state.at(now) == KeyLifecycle::Active
+            && !self.keys[index].meters.unavailable(now)
     }
 
     /// A key is eligible when lifecycle-active at `now` and no fresh rolling
