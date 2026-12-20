@@ -561,10 +561,24 @@ where
         model: Option<String>,
         timeseries: &T,
     ) -> Result<crate::pool_key_usage::PoolKeyUsageView, ConsoleError> {
+        let provider = self
+            .storage()
+            .list_upstream_keys()
+            .await
+            .map_err(|_| ConsoleError::Backend)?
+            .iter()
+            .find(|record| record.id() == key)
+            .map(|record| record.provider().to_owned())
+            .unwrap_or_default();
+        let supports_balance = self
+            .provider_definitions()
+            .iter()
+            .any(|definition| definition.id == provider && definition.supports_balance);
         let request = crate::pool_key_usage::PoolKeyUsageRequest {
             key: key.clone(),
             period,
             model,
+            supports_balance,
         };
         crate::pool_key_usage::assemble(
             self.storage(),

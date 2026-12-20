@@ -187,7 +187,7 @@ async fn pool_key_detail_renders_unified_anatomy() {
         ),
         ("TTFT quantiles", "ttft chart"),
         ("pooled provider p50", "pool reference label"),
-        ("Quota windows", "quota meters"),
+        ("Upstream status", "serviceability panel"),
         ("rolling remaining", "rolling window meter"),
         ("Lifecycle facts", "lifecycle panel"),
         ("Sticky sessions", "sticky row"),
