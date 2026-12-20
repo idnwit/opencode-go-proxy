@@ -1,0 +1,13 @@
+[package]
+name = "ocp-mock-deepseek"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+axum = { version = "0.8.1" }
+serde_json = "1.0.128"
+tokio = { version = "1.41", features = ["rt-multi-thread", "net", "macros"] }
+
+[lints]
+workspace = true

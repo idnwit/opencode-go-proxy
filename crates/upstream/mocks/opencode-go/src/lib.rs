@@ -1,4 +1,6 @@
-//! In-process fake opencode-go provider for end-to-end tests.
+//! Mock opencode-go provider server for end-to-end tests and containerized
+//! dev deployments. One implementation serves both in-process test harnesses
+//! (`spawn` on an ephemeral loopback port) and standalone binaries.
 //!
 //! Protocol shapes are real: event sequences, usage objects, and the
 //! `opencode` cost extension mirror the fixtures in
@@ -40,15 +42,15 @@ pub struct Capture {
     pub body: Vec<u8>,
 }
 
-struct FakeState {
+struct MockState {
     behaviors: HashMap<String, Behavior>,
     captures: Mutex<Vec<Capture>>,
 }
 
 /// A running fake opencode-go server bound on loopback.
-pub struct FakeUpstream {
+pub struct MockUpstream {
     url: String,
-    state: Arc<FakeState>,
+    state: Arc<MockState>,
 }
 
 /// Fixed token and cost numbers so tests assert exact metering output.
@@ -56,29 +58,31 @@ pub const INPUT_TOKENS: u64 = 12;
 /// Fixed output tokens.
 pub const OUTPUT_TOKENS: u64 = 5;
 /// Fixed cost in dollars; 0.0015 USD is exactly 1500 micro-USD.
-pub const COST_LEXEME: &str = "0.0015";
+pub(crate) const COST_LEXEME: &str = "0.0015";
 /// Fixed cost in integer micro-USD after normalization.
 pub const COST_MICRO_USD: u64 = 1500;
 
 const TOTAL_TOKENS: u64 = INPUT_TOKENS + OUTPUT_TOKENS;
 
-impl FakeUpstream {
-    /// Spawns the fake with a per-key behavior table; keys absent from the
-    /// table behave as [`Behavior::Valid`].
-    pub async fn spawn(behaviors: Vec<(String, Behavior)>) -> Self {
-        let state = Arc::new(FakeState {
+impl MockUpstream {
+    /// Spawns the mock on a bind address with a per-key behavior table; keys
+    /// absent from the table behave as [`Behavior::Valid`]. Tests pass
+    /// `"127.0.0.1:0"` for an ephemeral loopback port; containerized dev
+    /// deployments pass a fixed bind through the crate's binary target.
+    pub async fn spawn_on(bind: &str, behaviors: Vec<(String, Behavior)>) -> Self {
+        let state = Arc::new(MockState {
             behaviors: behaviors.into_iter().collect(),
             captures: Mutex::new(Vec::new()),
         });
         let app = Self::router(state.clone());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        let listener = tokio::net::TcpListener::bind(bind)
             .await
-            .expect("loopback bind");
+            .expect("mock bind");
         let addr = listener.local_addr().expect("local addr");
         tokio::spawn(async move {
             axum::serve(listener, app)
                 .await
-                .expect("fake upstream serves");
+                .expect("mock upstream serves");
         });
         Self {
             url: format!("http://{addr}"),
@@ -96,7 +100,7 @@ impl FakeUpstream {
         self.state.captures.lock().expect("captures lock").clone()
     }
 
-    fn router(state: Arc<FakeState>) -> Router {
+    fn router(state: Arc<MockState>) -> Router {
         Router::new()
             .route("/anthropic/v1/messages", post(anthropic_messages))
             .route("/openai/v1/responses", post(openai_responses))
@@ -112,7 +116,7 @@ fn bearer_key(headers: &HeaderMap) -> Option<String> {
     value.strip_prefix("Bearer ").map(str::to_owned)
 }
 
-fn capture(state: &FakeState, method: &str, path: &str, headers: &HeaderMap, body: &[u8]) {
+fn capture(state: &MockState, method: &str, path: &str, headers: &HeaderMap, body: &[u8]) {
     state.captures.lock().expect("captures lock").push(Capture {
         method: method.to_owned(),
         path: path.to_owned(),
@@ -126,7 +130,7 @@ fn capture(state: &FakeState, method: &str, path: &str, headers: &HeaderMap, bod
 
 /// Behavior decisions key on the exact bearer credential so a test picks
 /// failover scenarios purely through key material.
-fn injected(state: &FakeState, headers: &HeaderMap) -> Option<Response> {
+fn injected(state: &MockState, headers: &HeaderMap) -> Option<Response> {
     let key = bearer_key(headers)?;
     let behavior = state
         .behaviors
@@ -187,7 +191,7 @@ fn anthropic_json(model: &str) -> String {
 }
 
 async fn anthropic_messages(
-    State(state): State<Arc<FakeState>>,
+    State(state): State<Arc<MockState>>,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -219,7 +223,7 @@ fn responses_sse(model: &str) -> String {
 }
 
 async fn openai_responses(
-    State(state): State<Arc<FakeState>>,
+    State(state): State<Arc<MockState>>,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -261,7 +265,7 @@ fn chat_completions_sse(model: &str) -> String {
 }
 
 async fn chat_completions(
-    State(state): State<Arc<FakeState>>,
+    State(state): State<Arc<MockState>>,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -285,12 +289,12 @@ async fn chat_completions(
     }
 }
 
-async fn models(State(state): State<Arc<FakeState>>, headers: HeaderMap) -> Response {
+async fn models(State(state): State<Arc<MockState>>, headers: HeaderMap) -> Response {
     capture(&state, "GET", "/v1/models", &headers, &[]);
     json(r#"{"muse-large":{"id":"muse-large","name":"Muse Large"},"deepseek-v4":{"id":"deepseek-v4","name":"DeepSeek V4"}}"#.to_owned())
 }
 
-async fn usage(State(state): State<Arc<FakeState>>, headers: HeaderMap) -> Response {
+async fn usage(State(state): State<Arc<MockState>>, headers: HeaderMap) -> Response {
     capture(&state, "GET", "/v1/usage", &headers, &[]);
     json(r#"{"usage":{"rolling":{"status":"ok","percent":12,"resetsAt":"2099-01-01T00:00:00Z"},"weekly":{"status":"ok","percent":30,"resetsAt":"2099-01-01T00:00:00Z"},"monthly":{"status":"ok","percent":8,"resetsAt":"2099-01-01T00:00:00Z"}}}"#.to_owned())
 }

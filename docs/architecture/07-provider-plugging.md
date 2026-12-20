@@ -90,3 +90,12 @@ sequenceDiagram
 
 - TBD: does `translate/` need a streaming JSON incremental parser for large non-streaming translated responses, or is the bounded full-body buffer sufficient?
 - TBD: registry ergonomics — one factory trait object per provider, or a codegen'd match over a workspace-local enum? Trait objects preferred for horizontal growth, verify against brickie composite-export rules.
+
+## Mock provider servers
+
+Every provider adapter has a sibling mock crate under `crates/upstream/mocks/<provider>/`: an axum server whose wire shapes mirror the provider spec — event sequences, usage objects, catalog and meter/balance endpoints — with per-key behavior scripting keyed on the exact bearer credential, a request capture log for boundary assertions, and a control surface for availability lifecycles. One implementation serves two consumers, so the shapes can never drift apart:
+
+1. In-process end-to-end tests spawn it on an ephemeral loopback port and drive the full remote proxy composition against it (see `crates/app/tests/e2e_deepseek.rs`); no docker or network beyond loopback is needed.
+2. A thin binary target (`cargo run -p ocp-mock-<provider>`) binds a fixed port for containerized dev deployments, replacing hand-written scratch mocks.
+
+A mock never reports provider cost extensions the real provider does not report: cost completion is the adapter's job, and its absence in the mock is part of the contract under test. Captured headers are retained in full only where the test's purpose is boundary hygiene assertions.

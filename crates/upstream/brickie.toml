@@ -1,4 +1,4 @@
-exports = ["contract", "opencode-go", "deepseek"]
+exports = ["contract", "opencode-go", "deepseek", "mocks"]
 [[brick]]
 name = "contract"
 members = ["path:contract/"]
@@ -17,3 +17,10 @@ name = "deepseek"
 members = ["path:deepseek/"]
 tags = ["adapter"]
 desc = "DeepSeek upstream HTTP adapter with price-list cost completion"
+
+[[brick]]
+name = "mocks"
+members = ["path:mocks/opencode-go/", "path:mocks/deepseek/"]
+tags = ["kit"]
+desc = "Reusable mock provider servers for end-to-end tests and dev containers"
+independent = true

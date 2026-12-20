@@ -5,12 +5,11 @@
 //! No real network is contacted: the only upstream is the loopback fake.
 
 mod e2e {
-    pub mod fake;
     pub mod harness;
 }
 
-use e2e::fake::{Behavior, COST_MICRO_USD, INPUT_TOKENS, OUTPUT_TOKENS};
 use e2e::harness::{DEV_EMAIL, Rig, eventually};
+use ocp_mock_opencode_go::{Behavior, COST_MICRO_USD, INPUT_TOKENS, OUTPUT_TOKENS};
 
 const VALID_KEY: &str = "oc_sk_validkey00000001";
 const RATELIMIT_KEY: &str = "oc_sk_ratelimited000001";
@@ -312,12 +311,15 @@ async fn chat_completions_stream_injects_usage_and_meters_cost() {
 /// which the proxy then surfaces as failover-triggering server errors.
 #[tokio::test]
 async fn error_injection_table_drives_upstream_statuses() {
-    use e2e::fake::FakeUpstream;
+    use ocp_mock_opencode_go::MockUpstream;
     let broken_key = "oc_sk_brokenkey00000001";
-    let fake = FakeUpstream::spawn(vec![
-        (RATELIMIT_KEY.to_owned(), Behavior::Always429),
-        (broken_key.to_owned(), Behavior::Always500),
-    ])
+    let fake = MockUpstream::spawn_on(
+        "127.0.0.1:0",
+        vec![
+            (RATELIMIT_KEY.to_owned(), Behavior::Always429),
+            (broken_key.to_owned(), Behavior::Always500),
+        ],
+    )
     .await;
     let client = client();
     for (key, want, case) in [
