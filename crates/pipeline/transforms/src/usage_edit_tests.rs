@@ -23,20 +23,22 @@ fn injects_stream_options_when_absent() {
 
 #[test]
 fn no_injection_when_include_usage_already_present() {
-    let body = br#"{"model":"m","stream_options":{"include_usage":true},"messages":[]}"#;
+    let body =
+        br#"{"model":"m","stream":true,"stream_options":{"include_usage":true},"messages":[]}"#;
     assert!(inject_include_usage(body).is_none());
 }
 
 #[test]
 fn no_injection_when_include_usage_explicitly_false() {
     // An explicit client choice is not an omission; leave it alone.
-    let body = br#"{"model":"m","stream_options":{"include_usage":false},"messages":[]}"#;
+    let body =
+        br#"{"model":"m","stream":true,"stream_options":{"include_usage":false},"messages":[]}"#;
     assert!(inject_include_usage(body).is_none());
 }
 
 #[test]
 fn injects_into_existing_stream_options_object() {
-    let body = br#"{"model":"m","stream_options":{"other":1},"messages":[]}"#;
+    let body = br#"{"model":"m","stream":true,"stream_options":{"other":1},"messages":[]}"#;
     let edited = inject_include_usage(body).expect("injection applies");
     let text = String::from_utf8(edited).expect("utf8");
     assert!(
@@ -47,7 +49,7 @@ fn injects_into_existing_stream_options_object() {
 
 #[test]
 fn prompt_text_mentioning_stream_options_does_not_confuse_scanner() {
-    let body = br#"{"model":"m","messages":[{"role":"user","content":"use \"stream_options\":{\"include_usage\":true} please"}]}"#;
+    let body = br#"{"model":"m","stream":true,"messages":[{"role":"user","content":"use \"stream_options\":{\"include_usage\":true} please"}]}"#;
     let edited = inject_include_usage(body).expect("injection applies");
     let text = String::from_utf8(edited).expect("utf8");
     // Inserted at the top level, not inside the prompt string.
@@ -77,16 +79,19 @@ fn non_object_json_yields_no_edit() {
 
 #[test]
 fn stream_options_non_object_yields_no_edit() {
-    let body = br#"{"model":"m","stream_options":"bogus","messages":[]}"#;
+    let body = br#"{"model":"m","stream":true,"stream_options":"bogus","messages":[]}"#;
     assert!(inject_include_usage(body).is_none());
 }
 
 #[test]
-fn injection_handles_leading_whitespace_and_empty_object() {
-    let body = b"  \n{}";
+fn injection_handles_leading_whitespace() {
+    let body = b"  \n{\"stream\":true}";
     let edited = inject_include_usage(body).expect("injection applies");
     let text = String::from_utf8(edited).expect("utf8");
-    assert_eq!(text, "  \n{\"stream_options\":{\"include_usage\":true}}");
+    assert_eq!(
+        text,
+        "  \n{\"stream_options\":{\"include_usage\":true},\"stream\":true}"
+    );
     serde_json::from_str::<serde_json::Value>(&text).expect("valid json");
 }
 
@@ -101,4 +106,27 @@ fn edited_body_round_trips_with_exact_fields() {
     );
     assert_eq!(parsed["model"], "deepseek-v4");
     assert_eq!(parsed["max_tokens"], 1024);
+}
+
+#[test]
+fn non_stream_body_is_never_edited() {
+    // Live-traced fact: both real providers reject stream_options with a
+    // 400 when stream is false; injection exists for stream metering only.
+    let body =
+        br#"{"model":"muse-large","stream":false,"messages":[{"role":"user","content":"hi"}]}"#;
+    assert!(
+        inject_include_usage(body).is_none(),
+        "case=stream false never edited"
+    );
+}
+
+#[test]
+fn absent_stream_flag_means_non_streaming() {
+    // OpenAI semantics: a missing stream flag defaults to false, so the
+    // injection must not apply either.
+    let body = br#"{"model":"muse-large","messages":[]}"#;
+    assert!(
+        inject_include_usage(body).is_none(),
+        "case=absent stream flag never edited"
+    );
 }
