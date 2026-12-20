@@ -217,6 +217,7 @@ async fn assemble_on(
         key: KeyId::new(KEY),
         period: Period::Hours24,
         model,
+        supports_balance: false,
     };
     crate::pool_key_usage::assemble(
         storage,
@@ -340,6 +341,7 @@ async fn empty_ops_data_and_unknown_keys_are_honest() {
         key: KeyId::new("ocuk_missing"),
         period: Period::Hours24,
         model: None,
+        supports_balance: false,
     };
     let missing = crate::pool_key_usage::assemble(
         &storage,
@@ -361,6 +363,7 @@ async fn empty_ops_data_and_unknown_keys_are_honest() {
         key: KeyId::new(KEY),
         period: Period::Hours24,
         model: None,
+        supports_balance: false,
     };
     let forbidden = crate::pool_key_usage::assemble(
         &storage,
@@ -431,6 +434,7 @@ async fn multi_day_spans_cover_the_cascading_resolution_ladder_hole() {
         key: KeyId::new(KEY),
         period: Period::Days7,
         model: None,
+        supports_balance: false,
     };
     let view = crate::pool_key_usage::assemble(
         &storage,

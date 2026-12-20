@@ -125,6 +125,14 @@ pub struct PoolKeyUsageView {
     /// Priced-model catalog entries reported for this key: display data of
     /// `docs/specs/core/08-provider-routing.md`, empty when unreported.
     pub priced_models: Vec<ocp_upstream_contract::PricedModel>,
+    /// Latest upstream availability observation (balance/availability
+    /// providers); `None` when never reported.
+    pub availability: Option<ocp_kernel_keypool::AvailabilitySnapshot>,
+    /// Whether the key's provider declares balance support: the difference
+    /// between "not supported" and "not yet observed" on screen.
+    pub supports_balance: bool,
+    /// Render clock in unix seconds, for staleness and observation age.
+    pub now_unix: u64,
 }
 
 /// Subject and scan parameters of one pool-key usage assembly.
@@ -135,6 +143,10 @@ pub struct PoolKeyUsageRequest {
     pub period: Period,
     /// Optional model filter (clamped to the key's catalog).
     pub model: Option<String>,
+    /// Whether the key's provider declares balance support: resolved by the
+    /// caller from the provider catalog, rendered as the difference between
+    /// "not supported" and "not yet observed".
+    pub supports_balance: bool,
 }
 
 /// Assembles the pool-key usage detail; admin only.
@@ -464,5 +476,8 @@ where
         quota_windows,
         recent,
         priced_models: pool.priced_models(key),
+        availability: status.and_then(|status| status.meters().availability().cloned()),
+        supports_balance: request.supports_balance,
+        now_unix: now,
     })
 }
