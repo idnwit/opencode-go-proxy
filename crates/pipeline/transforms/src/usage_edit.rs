@@ -19,6 +19,14 @@
 pub(crate) fn inject_include_usage(body: &[u8]) -> Option<Vec<u8>> {
     let parsed: serde_json::Value = serde_json::from_slice(body).ok()?;
     let object = parsed.as_object()?;
+    // Live-traced fact on both real providers (docs/specs/providers):
+    // stream_options on a non-streaming request is a 400, and a missing
+    // stream flag means non-streaming — the injection exists solely to make
+    // streams meterable, so anything but explicit stream=true forwards
+    // untouched.
+    if object.get("stream") != Some(&serde_json::Value::Bool(true)) {
+        return None;
+    }
     match object.get("stream_options") {
         Some(stream_options) => {
             let inner = stream_options.as_object()?;

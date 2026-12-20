@@ -235,15 +235,14 @@ where
     /// meters were updated.
     pub async fn poll_upstream_meters(&self) -> usize {
         let now = (self.clock)() / 1000;
-        let ids: Vec<(KeyId, bool)> = self
+        let ids: Vec<KeyId> = self
             .pool_statuses(now)
             .iter()
-            .map(|status| {
-                (
-                    status.key_id().clone(),
-                    status.lifecycle() != KeyLifecycle::Disabled,
-                )
-            })
+            // Disabled keys are not polled: polling serves selection, and a
+            // disabled key is never selected — continuing would be pure
+            // noise against upstreams the operator already withdrew.
+            .filter(|status| status.lifecycle() != KeyLifecycle::Disabled)
+            .map(|status| status.key_id().clone())
             .collect();
         let secrets = match self.key_material().secrets().await {
             Ok(secrets) => secrets,
@@ -257,7 +256,7 @@ where
         };
         let mut updated = 0;
         let mut free_models_refreshed = false;
-        for (id, enabled_for_catalog) in ids {
+        for id in ids {
             let Some(secret) = secrets.get(id.as_str()) else {
                 continue;
             };
@@ -267,7 +266,7 @@ where
             }
             self.refresh_priced_models(&id, &credential).await;
             free_models_refreshed = self
-                .maybe_refresh_free_models(&credential, enabled_for_catalog, free_models_refreshed)
+                .maybe_refresh_free_models(&credential, free_models_refreshed)
                 .await;
         }
         updated
@@ -289,11 +288,10 @@ where
     async fn maybe_refresh_free_models(
         &self,
         credential: &UpstreamCredential,
-        enabled: bool,
         already_refreshed: bool,
     ) -> bool {
-        if already_refreshed || !enabled {
-            return already_refreshed;
+        if already_refreshed {
+            return true;
         }
         self.refresh_free_models(credential).await
     }
@@ -308,6 +306,7 @@ where
             }
             Err(error) => {
                 tracing::info!(
+                    key = %id.as_str(),
                     code = error.code(),
                     "meter poll failed for one key; keeping last snapshot"
                 );
