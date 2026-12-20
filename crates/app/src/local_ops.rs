@@ -433,6 +433,17 @@ where
             .await
     }
 
+    async fn pool_key_meter_refresh(
+        &self,
+        identity: ConsoleIdentity,
+        key: KeyId,
+    ) -> Result<(), ConsoleError> {
+        self.account
+            .usecases
+            .admin_request_meter_refresh(&identity, &key)
+            .await
+    }
+
     fn now_unix(&self) -> u64 {
         (self.account.clock)()
     }

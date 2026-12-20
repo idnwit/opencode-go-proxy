@@ -336,6 +336,16 @@ where
         self.usecases().delete_pool_key(&identity, &key).await
     }
 
+    async fn pool_key_meter_refresh(
+        &self,
+        identity: ConsoleIdentity,
+        key: KeyId,
+    ) -> Result<(), ConsoleError> {
+        self.usecases()
+            .admin_request_meter_refresh(&identity, &key)
+            .await
+    }
+
     async fn pool_key_usage(
         &self,
         identity: ConsoleIdentity,

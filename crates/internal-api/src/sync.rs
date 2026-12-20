@@ -503,17 +503,36 @@ impl AuthoritativeKeyWire {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PoolSyncResponse {
     keys: Vec<AuthoritativeKeyWire>,
+    /// Key ids the operator asked to refresh now (`docs/specs/core/
+    /// 06-account-service.md` refresh-on-demand): additive-optional, so
+    /// receivers and proxies of different versions never break each other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    meter_refresh: Vec<String>,
 }
 
 impl PoolSyncResponse {
     /// Creates a sync response carrying the full authoritative key set.
     pub fn new(keys: Vec<AuthoritativeKeyWire>) -> Self {
-        Self { keys }
+        Self {
+            keys,
+            meter_refresh: Vec::new(),
+        }
+    }
+
+    /// Attaches the meter-refresh requests consumed this round.
+    pub fn with_meter_refresh(mut self, key_ids: Vec<String>) -> Self {
+        self.meter_refresh = key_ids;
+        self
     }
 
     /// Returns the authoritative key entries.
     pub fn keys(&self) -> &[AuthoritativeKeyWire] {
         &self.keys
+    }
+
+    /// Returns the key ids whose meters the proxy should poll immediately.
+    pub fn meter_refresh(&self) -> &[String] {
+        &self.meter_refresh
     }
 }
 

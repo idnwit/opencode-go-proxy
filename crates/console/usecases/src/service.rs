@@ -578,6 +578,28 @@ where
         .await
     }
 
+    /// Records an operator meter-refresh request for one pool key
+    /// (`docs/specs/core/06-account-service.md` refresh-on-demand); admin
+    /// only. Unknown keys are `NotFound` — a refresh for nothing must not
+    /// pretend to be on its way.
+    pub async fn admin_request_meter_refresh(
+        &self,
+        identity: &ConsoleIdentity,
+        key: &ocp_kernel_keypool::KeyId,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        let keys = self
+            .storage()
+            .list_upstream_keys()
+            .await
+            .map_err(|_| ConsoleError::Backend)?;
+        if !keys.iter().any(|record| record.id() == key) {
+            return Err(ConsoleError::NotFound);
+        }
+        self.pool.request_meter_refresh(key);
+        Ok(())
+    }
+
     /// Reads the live provider catalog for model choices in policy editors.
     ///
     /// `docs/specs/console/02-quota.md` admin rule 3: model ids offered in

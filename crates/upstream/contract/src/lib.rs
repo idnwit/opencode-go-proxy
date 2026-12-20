@@ -414,6 +414,11 @@ pub struct ProviderDefinition {
     pub name: String,
     pub schema_json: String,
     pub supports_balance: bool,
+    /// Whether the provider's Chat Completions streams withhold the final
+    /// usage chunk unless asked (`docs/specs/core/08-provider-routing.md`
+    /// ingress capabilities): the proxy injects
+    /// `stream_options.include_usage` only for declaring providers.
+    pub stream_usage_injection: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

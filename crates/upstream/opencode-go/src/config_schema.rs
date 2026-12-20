@@ -28,6 +28,7 @@ pub fn definition() -> ProviderDefinition {
         id: "opencode-go".to_owned(),
         name: "opencode-go".to_owned(),
         supports_balance: false,
+        stream_usage_injection: true,
         schema_json: serde_json::json!({
             "$id":"opencode-go/v1", "type":"object", "additionalProperties":false,
             "properties": {"base_url": {"type":"string", "format":"uri", "title":"Base URL", "description":"Optional override of the opencode-go service URL."}}

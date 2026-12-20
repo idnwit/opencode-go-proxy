@@ -24,15 +24,21 @@ where
         return Ok(());
     }
     let now = now_unix_seconds();
-    let existing = storage
-        .list_upstream_keys()
-        .await
-        .map_err(|_| seeding_failed())?;
-    let desired = build_boot_plan(&existing, keys, now)?;
+    let existing = storage.list_upstream_keys().await.map_err(|error| {
+        tracing::warn!(error = ?error, "seeding: list_upstream_keys failed");
+        seeding_failed()
+    })?;
+    let desired = build_boot_plan(&existing, keys, now).map_err(|error| {
+        tracing::warn!(error = ?error, "seeding: plan construction failed");
+        error
+    })?;
     storage
         .upsert_upstream_keys(&desired)
         .await
-        .map_err(|_| seeding_failed())?;
+        .map_err(|error| {
+            tracing::warn!(error = ?error, "seeding: upsert failed");
+            seeding_failed()
+        })?;
     Ok(())
 }
 
@@ -68,13 +74,19 @@ fn plan_record(
     now: u64,
 ) -> StoredUpstreamKey {
     match existing.iter().find(|key| key.id() == &id) {
+        // Re-seeding refreshes key material only: provider, config, and
+        // operator-managed fields of the stored record carry over, or every
+        // console restart would silently wipe them.
         Some(current) => StoredUpstreamKey::new(
             id,
             UpstreamKeySecret::new(secret.to_owned()),
             current.enabled(),
             current.created_at_unix(),
         )
+        .with_provider(current.provider().to_owned())
+        .with_config_json(current.config_json().map(str::to_owned))
         .with_free_models_enabled(current.free_models_enabled())
+        .with_trace_enabled(current.trace_enabled())
         .with_last_enabled_at_unix(current.last_enabled_at_unix())
         .with_disable_cause(current.disable_cause()),
         None => StoredUpstreamKey::new(id, UpstreamKeySecret::new(secret.to_owned()), true, now),

@@ -490,3 +490,25 @@ async fn sync_round_ingests_ops_counters_without_double_counting() {
         "case=no-failovers-reported"
     );
 }
+
+#[tokio::test]
+async fn meter_refresh_requests_ride_one_sync_response_then_drain() {
+    let registry = RuntimeRegistry::new();
+    registry.request_meter_refresh("uk-1");
+    registry.request_meter_refresh("uk-1");
+    registry.request_meter_refresh("uk-2");
+
+    // The drain is what the sync response carries: deduplicated key ids,
+    // consumed exactly once.
+    let mut first = registry.take_meter_refresh();
+    first.sort();
+    assert_eq!(
+        first,
+        vec!["uk-1".to_owned(), "uk-2".to_owned()],
+        "case=dedup"
+    );
+    assert!(
+        registry.take_meter_refresh().is_empty(),
+        "case=drained-at-most-once"
+    );
+}

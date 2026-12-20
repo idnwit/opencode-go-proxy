@@ -14,7 +14,7 @@ Abstract: Every inference response is metered by parsing token and cost data out
 | Messages | `usage` object | `message_delta` event carrying final usage |
 
 1. Cost data source is provider-declared capability (`08-provider-routing.md`): `upstream-reported` providers carry cost in the response (opencode-go uses the `usage.opencode` extension: `cost`, `billing_source`, `allowance`, `list_cost`, `tokens`); `price-list` providers report tokens only and cost is computed per rule 4 of Cost normalization.
-2. When a client omits `stream_options.include_usage` on Chat Completions, the proxy injects it and strips the synthetic usage chunk only if upstream would not have sent it otherwise. `TBD: confirm upstream behavior with and without the flag`
+2. `stream_options.include_usage` injection is a provider-declared capability (`08-provider-routing.md`), never core behavior: a provider whose streams withhold the usage chunk unless asked (opencode-go) declares it, a provider whose streams always carry usage (DeepSeek) does not. The injection applies only to bodies explicitly carrying `"stream":true` — a missing flag means non-streaming, and live tracing confirms both providers reject `stream_options` on non-streaming requests with a 400. When injection applies, the proxy strips the synthetic usage chunk only if upstream would not have sent it otherwise.
 3. Aborted or errored streams record whatever usage was observed, flagged `incomplete`.
 
 ## Usage record schema

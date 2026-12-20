@@ -136,7 +136,8 @@ mod tests {
     #[test]
     fn schema_drives_provider_selection_and_fields_without_secret_echo() {
         let definitions = vec![ProviderDefinition {
-            id: "cloud".to_owned(), name: "Cloud <example>".to_owned(), supports_balance: true,
+            id: "cloud".to_owned(), name: "Cloud <example>".to_owned(), stream_usage_injection: false,
+            supports_balance: true,
             schema_json: r#"{"$id":"cloud/v1","type":"object","properties":{"base_url":{"type":"string","format":"uri","title":"API endpoint"},"prices":{"type":"object","title":"Rates"}}}"#.to_owned(),
         }];
         let html = render(&definitions, Some("cloud"), Some("<script>bad</script>"));
