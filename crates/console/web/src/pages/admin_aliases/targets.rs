@@ -39,6 +39,7 @@ fn weight_cell(alias_id: &str, target: &AliasTargetRow) -> View {
     view! {
         form(
             class="fe-row",
+            style="justify-content:flex-end",
             "hx-post"=weight_url,
             "hx-target"="main",
             "hx-swap"="outerHTML"

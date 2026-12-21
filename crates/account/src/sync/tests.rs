@@ -604,3 +604,34 @@ async fn response_carries_authoritative_aliases_and_skips_drafts() {
         "case=removed-from-next-round"
     );
 }
+
+#[tokio::test]
+async fn response_skips_disabled_aliases() {
+    let storage = InMemoryStorage::new();
+    let enabled = StoredAlias::new(
+        "fast",
+        vec![AliasTarget::new("opencode-go", "kimi-k3", 70).unwrap()],
+        1,
+        2,
+    )
+    .unwrap();
+    seed_alias(&storage, enabled).await;
+    let disabled = StoredAlias::new(
+        "slow",
+        vec![AliasTarget::new("deepseek", "deepseek-flash", 30).unwrap()],
+        1,
+        2,
+    )
+    .unwrap()
+    .with_enabled(false, 2)
+    .unwrap();
+    seed_alias(&storage, disabled).await;
+    let registry = RuntimeRegistry::new();
+
+    let response = sync(&storage, &registry, &PoolSyncRequest::default(), NOW)
+        .await
+        .unwrap();
+    let aliases = response.aliases().expect("aliases carried");
+    assert_eq!(aliases.len(), 1, "case=disabled-not-synced");
+    assert_eq!(aliases[0].id(), "fast", "case=enabled-only");
+}

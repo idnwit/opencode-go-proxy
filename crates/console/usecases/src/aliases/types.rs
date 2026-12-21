@@ -56,6 +56,8 @@ pub struct AliasRow {
     pub pinned_sessions: Option<usize>,
     /// Whether the alias has no targets yet.
     pub is_draft: bool,
+    /// Whether the alias is enabled; disabled aliases never reach the proxy.
+    pub enabled: bool,
 }
 
 /// The `/admin/aliases` view.
@@ -116,6 +118,8 @@ pub struct AdminAliasView {
     pub last_known: bool,
     /// Whether the alias still has no targets.
     pub is_draft: bool,
+    /// Whether the alias is enabled; disabled aliases never reach the proxy.
+    pub enabled: bool,
 }
 
 /// Formats targets as `provider · model · weight` entries joined by commas.

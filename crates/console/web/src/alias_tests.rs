@@ -322,6 +322,100 @@ async fn alias_weight_and_remove_round_trip() {
 }
 
 #[tokio::test]
+async fn alias_enable_disable_round_trip() {
+    let (router, storage) = seeded().await;
+
+    // A plain form post flips the flag, audits the change, and redirects.
+    let response = router
+        .clone()
+        .oneshot(authed_post("/admin/aliases/fast/enabled", "enabled=false"))
+        .await
+        .expect("disable response");
+    assert_eq!(
+        response.status(),
+        StatusCode::SEE_OTHER,
+        "case=plain form redirects"
+    );
+    assert!(
+        !storage.find_alias("fast").await.unwrap().unwrap().enabled(),
+        "case=disabled persisted"
+    );
+    assert_eq!(
+        storage.list_alias_audit("fast").await.unwrap().len(),
+        2,
+        "case=flip audited"
+    );
+
+    // An htmx post from the list page re-renders the list fragment.
+    let htmx_list = axum::http::Request::builder()
+        .method("POST")
+        .uri("/admin/aliases/fast/enabled")
+        .header("cookie", "__session=fake-test-token")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("hx-request", "true")
+        .header("hx-current-url", "/admin/aliases")
+        .body(axum::body::Body::from("enabled=true"))
+        .expect("request");
+    let response = router
+        .clone()
+        .oneshot(htmx_list)
+        .await
+        .expect("htmx list response");
+    assert_eq!(response.status(), StatusCode::OK, "case=list fragment");
+    let body = body_string(response).await;
+    assert!(body.contains("fast"), "case=list shows alias");
+    assert!(
+        body.contains("Model aliases") && !body.contains("Add target"),
+        "case=list not detail"
+    );
+    assert!(
+        storage.find_alias("fast").await.unwrap().unwrap().enabled(),
+        "case=re-enabled persisted"
+    );
+
+    // An htmx post from the detail page re-renders the detail fragment.
+    let htmx_detail = axum::http::Request::builder()
+        .method("POST")
+        .uri("/admin/aliases/fast/enabled")
+        .header("cookie", "__session=fake-test-token")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("hx-request", "true")
+        .header("hx-current-url", "/admin/aliases/fast")
+        .body(axum::body::Body::from("enabled=false"))
+        .expect("request");
+    let response = router
+        .clone()
+        .oneshot(htmx_detail)
+        .await
+        .expect("htmx detail response");
+    assert_eq!(response.status(), StatusCode::OK, "case=detail fragment");
+    let body = body_string(response).await;
+    assert!(
+        body.contains("Add target") && !body.contains("Model aliases"),
+        "case=detail fragment rendered"
+    );
+
+    // A no-op flip succeeds without another audit row or version bump.
+    let before = storage.find_alias("fast").await.unwrap().unwrap();
+    let response = router
+        .oneshot(authed_post("/admin/aliases/fast/enabled", "enabled=false"))
+        .await
+        .expect("noop response");
+    assert_eq!(response.status(), StatusCode::SEE_OTHER, "case=noop ok");
+    let after = storage.find_alias("fast").await.unwrap().unwrap();
+    assert_eq!(
+        after.updated_at_unix(),
+        before.updated_at_unix(),
+        "case=noop keeps version"
+    );
+    assert_eq!(
+        storage.list_alias_audit("fast").await.unwrap().len(),
+        4,
+        "case=noop not audited"
+    );
+}
+
+#[tokio::test]
 async fn alias_ids_are_percent_encoded_as_one_path_segment() {
     let (router, storage) = harness_with_storage(VerdictKind::Admin);
     let ids = ["q?x", "hash#x", "pct%x", "quote\"x"];

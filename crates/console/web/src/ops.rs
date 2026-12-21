@@ -79,6 +79,14 @@ pub trait ConsoleAliasOperations: Send + Sync + 'static {
         model: String,
     ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
 
+    /// Enables or disables one alias.
+    fn set_alias_enabled(
+        &self,
+        identity: ConsoleIdentity,
+        id: String,
+        enabled: bool,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+
     /// Deletes one alias.
     fn delete_alias(
         &self,

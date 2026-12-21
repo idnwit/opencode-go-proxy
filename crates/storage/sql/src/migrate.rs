@@ -35,7 +35,7 @@ pub(crate) async fn migrate_existing_schema(db: &mut Db) -> Result<(), StorageEr
 }
 
 #[cfg(feature = "sqlite")]
-async fn ensure_bool_column(
+pub(crate) async fn ensure_bool_column(
     db: &mut Db,
     table: &str,
     column: &str,

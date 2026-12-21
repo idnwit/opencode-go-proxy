@@ -25,6 +25,10 @@ pub(crate) fn alias_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
             post(handlers_aliases::delete_alias::<B>),
         )
         .route(
+            "/admin/aliases/{id}/enabled",
+            post(handlers_aliases::set_alias_enabled::<B>),
+        )
+        .route(
             "/admin/aliases/{id}/targets",
             post(handlers_aliases::add_alias_target::<B>),
         )

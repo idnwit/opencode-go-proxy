@@ -99,6 +99,17 @@ where
             .await
     }
 
+    async fn set_alias_enabled(
+        &self,
+        identity: ConsoleIdentity,
+        id: String,
+        enabled: bool,
+    ) -> Result<(), ConsoleError> {
+        self.usecases()
+            .set_alias_enabled(&identity, &id, enabled)
+            .await
+    }
+
     async fn delete_alias(
         &self,
         identity: ConsoleIdentity,

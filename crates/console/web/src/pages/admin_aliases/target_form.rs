@@ -32,7 +32,7 @@ fn model_field(models: &[String]) -> View {
         .collect();
     let options = View::from(options);
     view! {
-        select(class="fe-input", name="model", "aria-label"="Target model") {
+        select(class="fe-select", name="model", "aria-label"="Target model") {
             (options)
         }
     }
@@ -137,7 +137,7 @@ fn provider_select_field(form_url: String, providers: Vec<String>) -> View {
         div(class="fe-field") {
             label { "Provider" }
             select(
-                class="fe-input",
+                class="fe-select",
                 name="provider",
                 "aria-label"="Target provider",
                 "hx-get"=form_url,

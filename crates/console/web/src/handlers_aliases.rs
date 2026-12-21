@@ -12,7 +12,8 @@ use crate::ops::ConsoleOperations;
 use crate::pages;
 use crate::pages::admin_aliases::AliasDetailState;
 use crate::routes::{
-    Shared, authenticate, error_document, internal_error, redirect_or_hx, require_admin, respond,
+    Shared, authenticate, error_document, internal_error, is_htmx, redirect_or_hx, require_admin,
+    respond,
 };
 use crate::shell;
 
@@ -341,6 +342,81 @@ pub(crate) async fn remove_alias_target<B: ConsoleOperations>(
             };
             detail_response(&state, &headers, &identity, &id, detail_state).await
         }
+        Err(_) => Err(internal_error()),
+    }
+}
+
+/// Re-renders the alias list page after a mutation.
+async fn list_response<B: ConsoleOperations>(
+    state: &Shared<B>,
+    headers: &HeaderMap,
+    identity: &ConsoleIdentity,
+) -> Result<Response, Response> {
+    let view = state
+        .ops
+        .aliases_view(identity_clone(identity))
+        .await
+        .map_err(|_| internal_error())?;
+    Ok(respond(
+        headers,
+        identity,
+        "Model aliases",
+        shell::Nav::AdminAliases,
+        || pages::admin_aliases::render_list(&view),
+    ))
+}
+
+/// Returns whether an htmx request originated on an alias detail page.
+fn on_alias_detail(headers: &HeaderMap) -> bool {
+    headers
+        .get("hx-current-url")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|url| {
+            let path = url.split(['?', '#']).next().unwrap_or(url);
+            path.starts_with("/admin/aliases/")
+        })
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct EnabledForm {
+    enabled: bool,
+}
+
+/// Flips the alias enabled flag, then re-renders the page the switch was
+/// flipped on so the control and the stored state never disagree.
+pub(crate) async fn set_alias_enabled<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(id): Path<String>,
+    Form(form): Form<EnabledForm>,
+) -> Result<Response, Response> {
+    let identity = authenticate(&state, &headers, &uri).await?;
+    require_admin(&identity)?;
+    match state
+        .ops
+        .set_alias_enabled(identity_clone(&identity), id.clone(), form.enabled)
+        .await
+    {
+        Ok(()) if is_htmx(&headers) => {
+            if on_alias_detail(&headers) {
+                detail_response(
+                    &state,
+                    &headers,
+                    &identity,
+                    &id,
+                    AliasDetailState::default(),
+                )
+                .await
+            } else {
+                list_response(&state, &headers, &identity).await
+            }
+        }
+        Ok(()) => Ok(redirect_or_hx(
+            &headers,
+            &format!("/admin/aliases/{}", crate::url_encode(&id)),
+        )),
+        Err(ConsoleError::NotFound) => Ok(alias_not_found()),
         Err(_) => Err(internal_error()),
     }
 }

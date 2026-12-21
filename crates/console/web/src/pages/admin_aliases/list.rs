@@ -6,7 +6,7 @@ use sycamore::prelude::*;
 use crate::components::{EmptyState, PillTone, StatCard, StatusPill};
 use crate::url_encode;
 
-use super::pinned_text;
+use super::{enabled_toggle, pinned_text};
 
 fn target_pills(row: &AliasRow) -> View {
     if row.targets.is_empty() {
@@ -57,6 +57,7 @@ fn alias_row_view(row: &AliasRow) -> View {
     let confirm = format!("Delete alias {}?", row.id);
     let delete_aria = format!("Delete alias {}", row.id);
     let pills = target_pills(row);
+    let toggle = enabled_toggle(&row.id, row.enabled);
     view! {
         tr {
             td {
@@ -72,21 +73,24 @@ fn alias_row_view(row: &AliasRow) -> View {
             }
             td(class="num") { (pinned) }
             td(class="fe-table__actions fe-table__actions--visible") {
-                a(
-                    class="fe-link",
-                    href=href,
-                    "hx-get"=hx_get,
-                    "hx-target"="main",
-                    "hx-push-url"="true",
-                    "aria-label"=view_aria
-                ) { "edit" }
-                button(
-                    class="fe-btn fe-btn--ghost fe-btn--sm",
-                    r#type="button",
-                    "hx-post"=delete_url,
-                    "hx-confirm"=confirm,
-                    "aria-label"=delete_aria
-                ) { "delete" }
+                div(class="fe-btn-group") {
+                    a(
+                        class="fe-btn fe-btn--ghost fe-btn--sm",
+                        href=href,
+                        "hx-get"=hx_get,
+                        "hx-target"="main",
+                        "hx-push-url"="true",
+                        "aria-label"=view_aria
+                    ) { "edit" }
+                    (toggle)
+                    button(
+                        class="fe-btn fe-btn--ghost fe-btn--sm",
+                        r#type="button",
+                        "hx-post"=delete_url,
+                        "hx-confirm"=confirm,
+                        "aria-label"=delete_aria
+                    ) { "delete" }
+                }
             }
         }
     }

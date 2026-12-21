@@ -74,13 +74,14 @@ available(target) =
 
 ## Catalog
 
-1. The downstream model list contains only installed aliases — valid non-draft definitions received through sync or local runtime seeding — each as `{id: <alias>, object: "model", owned_by: "alias"}`.
+1. The downstream model list contains only installed aliases — valid, enabled, non-draft definitions received through sync or local runtime seeding — each as `{id: <alias>, object: "model", owned_by: "alias"}`.
 2. Alias entries carry no pricing and expose no target mapping. Provider catalog entries are never merged into the downstream list; when an alias deliberately reuses a bare upstream id, that string appears solely as the operator-created alias entry.
 3. Entries are ordered deterministically by alias id.
 4. After a sync removes an alias, the proxy never serves or lists it again.
 5. Runtime target availability never hides an installed alias from the catalog: the catalog answers operator-supported names, while availability failures surface at inference time. Empty drafts never install and therefore never list.
 6. An empty alias set yields an empty catalog and rejects every inference model as a non-alias.
 7. An operator can preserve an existing bare public model id through a migration by creating an alias with that same id and pointing it at the desired upstream target. Provider-prefixed public ids cannot be preserved because `/` remains invalid in alias ids; those clients must move to an alias-legal name.
+8. Only enabled aliases install into the proxy table: a disabled alias is absent from the downstream model list, and its id rejects like any non-alias.
 
 ## Invariants
 
