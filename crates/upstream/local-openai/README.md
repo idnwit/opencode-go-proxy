@@ -12,6 +12,7 @@ The composition root constructs [`LocalOpenAiClient`] with a validated base URL 
 
 - Config rejects unknown fields, malformed base URLs, userinfo/query/fragment components, empty credentials, and control bytes.
 - Downstream Responses and Anthropic bodies translate into one `/v1/chat/completions` upstream call carrying `stream_options.include_usage` for streams.
+- Anthropic `stop_sequences` reaches the upstream wire as native `stop` without leaking the Anthropic field name.
 - Authorization, `x-api-key`, downstream `x-opencode-session`, and placeholder key material never reach the upstream wire.
 - Native Chat Completions requests and catalog payloads pass through without provider-specific mutation.
 - Translated streaming responses emit Anthropic/Responses lifecycle events incrementally and preserve terminal usage for metering.

@@ -173,7 +173,7 @@ async fn inference(
 
 fn anthropic_body(stream: bool) -> String {
     format!(
-        r#"{{"model":"{ALIAS}","max_tokens":100,"stream":{stream},"messages":[{{"role":"user","content":"hi"}}]}}"#
+        r#"{{"model":"{ALIAS}","max_tokens":100,"stream":{stream},"stop_sequences":["</block>"],"messages":[{{"role":"user","content":"hi"}}]}}"#
     )
 }
 
@@ -272,6 +272,8 @@ async fn anthropic_stream_translates_end_to_end_and_hygiene_holds() {
     );
     assert_eq!(upstream["stream_options"]["include_usage"], true);
     assert_eq!(upstream["messages"][0]["content"], "hi");
+    assert_eq!(upstream["stop"][0], "</block>");
+    assert!(upstream.get("stop_sequences").is_none());
 }
 
 #[tokio::test]

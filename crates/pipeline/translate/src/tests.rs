@@ -114,6 +114,74 @@ fn anthropic_enabled_thinking_maps_to_local_reasoning_effort() {
 }
 
 #[test]
+fn anthropic_stop_sequences_map_to_chat_stop() {
+    let body = br#"{"model":"m","max_tokens":100,"stop_sequences":["</block>","end"],"messages":[{"role":"user","content":"hi"}]}"#;
+    let translated = json(
+        &request_to_chat_completions(ProtocolFamily::AnthropicMessages, body).expect("translates"),
+    );
+    assert_eq!(translated["stop"][0], "</block>");
+    assert_eq!(translated["stop"][1], "end");
+    assert!(translated.get("stop_sequences").is_none());
+
+    let null = br#"{"model":"m","max_tokens":100,"stop_sequences":null,"messages":[{"role":"user","content":"hi"}]}"#;
+    let translated = json(
+        &request_to_chat_completions(ProtocolFamily::AnthropicMessages, null).expect("translates"),
+    );
+    assert!(translated.get("stop").is_none());
+}
+
+#[test]
+fn malformed_stop_shapes_are_invalid_requests() {
+    let cases: Vec<(ProtocolFamily, &[u8])> = vec![
+        (
+            ProtocolFamily::AnthropicMessages,
+            br#"{"model":"m","max_tokens":1,"stop_sequences":"end","messages":[{"role":"user","content":"hi"}]}"#,
+        ),
+        (
+            ProtocolFamily::AnthropicMessages,
+            br#"{"model":"m","max_tokens":1,"stop_sequences":["end",1],"messages":[{"role":"user","content":"hi"}]}"#,
+        ),
+        (
+            ProtocolFamily::OpenAiResponses,
+            br#"{"model":"m","input":"hi","stop":{"sequence":"end"}}"#,
+        ),
+        (
+            ProtocolFamily::OpenAiResponses,
+            br#"{"model":"m","input":"hi","stop":["end",1]}"#,
+        ),
+    ];
+    for (protocol, body) in cases {
+        assert_eq!(
+            request_to_chat_completions(protocol, body),
+            Err(TranslateError::InvalidRequest),
+            "case={protocol:?} rejects malformed stop shape"
+        );
+    }
+}
+
+#[test]
+fn responses_stop_copies_to_chat_stop() {
+    let string = br#"{"model":"m","input":"hi","stop":"end"}"#;
+    let translated = json(
+        &request_to_chat_completions(ProtocolFamily::OpenAiResponses, string).expect("translates"),
+    );
+    assert_eq!(translated["stop"], "end");
+
+    let array = br#"{"model":"m","input":"hi","stop":["</block>","end"]}"#;
+    let translated = json(
+        &request_to_chat_completions(ProtocolFamily::OpenAiResponses, array).expect("translates"),
+    );
+    assert_eq!(translated["stop"][0], "</block>");
+    assert_eq!(translated["stop"][1], "end");
+
+    let null = br#"{"model":"m","input":"hi","stop":null}"#;
+    let translated = json(
+        &request_to_chat_completions(ProtocolFamily::OpenAiResponses, null).expect("translates"),
+    );
+    assert!(translated.get("stop").is_none());
+}
+
+#[test]
 fn responses_developer_role_maps_to_chat_system() {
     let body = br#"{
       "model":"gpt-x",
@@ -233,10 +301,6 @@ fn unsupported_required_semantics_reject_instead_of_being_dropped() {
     let cases: Vec<(ProtocolFamily, &[u8])> = vec![
         (
             ProtocolFamily::AnthropicMessages,
-            br#"{"model":"m","max_tokens":1,"stop_sequences":["end"],"messages":[{"role":"user","content":"hi"}]}"#,
-        ),
-        (
-            ProtocolFamily::AnthropicMessages,
             br#"{"model":"m","max_tokens":1,"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"web_search_20250305","name":"web_search"}]}"#,
         ),
         (
@@ -339,6 +403,8 @@ fn anthropic_stream_orders_lifecycle_and_terminal_usage() {
     assert_eq!(events[1]["index"], 0);
     assert_eq!(events[2]["delta"]["text"], "hel");
     assert_eq!(events[3]["delta"]["text"], "lo");
+    assert_eq!(events[5]["delta"]["stop_reason"], "end_turn");
+    assert!(events[5]["delta"]["stop_sequence"].is_null());
     let usage = &events[5]["usage"];
     assert_eq!(usage["input_tokens"], 32);
     assert_eq!(usage["cache_read_input_tokens"], 10);
@@ -433,6 +499,17 @@ fn non_streaming_response_converts_tool_calls_and_usage() {
     assert!(responses.get("parallel_tool_calls").is_some());
     assert!(responses.get("tool_choice").is_some());
     assert!(responses.get("tools").is_some());
+}
+
+#[test]
+fn non_streaming_anthropic_stop_finish_never_fabricates_stop_sequence_metadata() {
+    let body = br#"{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"alpha"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}"#;
+    let anthropic = json(
+        &chat_response_to_protocol(ProtocolFamily::AnthropicMessages, body)
+            .expect("anthropic converts"),
+    );
+    assert_eq!(anthropic["stop_reason"], "end_turn");
+    assert!(anthropic["stop_sequence"].is_null());
 }
 
 #[test]

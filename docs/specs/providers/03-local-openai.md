@@ -27,11 +27,11 @@ Base URL: operator-configured local HTTP(S) origin, for example `http://HOST:800
 
 ## Chat Completions behavior
 
-1. `POST /v1/chat/completions` accepts OpenAI messages, text or content parts, tool definitions and tool results, audio input parts, inline data-URL image input when supported, sampling fields, `reasoning_effort`, drafter fields, and audio-output fields.
+1. `POST /v1/chat/completions` accepts OpenAI messages, text or content parts, tool definitions and tool results, audio input parts, inline data-URL image input when supported, sampling fields, `stop`, `reasoning_effort`, drafter fields, and audio-output fields.
 2. `stream: true` returns SSE `chat.completion.chunk` frames followed by `data: [DONE]`; after stream start, upstream errors are error frames and the stream ends.
 3. `stream_options.include_usage: true` produces usage on the finish chunk and a final usage chunk with empty `choices` (observed live 2026-12-20); without it streams do not carry final usage. The provider therefore declares stream-usage injection (`../core/08-provider-routing.md`).
 4. Non-streaming responses carry `usage` with `prompt_tokens_details.cached_tokens`; extra top-level `timings`, `speculation`, and `stats` fields pass through unmetered.
-5. Unknown request fields are ignored upstream. `n`, `stop`, `logprobs`, and `response_format` are not implemented by the server.
+5. Unknown request fields are ignored upstream. `n`, `logprobs`, and `response_format` are not implemented by the server. OpenAI `stop` as a string or an array of strings is implemented; generation ends before the matched sequence, the sequence is excluded from visible content, and matching applies across generated token and SSE chunk boundaries.
 
 ## Model catalog
 

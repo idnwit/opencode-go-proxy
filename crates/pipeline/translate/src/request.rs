@@ -40,6 +40,47 @@ pub(crate) fn copy_string_field(
     Ok(())
 }
 
+pub(crate) fn copy_anthropic_stop_sequences(
+    input: &Map<String, Value>,
+    out: &mut Map<String, Value>,
+) -> Result<(), TranslateError> {
+    let Some(value) = input.get("stop_sequences") else {
+        return Ok(());
+    };
+    if value.is_null() {
+        return Ok(());
+    }
+    let valid = value
+        .as_array()
+        .is_some_and(|sequences| sequences.iter().all(Value::is_string));
+    if !valid {
+        return Err(TranslateError::InvalidRequest);
+    }
+    out.insert("stop".to_owned(), value.clone());
+    Ok(())
+}
+
+pub(crate) fn copy_openai_stop(
+    input: &Map<String, Value>,
+    out: &mut Map<String, Value>,
+) -> Result<(), TranslateError> {
+    let Some(value) = input.get("stop") else {
+        return Ok(());
+    };
+    if value.is_null() {
+        return Ok(());
+    }
+    let valid = value.is_string()
+        || value
+            .as_array()
+            .is_some_and(|sequences| sequences.iter().all(Value::is_string));
+    if !valid {
+        return Err(TranslateError::InvalidRequest);
+    }
+    out.insert("stop".to_owned(), value.clone());
+    Ok(())
+}
+
 pub(crate) fn string_or_json(value: &Value) -> String {
     value
         .as_str()

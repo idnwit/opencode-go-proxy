@@ -3,13 +3,13 @@
 use serde_json::{Map, Value, json};
 
 use crate::TranslateError;
-use crate::request::{copy_string_field, insert_stream_usage};
+use crate::request::{copy_anthropic_stop_sequences, copy_string_field, insert_stream_usage};
 
 pub(crate) fn anthropic_to_chat(input: &Map<String, Value>) -> Result<Value, TranslateError> {
     let mut out = Map::new();
     copy_string_field(input, &mut out, "model")?;
     copy_anthropic_fields(input, &mut out);
-    validate_anthropic_control_semantics(input)?;
+    copy_anthropic_stop_sequences(input, &mut out)?;
     apply_anthropic_thinking(input, &mut out)?;
     apply_anthropic_output_config(input, &mut out)?;
     out.insert(
@@ -36,16 +36,6 @@ fn copy_anthropic_fields(input: &Map<String, Value>, out: &mut Map<String, Value
             out.insert(field.to_owned(), value.clone());
         }
     }
-}
-
-fn validate_anthropic_control_semantics(input: &Map<String, Value>) -> Result<(), TranslateError> {
-    if input
-        .get("stop_sequences")
-        .is_some_and(|value| !value.is_null())
-    {
-        return Err(TranslateError::UnsupportedCapability);
-    }
-    Ok(())
 }
 
 fn apply_anthropic_thinking(
