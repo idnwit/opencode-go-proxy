@@ -5,13 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value, json};
 
 use crate::TranslateError;
-use crate::request::{copy_string_field, insert_stream_usage, string_or_json};
+use crate::request::{copy_openai_stop, copy_string_field, insert_stream_usage, string_or_json};
 
 pub(crate) fn responses_to_chat(input: &Map<String, Value>) -> Result<Value, TranslateError> {
     validate_responses_request(input)?;
     let mut out = Map::new();
     copy_string_field(input, &mut out, "model")?;
     copy_responses_fields(input, &mut out);
+    copy_openai_stop(input, &mut out)?;
     let namespace_tools = insert_responses_tools(input, &mut out)?;
     out.insert(
         "messages".to_owned(),

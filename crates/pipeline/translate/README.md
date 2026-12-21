@@ -7,6 +7,7 @@ Owns the canonical request conversion and deterministic response event machines 
 ## Tested behaviors
 
 - Anthropic requests convert system, text, image, tool-use, and tool-result content into Chat Completions messages with stable call ids and argument bytes.
+- Anthropic `stop_sequences` and Responses `stop` map to native Chat Completions `stop`; malformed stop shapes reject before upstream contact.
 - Responses requests convert instructions, message items, function calls/outputs, and function tool definitions into Chat Completions.
 - Anthropic streaming translation starts a message before deltas, orders text and tool-use blocks, closes blocks exactly once, and emits terminal usage in `message_delta`.
 - Responses streaming translation emits item/part lifecycle before deltas, serializes parallel tool calls into valid sequential items while preserving argument byte order, and completes with terminal usage.

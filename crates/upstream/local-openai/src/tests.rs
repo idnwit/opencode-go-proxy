@@ -63,7 +63,7 @@ fn paths_map_all_inference_families_to_native_chat_completions() {
 async fn anthropic_stream_translates_and_never_leaks_credentials() {
     let mock = MockLocalOpenAi::spawn_on("127.0.0.1:0").await;
     let client = client(mock.url());
-    let body = br#"{"model":"local-model","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"hi"}]}"#;
+    let body = br#"{"model":"local-model","max_tokens":100,"stream":true,"stop_sequences":["</block>"],"messages":[{"role":"user","content":"hi"}]}"#;
     let (head, exchange) = client
         .open_exchange(request("/anthropic/v1/messages", body), &credential())
         .await
@@ -90,6 +90,8 @@ async fn anthropic_stream_translates_and_never_leaks_credentials() {
     );
     let upstream_body: serde_json::Value = serde_json::from_slice(&capture.body).expect("json");
     assert_eq!(upstream_body["messages"][0]["content"], "hi");
+    assert_eq!(upstream_body["stop"][0], "</block>");
+    assert!(upstream_body.get("stop_sequences").is_none());
     assert_eq!(upstream_body["stream_options"]["include_usage"], true);
 }
 
@@ -97,7 +99,7 @@ async fn anthropic_stream_translates_and_never_leaks_credentials() {
 async fn responses_nonstream_translates_response_and_usage() {
     let mock = MockLocalOpenAi::spawn_on("127.0.0.1:0").await;
     let client = client(mock.url());
-    let body = br#"{"model":"local-model","input":"hi","max_output_tokens":20}"#;
+    let body = br#"{"model":"local-model","input":"hi","max_output_tokens":20,"stop":"end"}"#;
     let (head, exchange) = client
         .open_exchange(request("/openai/v1/responses", body), &credential())
         .await
@@ -112,6 +114,10 @@ async fn responses_nonstream_translates_response_and_usage() {
         response["usage"]["input_tokens_details"]["cached_tokens"],
         10
     );
+    let captures = mock.captures();
+    let upstream_body: serde_json::Value =
+        serde_json::from_slice(&captures[0].body).expect("upstream json");
+    assert_eq!(upstream_body["stop"], "end");
 }
 
 #[tokio::test]
