@@ -13,6 +13,7 @@ use crate::{
     codec,
     error::map_error,
     models::{UsageRollupBatchRow, UsageRollupRow, UsageRow},
+    storage::begin_tx,
 };
 
 fn usage_from_row(row: UsageRow) -> Result<UsageRecord, StorageError> {
@@ -141,7 +142,7 @@ impl UsageStore for SqlStorage {
         deltas: &[UsageRollupDelta],
     ) -> Result<bool, StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let existing_batch = UsageRollupBatchRow::filter_by_batch_id(batch_id)
             .first()
             .exec(&mut tx)

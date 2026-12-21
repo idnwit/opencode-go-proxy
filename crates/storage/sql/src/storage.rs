@@ -1,6 +1,8 @@
 use ocp_storage_contract::StorageError;
-use toasty::Db;
+use toasty::{Db, Transaction};
+use toasty_core::driver::operation::TransactionMode;
 
+use crate::error::map_error;
 use crate::setup;
 use crate::uri::DatabaseDialect;
 
@@ -32,5 +34,27 @@ impl SqlStorage {
     /// Returns the selected backend dialect for dialect-specific statements.
     pub(crate) fn dialect(&self) -> DatabaseDialect {
         self.dialect
+    }
+}
+
+/// Begins a write transaction on `db`.
+///
+/// SQLite uses `BEGIN IMMEDIATE` so concurrent writers serialize on the
+/// reserved lock up front; deferred transactions let two writers hold shared
+/// read locks and then deadlock into `SQLITE_BUSY` on upgrade. Remote
+/// backends keep the default mode — their row locks plus compare-and-swap
+/// predicates already yield `Conflict`, and they reject `Immediate`.
+pub(crate) async fn begin_tx<'a>(
+    db: &'a mut Db,
+    dialect: DatabaseDialect,
+) -> Result<Transaction<'a>, StorageError> {
+    if dialect == DatabaseDialect::Sqlite {
+        db.transaction_builder()
+            .mode(TransactionMode::Immediate)
+            .begin()
+            .await
+            .map_err(map_error)
+    } else {
+        db.transaction().await.map_err(map_error)
     }
 }

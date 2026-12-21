@@ -13,6 +13,7 @@ use crate::{
     SqlStorage,
     error::map_error,
     models::{TsBatchRow, TsSampleRow, TsSeriesRow},
+    storage::begin_tx,
 };
 
 const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -737,7 +738,7 @@ impl TimeSeriesStore for SqlStorage {
         points: &[IngestPoint],
     ) -> Result<bool, StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let applied = ingest_batch_tx(&mut tx, batch_id, now_unix_s, points).await?;
         tx.commit().await.map_err(map_error)?;
         Ok(applied)
@@ -796,7 +797,7 @@ impl TimeSeriesStore for SqlStorage {
         batch_ttl_s: u64,
     ) -> Result<CompactionReport, StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let mut report = CompactionReport::default();
 
         for step in plan_compaction(now_unix_s) {

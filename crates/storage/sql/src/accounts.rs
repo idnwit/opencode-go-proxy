@@ -9,6 +9,7 @@ use crate::{
     SqlStorage, codec,
     error::map_error,
     models::{MemberRow, PrivatePolicyRow, TokenRow},
+    storage::begin_tx,
 };
 
 fn member_from_row(row: MemberRow, policy: Option<&str>) -> Result<Member, StorageError> {
@@ -127,7 +128,7 @@ impl AccountStore for SqlStorage {
 
     async fn upsert_member(&self, member: &Member) -> Result<(), StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         if let Some(policy) = member.private_policy() {
             crate::quota::upsert_policy_row(
                 &mut tx,
@@ -192,7 +193,7 @@ impl AccountStore for SqlStorage {
 
     async fn revoke_token(&self, id: &DownstreamKeyId) -> Result<(), StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let existing = TokenRow::filter_by_id(id.as_str())
             .first()
             .exec(&mut tx)
@@ -216,7 +217,7 @@ impl AccountStore for SqlStorage {
         new_token: &DownstreamToken,
     ) -> Result<(), StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let existing = TokenRow::filter_by_id(old_id.as_str())
             .first()
             .exec(&mut tx)
@@ -265,7 +266,7 @@ impl AccountStore for SqlStorage {
         used_at_unix: u64,
     ) -> Result<(), StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let existing = TokenRow::filter_by_id(id.as_str())
             .first()
             .exec(&mut tx)
@@ -289,7 +290,7 @@ impl AccountStore for SqlStorage {
         enabled: bool,
     ) -> Result<(), StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let existing = MemberRow::filter_by_id(id.as_str())
             .first()
             .exec(&mut tx)
@@ -313,7 +314,7 @@ impl AccountStore for SqlStorage {
         enabled: bool,
     ) -> Result<(), StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let existing = TokenRow::filter_by_id(id.as_str())
             .first()
             .exec(&mut tx)
