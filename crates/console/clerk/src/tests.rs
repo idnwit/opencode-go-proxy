@@ -253,28 +253,16 @@ async fn trait_verdict_maps_detailed_outcomes() {
 }
 
 #[tokio::test]
-async fn bootstrap_admin_email_resolves_admin_regardless_of_org_role() {
+async fn bootstrap_admin_email_resolves_admin_and_org_role_is_ignored() {
     use ocp_kernel_accounts::Role;
     let bootstrap = vec!["admin@example.com".to_owned()];
     let cases = [
-        ("admin@example.com", None, Role::Admin, "bootstrap match"),
-        ("Admin@Example.com", None, Role::Admin, "case-insensitive"),
-        (
-            "user@example.com",
-            Some("admin"),
-            Role::Admin,
-            "org admin role",
-        ),
-        (
-            "user@example.com",
-            Some("member"),
-            Role::Member,
-            "org member role",
-        ),
-        ("user@example.com", None, Role::Member, "no role"),
+        ("admin@example.com", Role::Admin, "bootstrap match"),
+        ("Admin@Example.com", Role::Admin, "case-insensitive"),
+        ("user@example.com", Role::Member, "non-bootstrap email"),
     ];
-    for (email, org, want, case) in cases {
-        assert_eq!(resolve_role(email, org, &bootstrap), want, "case={case}");
+    for (email, want, case) in cases {
+        assert_eq!(resolve_role(email, &bootstrap), want, "case={case}");
     }
 }
 
@@ -320,8 +308,8 @@ async fn verified_org_role_claim_survives_into_console_identity() {
     assert_eq!(identity.org_role(), Some("admin"), "case=org-role-carried");
     assert_eq!(
         identity.role(),
-        ocp_kernel_accounts::Role::Admin,
-        "case=org-role-admin"
+        ocp_kernel_accounts::Role::Member,
+        "case=org-role-never-grants-admin"
     );
 }
 

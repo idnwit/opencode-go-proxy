@@ -524,6 +524,22 @@ fn admin_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
             post(handlers_admin::edit_quota::<B>),
         )
         .route(
+            "/admin/members/{id}/role/grant",
+            post(handlers_admin::grant_member_admin::<B>),
+        )
+        .route(
+            "/admin/members/{id}/role/revoke",
+            post(handlers_admin::revoke_member_admin::<B>),
+        )
+        .route(
+            "/admin/members/{id}/active/enable",
+            post(handlers_admin::enable_member::<B>),
+        )
+        .route(
+            "/admin/members/{id}/active/disable",
+            post(handlers_admin::disable_member::<B>),
+        )
+        .route(
             "/admin/members/{id}/trace/enable",
             post(handlers_admin::enable_member_trace::<B>),
         )

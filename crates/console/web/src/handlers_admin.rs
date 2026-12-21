@@ -213,6 +213,105 @@ pub(crate) async fn edit_quota<B: ConsoleOperations>(
     .await
 }
 
+fn member_flag_error(error: ocp_console_usecases::ConsoleError) -> Response {
+    match error {
+        ocp_console_usecases::ConsoleError::NotFound => StatusCode::NOT_FOUND.into_response(),
+        ocp_console_usecases::ConsoleError::Forbidden => StatusCode::FORBIDDEN.into_response(),
+        ocp_console_usecases::ConsoleError::Conflict => StatusCode::CONFLICT.into_response(),
+        _ => internal_error(),
+    }
+}
+
+async fn set_member_role<B: ConsoleOperations>(
+    state: &Shared<B>,
+    headers: &HeaderMap,
+    uri: &Uri,
+    id: String,
+    role: Role,
+) -> Result<Response, Response> {
+    let identity = authenticate(state, headers, uri).await?;
+    require_admin(&identity)?;
+    let user = UserId::new(id);
+    state
+        .ops
+        .set_member_role(identity_clone(&identity), user.clone(), role)
+        .await
+        .map_err(member_flag_error)?;
+    render_member_detail(
+        state,
+        headers,
+        &identity,
+        user,
+        MemberDetailState::default(),
+        ocp_console_usecases::Period::MonthToDate,
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn grant_member_admin<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(id): Path<String>,
+) -> Result<Response, Response> {
+    set_member_role(&state, &headers, &uri, id, Role::Admin).await
+}
+
+pub(crate) async fn revoke_member_admin<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(id): Path<String>,
+) -> Result<Response, Response> {
+    set_member_role(&state, &headers, &uri, id, Role::Member).await
+}
+
+async fn set_member_enabled<B: ConsoleOperations>(
+    state: &Shared<B>,
+    headers: &HeaderMap,
+    uri: &Uri,
+    id: String,
+    enabled: bool,
+) -> Result<Response, Response> {
+    let identity = authenticate(state, headers, uri).await?;
+    require_admin(&identity)?;
+    let user = UserId::new(id);
+    state
+        .ops
+        .set_member_enabled(identity_clone(&identity), user.clone(), enabled)
+        .await
+        .map_err(member_flag_error)?;
+    render_member_detail(
+        state,
+        headers,
+        &identity,
+        user,
+        MemberDetailState::default(),
+        ocp_console_usecases::Period::MonthToDate,
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn enable_member<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(id): Path<String>,
+) -> Result<Response, Response> {
+    set_member_enabled(&state, &headers, &uri, id, true).await
+}
+
+pub(crate) async fn disable_member<B: ConsoleOperations>(
+    State(state): State<Shared<B>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(id): Path<String>,
+) -> Result<Response, Response> {
+    set_member_enabled(&state, &headers, &uri, id, false).await
+}
+
 async fn set_member_trace<B: ConsoleOperations>(
     state: &Shared<B>,
     headers: &HeaderMap,

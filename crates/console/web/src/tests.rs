@@ -12,7 +12,7 @@ use crate::testsupport::{
 
 #[tokio::test]
 async fn missing_session_redirects_to_sign_in() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let response = router.oneshot(get("/")).await.expect("response");
     assert_eq!(response.status(), StatusCode::SEE_OTHER, "case=redirect");
     let location = response
@@ -29,7 +29,7 @@ async fn dev_auth_mode_verifies_requests_without_cookie() {
     // `docs/specs/console/01-identity.md` dev-mode rule 1: with dev auth the
     // console treats every request as verified even when no `__session`
     // cookie exists at all.
-    let router = harness_dev(VerdictKind::Member);
+    let router = harness_dev(VerdictKind::Member).await;
     let response = router.oneshot(get("/")).await.expect("response");
     assert_eq!(response.status(), StatusCode::OK, "case=dev dashboard");
     let body = body_string(response).await;
@@ -41,7 +41,7 @@ async fn dev_auth_mode_verifies_requests_without_cookie() {
 
 #[tokio::test]
 async fn non_dev_mode_still_redirects_without_cookie() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let response = router.oneshot(get("/")).await.expect("response");
     assert_eq!(
         response.status(),
@@ -52,7 +52,7 @@ async fn non_dev_mode_still_redirects_without_cookie() {
 
 #[tokio::test]
 async fn absent_session_with_clerk_cookies_handshakes_307() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let request = Request::builder()
         .uri("/")
         .header("cookie", "__client_uat=12345")
@@ -82,7 +82,7 @@ async fn absent_session_with_clerk_cookies_handshakes_307() {
 
 #[tokio::test]
 async fn expired_session_handshakes_307() {
-    let router = harness(VerdictKind::Expired);
+    let router = harness(VerdictKind::Expired).await;
     let response = router.oneshot(authed("/")).await.expect("response");
     assert_eq!(
         response.status(),
@@ -93,7 +93,7 @@ async fn expired_session_handshakes_307() {
 
 #[tokio::test]
 async fn invalid_session_goes_to_sign_in() {
-    let router = harness(VerdictKind::Invalid);
+    let router = harness(VerdictKind::Invalid).await;
     let response = router.oneshot(authed("/")).await.expect("response");
     assert_eq!(
         response.status(),
@@ -105,7 +105,7 @@ async fn invalid_session_goes_to_sign_in() {
 #[tokio::test]
 async fn no_console_page_renders_for_unverified_session() {
     // Spec invariant: every authenticated area redirects when unverified.
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let cases = [
         "/",
         "/tokens",
@@ -125,7 +125,7 @@ async fn no_console_page_renders_for_unverified_session() {
 
 #[tokio::test]
 async fn admin_pages_forbidden_for_members() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let cases = ["/admin/usage", "/admin/members", "/admin/teams"];
     for path in cases {
         let response = router
@@ -139,7 +139,7 @@ async fn admin_pages_forbidden_for_members() {
 
 #[tokio::test]
 async fn admin_pages_render_for_admins() {
-    let router = harness(VerdictKind::Admin);
+    let router = harness(VerdictKind::Admin).await;
     let cases = [
         "/admin/usage",
         "/admin/members",
@@ -158,7 +158,7 @@ async fn admin_pages_render_for_admins() {
 
 #[tokio::test]
 async fn disabled_member_is_rejected_before_page_or_action() {
-    let (router, storage) = harness_with_storage(VerdictKind::Member);
+    let (router, storage) = harness_with_storage(VerdictKind::Member).await;
     let disabled = Member::new(
         UserId::new("user-1"),
         "clerk-user-1".to_owned(),
@@ -201,7 +201,7 @@ async fn disabled_member_is_rejected_before_page_or_action() {
 async fn route_authorization_uses_refreshed_stored_role() {
     // A verified admin claim refreshes a stale stored member role before the
     // admin guard runs.
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     let stale_member = Member::new(
         UserId::new("admin-1"),
         "clerk-admin-1".to_owned(),
@@ -232,10 +232,11 @@ async fn route_authorization_uses_refreshed_stored_role() {
         .expect("member");
     assert_eq!(promoted.role(), Role::Admin, "case=stored role refreshed");
 
-    // A demoted verified claim refreshes stored admin state and the guard
-    // denies the admin page from the resulting stored role.
-    let (router, storage) = harness_with_storage(VerdictKind::Member);
-    let stale_admin = Member::new(
+    // A member claim never demotes a stored admin: admin-set and
+    // bootstrap-granted roles persist until an admin revokes them, so the
+    // stored admin still renders the admin page.
+    let (router, storage) = harness_with_storage(VerdictKind::Member).await;
+    let stored_admin = Member::new(
         UserId::new("user-1"),
         "clerk-user-1".to_owned(),
         "an@example.com".to_owned(),
@@ -246,29 +247,29 @@ async fn route_authorization_uses_refreshed_stored_role() {
     )
     .expect("valid admin");
     storage
-        .upsert_member(&stale_admin)
+        .upsert_member(&stored_admin)
         .await
-        .expect("seed stale admin");
+        .expect("seed stored admin");
     let response = router
         .oneshot(authed("/admin/pool"))
         .await
         .expect("response");
     assert_eq!(
         response.status(),
-        StatusCode::FORBIDDEN,
-        "case=demoted stored role forbidden"
+        StatusCode::OK,
+        "case=stored admin kept under member claim"
     );
-    let demoted = storage
+    let kept = storage
         .find_member(&UserId::new("user-1"))
         .await
         .expect("member lookup")
         .expect("member");
-    assert_eq!(demoted.role(), Role::Member, "case=stored role demoted");
+    assert_eq!(kept.role(), Role::Admin, "case=stored role never demoted");
 }
 
 #[tokio::test]
 async fn hx_request_returns_fragment_without_shell() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let request = Request::builder()
         .uri("/")
         .header("cookie", "__session=fake-test-token")
@@ -293,7 +294,7 @@ async fn hx_request_returns_fragment_without_shell() {
 
 #[tokio::test]
 async fn handshake_redirect_preserves_query_string() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let request = Request::builder()
         .uri("/?period=7d")
         .header("cookie", "__client_uat=12345")
@@ -319,7 +320,7 @@ async fn handshake_redirect_preserves_query_string() {
 
 #[tokio::test]
 async fn sidebar_shows_verified_email_not_user_id() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let response = router.oneshot(authed("/")).await.expect("response");
     let body = body_string(response).await;
     assert!(
@@ -334,7 +335,7 @@ async fn sidebar_shows_verified_email_not_user_id() {
 
 #[tokio::test]
 async fn logout_clears_all_clerk_cookies_with_attributes() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let request = Request::builder()
         .method("POST")
         .uri("/logout")
@@ -365,7 +366,7 @@ async fn logout_clears_all_clerk_cookies_with_attributes() {
 
 #[tokio::test]
 async fn admin_trace_routes_require_admin() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     for path in [
         "/admin/members/user-1/trace/enable",
         "/admin/members/user-1/trace/disable",
@@ -389,7 +390,7 @@ async fn admin_trace_routes_require_admin() {
 
 #[tokio::test]
 async fn dev_browser_query_triggers_handshake_redirect() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let response = router
         .oneshot(get("/?__clerk_db_jwt=tok"))
         .await
@@ -417,7 +418,7 @@ async fn dev_browser_query_triggers_handshake_redirect() {
 
 #[tokio::test]
 async fn signed_out_client_uat_zero_does_not_handshake_loop() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let request = Request::builder()
         .uri("/")
         .header("cookie", "__client_uat=0; __clerk_db_jwt=tok")
@@ -436,7 +437,7 @@ async fn signed_out_client_uat_zero_does_not_handshake_loop() {
 
 #[tokio::test]
 async fn handshake_callback_sets_session_cookie_and_cleans_url() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let response = router
         .oneshot(get("/?__clerk_handshake=valid"))
         .await

@@ -6,7 +6,7 @@ use ocp_console_usecases::{
     ClockSource, ConsoleError, ConsoleIdentity, IdentityDirectory, IdentityProfile, LiveRequest,
     LiveRequestLog, PoolRuntime, RandomnessSource, SessionToken, SessionVerdict, SessionVerifier,
 };
-use ocp_kernel_accounts::{Role, UserId};
+use ocp_kernel_accounts::{Member, Role, UserId};
 use ocp_kernel_keypool::{
     DisableReason, KeyId, KeyLifecycle, KeyPoolError, KeyStatus, UnixSeconds, UpstreamMeters,
 };
@@ -106,30 +106,53 @@ impl IdentityDirectory for ProgrammableVerifier {
     }
 }
 
+/// Seeds the two identities every programmed verdict resolves, as enabled
+/// members — mirroring the pre-change world where first sign-in provisioned
+/// them enabled. Tests that exercise provisioning or disabled rejection
+/// overwrite these rows through the returned storage handle.
+pub(crate) async fn seed_console_members(storage: &InMemoryStorage) {
+    for (id, role, email, name) in [
+        ("user-1", Role::Member, "an@example.com", "An Nguyen"),
+        ("admin-1", Role::Admin, "admin@example.com", "Admin"),
+    ] {
+        let member = Member::new(
+            UserId::new(id),
+            format!("clerk-{id}"),
+            email.to_owned(),
+            name.to_owned(),
+            role,
+            true,
+            None,
+        )
+        .expect("seed member valid");
+        storage.upsert_member(&member).await.expect("seed member");
+    }
+}
+
 /// Builds the console router over in-memory storage with a programmed verdict.
-pub(crate) fn harness(kind: VerdictKind) -> axum::Router {
-    harness_mode(kind, false)
+pub(crate) async fn harness(kind: VerdictKind) -> axum::Router {
+    harness_mode(kind, false).await
 }
 
 /// Builds the harness with dev-auth mode enabled on the web configuration.
-pub(crate) fn harness_dev(kind: VerdictKind) -> axum::Router {
-    harness_mode(kind, true)
+pub(crate) async fn harness_dev(kind: VerdictKind) -> axum::Router {
+    harness_mode(kind, true).await
 }
 
 /// Builds the console router and returns it with its backing in-memory storage.
-pub(crate) fn harness_with_storage(kind: VerdictKind) -> (axum::Router, InMemoryStorage) {
+pub(crate) async fn harness_with_storage(kind: VerdictKind) -> (axum::Router, InMemoryStorage) {
     let storage = InMemoryStorage::new();
-    let router = harness_mode_storage(kind, false, storage.clone(), None);
+    let router = harness_mode_storage(kind, false, storage.clone(), None).await;
     (router, storage)
 }
 
 /// Builds the console router over supplied storage and pool runtime.
-pub(crate) fn harness_with_pool_runtime(
+pub(crate) async fn harness_with_pool_runtime(
     kind: VerdictKind,
     storage: InMemoryStorage,
     pool_runtime: Box<dyn PoolRuntime>,
 ) -> axum::Router {
-    harness_mode_storage_with_runtime(kind, false, storage, None, pool_runtime)
+    harness_mode_storage_with_runtime(kind, false, storage, None, pool_runtime).await
 }
 
 /// In-memory live request log for web transport tests.
@@ -155,7 +178,7 @@ impl LiveRequestLog for FakeLiveLog {
 }
 
 /// Builds the console router with both in-memory storage and a live request log.
-pub(crate) fn harness_with_live(
+pub(crate) async fn harness_with_live(
     kind: VerdictKind,
 ) -> (axum::Router, InMemoryStorage, std::sync::Arc<FakeLiveLog>) {
     let storage = InMemoryStorage::new();
@@ -165,15 +188,16 @@ pub(crate) fn harness_with_live(
         false,
         storage.clone(),
         Some(std::sync::Arc::clone(&live) as std::sync::Arc<dyn LiveRequestLog>),
-    );
+    )
+    .await;
     (router, storage, live)
 }
 
-fn harness_mode(kind: VerdictKind, dev_auth: bool) -> axum::Router {
-    harness_mode_storage(kind, dev_auth, InMemoryStorage::new(), None)
+async fn harness_mode(kind: VerdictKind, dev_auth: bool) -> axum::Router {
+    harness_mode_storage(kind, dev_auth, InMemoryStorage::new(), None).await
 }
 
-fn harness_mode_storage(
+async fn harness_mode_storage(
     kind: VerdictKind,
     dev_auth: bool,
     storage: InMemoryStorage,
@@ -186,15 +210,17 @@ fn harness_mode_storage(
         live_requests,
         Box::new(ocp_console_usecases::NullPoolRuntime),
     )
+    .await
 }
 
-fn harness_mode_storage_with_runtime(
+async fn harness_mode_storage_with_runtime(
     kind: VerdictKind,
     dev_auth: bool,
     storage: InMemoryStorage,
     live_requests: Option<std::sync::Arc<dyn LiveRequestLog>>,
     pool_runtime: Box<dyn PoolRuntime>,
 ) -> axum::Router {
+    seed_console_members(&storage).await;
     let counter = std::sync::Arc::new(StdMutex::new(0u8));
     let randomness: RandomnessSource = Box::new(move || {
         let mut guard = counter.lock().expect("test lock");
@@ -270,7 +296,7 @@ pub(crate) fn authed_post(path: &str, form: &str) -> Request<Body> {
 
 use std::sync::Mutex as StdMutex;
 
-use ocp_storage_contract::{KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
+use ocp_storage_contract::{AccountStore, KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
 
 /// Programmable runtime pool for pool-page tests: fixed statuses plus
 /// recorded mutations.
@@ -421,6 +447,7 @@ pub(crate) async fn harness_pool(
             .expect("valid config")
     };
     let (pool, added, enabled) = FakePoolRuntime::new(statuses);
+    seed_console_members(&storage).await;
     let web = ConsoleWeb::new(
         storage,
         MeteredUpstream,

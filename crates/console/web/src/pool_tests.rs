@@ -364,7 +364,7 @@ async fn free_models_toggle_posts_flip_state_and_persist() {
 
 #[tokio::test]
 async fn pool_routes_require_admin() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let cases = ["/admin/pool", "/admin/pool/live", "/admin/pool/keys/new"];
     for path in cases {
         let response = router

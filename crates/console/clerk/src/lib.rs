@@ -206,24 +206,18 @@ impl ocp_console_usecases::SessionVerifier for ClerkClient {
     }
 }
 
-/// Resolves the local role from bootstrap config and the Clerk org role.
+/// Resolves the local role from bootstrap config only.
 ///
-/// `docs/specs/console/01-identity.md` users-and-roles rule 2: a user whose
-/// verified email matches bootstrap config becomes admin regardless of Clerk
-/// role state. The organization role `admin` also grants the admin role.
-pub fn resolve_role(
-    email: &str,
-    org_role: Option<&str>,
-    bootstrap_admin_emails: &[String],
-) -> ocp_kernel_accounts::Role {
+/// `docs/specs/console/01-identity.md` users-and-roles rules 1-2: a user
+/// whose verified email matches bootstrap config becomes admin; the Clerk
+/// organization-role claim is not consulted and admin changes happen through
+/// the console instead.
+pub fn resolve_role(email: &str, bootstrap_admin_emails: &[String]) -> ocp_kernel_accounts::Role {
     use ocp_kernel_accounts::Role;
     if bootstrap_admin_emails
         .iter()
         .any(|bootstrap| bootstrap.eq_ignore_ascii_case(email))
     {
-        return Role::Admin;
-    }
-    if org_role == Some("admin") {
         return Role::Admin;
     }
     Role::Member
@@ -235,7 +229,7 @@ pub(crate) fn identity_from_claims(
     bootstrap_admin_emails: &[String],
 ) -> Option<ConsoleIdentity> {
     let email = claims.email.as_deref().unwrap_or("");
-    let role = resolve_role(email, claims.org_role.as_deref(), bootstrap_admin_emails);
+    let role = resolve_role(email, bootstrap_admin_emails);
     Some(
         ConsoleIdentity::new(
             ocp_kernel_accounts::UserId::new(claims.sub.clone()),

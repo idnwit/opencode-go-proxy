@@ -197,18 +197,18 @@ where
 /// Shared first-sign-in provisioning helper used in process by the console.
 ///
 /// A new member enters enabled with the admin role exactly when the verified
-/// email is bootstrap-listed (case-insensitively) or the verified Clerk
-/// organization-role claim is `admin`. An existing member refreshes only that
-/// resolved role, so provider role changes take effect without a restart;
-/// profile fields and enablement stay stored-state. Profile data comes only
-/// from verified session claims or the provider directory.
+/// email is bootstrap-listed (case-insensitively); the Clerk organization-role
+/// claim is not consulted (`01-identity.md` users-and-roles rule 1). Every
+/// other new member starts disabled. An existing member refreshes only an
+/// upgrade to admin, so admin-granted roles persist until an admin revokes
+/// them; profile fields and enablement stay stored-state. Profile data comes
+/// only from verified session claims or the provider directory.
 pub async fn provision_member<S>(
     core: &AccountCore<S>,
     user_id: &str,
     subject: &str,
     email: &str,
     display_name: &str,
-    org_role: Option<&str>,
 ) -> Result<(), ConsoleError>
 where
     S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Clone + Send + Sync + 'static,
@@ -219,7 +219,7 @@ where
         .bootstrap_admin_emails
         .iter()
         .any(|listed| listed.eq_ignore_ascii_case(email));
-    let role = if bootstrap_listed || org_role == Some("admin") {
+    let role = if bootstrap_listed {
         Role::Admin
     } else {
         Role::Member
@@ -230,7 +230,7 @@ where
         .await
         .map_err(|_| ConsoleError::Backend)?
     {
-        if existing.role() == role {
+        if existing.role() == Role::Admin || role == Role::Member {
             return Ok(());
         }
         let policy = existing.private_policy().map(|policy| {
@@ -246,7 +246,7 @@ where
             existing.clerk_subject().to_owned(),
             existing.email().to_owned(),
             existing.display_name().to_owned(),
-            role,
+            Role::Admin,
             existing.enabled(),
             policy,
         )
@@ -263,7 +263,7 @@ where
         email.to_owned(),
         display_name.to_owned(),
         role,
-        true,
+        bootstrap_listed,
         None,
     )
     .map_err(|_| ConsoleError::InvalidInput)?;

@@ -199,6 +199,48 @@ impl AccountStore for InMemoryStorage {
         Ok(())
     }
 
+    async fn set_member_role(
+        &self,
+        id: &UserId,
+        role: ocp_kernel_accounts::Role,
+    ) -> Result<(), StorageError> {
+        let mut state = self.write()?;
+        let existing = state.members.get(id).ok_or(StorageError::NotFound)?;
+        // Stored members carry no private policy; the policy store is the
+        // single source of truth merged back on read.
+        let updated = Member::new(
+            existing.id().clone(),
+            existing.clerk_subject().to_owned(),
+            existing.email().to_owned(),
+            existing.display_name().to_owned(),
+            role,
+            existing.enabled(),
+            None,
+        )
+        .map(|member| member.with_trace_enabled(existing.trace_enabled()))
+        .map_err(|_| StorageError::InvalidInput)?;
+        state.members.insert(id.clone(), updated);
+        Ok(())
+    }
+
+    async fn set_member_enabled(&self, id: &UserId, enabled: bool) -> Result<(), StorageError> {
+        let mut state = self.write()?;
+        let existing = state.members.get(id).ok_or(StorageError::NotFound)?;
+        let updated = Member::new(
+            existing.id().clone(),
+            existing.clerk_subject().to_owned(),
+            existing.email().to_owned(),
+            existing.display_name().to_owned(),
+            existing.role(),
+            enabled,
+            None,
+        )
+        .map(|member| member.with_trace_enabled(existing.trace_enabled()))
+        .map_err(|_| StorageError::InvalidInput)?;
+        state.members.insert(id.clone(), updated);
+        Ok(())
+    }
+
     async fn set_member_trace_enabled(
         &self,
         id: &UserId,

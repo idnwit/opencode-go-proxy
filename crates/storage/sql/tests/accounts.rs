@@ -454,3 +454,41 @@ async fn set_member_and_token_trace_enabled_toggles_and_preserves() {
         .await;
     assert_eq!(err_token, Err(ocp_storage_contract::StorageError::NotFound));
 }
+
+#[tokio::test]
+async fn set_member_role_and_enabled_toggle_and_preserve() {
+    let storage = util::storage().await;
+    let owner = UserId::new("alice");
+    storage
+        .upsert_member(&member("alice"))
+        .await
+        .expect("upsert member");
+
+    storage
+        .set_member_role(&owner, ocp_kernel_accounts::Role::Admin)
+        .await
+        .expect("grant admin");
+    storage
+        .set_member_enabled(&owner, false)
+        .await
+        .expect("disable member");
+
+    let stored = storage.find_member(&owner).await.unwrap().expect("member");
+    assert_eq!(stored.role(), ocp_kernel_accounts::Role::Admin);
+    assert!(!stored.enabled());
+
+    let ghost_role = storage
+        .set_member_role(&UserId::new("ghost"), ocp_kernel_accounts::Role::Admin)
+        .await;
+    assert_eq!(
+        ghost_role,
+        Err(ocp_storage_contract::StorageError::NotFound)
+    );
+    let ghost_enabled = storage
+        .set_member_enabled(&UserId::new("ghost"), true)
+        .await;
+    assert_eq!(
+        ghost_enabled,
+        Err(ocp_storage_contract::StorageError::NotFound)
+    );
+}

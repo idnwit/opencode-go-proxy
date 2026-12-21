@@ -51,7 +51,7 @@ fn htmx_delete(path: &str) -> Request<axum::body::Body> {
 
 #[tokio::test]
 async fn how_to_use_renders_guide_with_placeholder_edge() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let response = router
         .oneshot(authed("/how-to-use"))
         .await
@@ -86,7 +86,7 @@ async fn how_to_use_renders_guide_with_placeholder_edge() {
 
 #[tokio::test]
 async fn dashboard_renders_shell_structure_for_member() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let response = router.oneshot(authed("/")).await.expect("response");
     assert_eq!(response.status(), StatusCode::OK, "case=renders");
     let body = body_string(response).await;
@@ -129,7 +129,7 @@ async fn dashboard_renders_shell_structure_for_member() {
 
 #[tokio::test]
 async fn dashboard_quota_banner_reports_exhaustion_at_finite_limit() {
-    let (router, storage) = harness_with_storage(VerdictKind::Member);
+    let (router, storage) = harness_with_storage(VerdictKind::Member).await;
     storage
         .set_private_policy(
             &UserId::new("user-1"),
@@ -160,7 +160,7 @@ async fn dashboard_quota_banner_reports_exhaustion_at_finite_limit() {
 
 #[tokio::test]
 async fn tokens_page_lists_store_data() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let created = router
         .clone()
         .oneshot(authed_post("/tokens", "name=laptop"))
@@ -203,7 +203,7 @@ fn reveal_token_excerpt(reveal: &str) -> String {
 
 #[tokio::test]
 async fn token_revocation_roundtrip() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     router
         .clone()
         .oneshot(authed_post("/tokens", "name=ci-bot"))
@@ -234,7 +234,7 @@ async fn token_revocation_roundtrip() {
 
 #[tokio::test]
 async fn token_regeneration_roundtrip_opens_reveal_modal_and_refreshes_table() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     router
         .clone()
         .oneshot(authed_post("/tokens", "name=ci-bot"))
@@ -292,7 +292,7 @@ async fn token_regeneration_roundtrip_opens_reveal_modal_and_refreshes_table() {
 
 #[tokio::test]
 async fn requests_page_renders_rows_and_histogram() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let response = router.oneshot(authed("/requests")).await.expect("response");
     let body = body_string(response).await;
     let cases = [
@@ -310,7 +310,7 @@ async fn requests_page_renders_rows_and_histogram() {
 
 #[tokio::test]
 async fn admin_usage_renders_fleet_structure() {
-    let router = harness(VerdictKind::Admin);
+    let router = harness(VerdictKind::Admin).await;
     let response = router
         .clone()
         .oneshot(authed("/admin/usage"))
@@ -348,7 +348,7 @@ async fn admin_usage_renders_fleet_structure() {
 
 #[tokio::test]
 async fn admin_member_detail_renders_quota_editor() {
-    let router = harness(VerdictKind::Admin);
+    let router = harness(VerdictKind::Admin).await;
     let response = router
         .oneshot(authed("/admin/members/user-1"))
         .await
@@ -367,7 +367,7 @@ async fn admin_member_detail_renders_quota_editor() {
 
 #[tokio::test]
 async fn quota_edit_flow_updates_policy() {
-    let router = harness(VerdictKind::Admin);
+    let router = harness(VerdictKind::Admin).await;
     let response = router
         .oneshot(authed_post(
             "/admin/members/user-1/quota",
@@ -386,7 +386,7 @@ async fn quota_edit_flow_updates_policy() {
 
 #[tokio::test]
 async fn team_creation_flow() {
-    let router = harness(VerdictKind::Admin);
+    let router = harness(VerdictKind::Admin).await;
     let response = router
         .oneshot(authed_post(
             "/admin/teams",
@@ -403,7 +403,7 @@ async fn team_creation_flow() {
 
 #[tokio::test]
 async fn request_filters_carry_names_and_values() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     router
         .clone()
         .oneshot(authed_post("/tokens", "name=laptop"))
@@ -437,7 +437,7 @@ async fn request_filters_carry_names_and_values() {
 
 #[tokio::test]
 async fn admin_token_revocation_roundtrip() {
-    let router = harness(VerdictKind::Admin);
+    let router = harness(VerdictKind::Admin).await;
     // The admin's own tokens are revocable through the admin drill-down of
     // their own member id, exercising the same path cross-member revocation
     // uses.
@@ -472,7 +472,7 @@ async fn admin_token_revocation_roundtrip() {
 
 #[tokio::test]
 async fn member_cannot_reach_admin_token_revocation() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let request = Request::builder()
         .method("DELETE")
         .uri("/admin/members/user-1/tokens/ocpkey_fake")
@@ -485,7 +485,7 @@ async fn member_cannot_reach_admin_token_revocation() {
 
 #[tokio::test]
 async fn duplicate_team_name_conflicts() {
-    let router = harness(VerdictKind::Admin);
+    let router = harness(VerdictKind::Admin).await;
     let first = router
         .clone()
         .oneshot(authed_post("/admin/teams", "name=eng"))
@@ -571,14 +571,14 @@ async fn seed_team(storage: &ocp_storage_inmem::InMemoryStorage) {
 
 #[tokio::test]
 async fn full_document_starts_with_lowercase_doctype() {
-    let member = harness(VerdictKind::Member);
+    let member = harness(VerdictKind::Member).await;
     let response = member.oneshot(authed("/")).await.expect("response");
     let body = body_string(response).await;
     assert!(
         body.starts_with("<!doctype html>\n"),
         "case=full page doctype: {body}"
     );
-    let admin = harness(VerdictKind::Admin);
+    let admin = harness(VerdictKind::Admin).await;
     let response = admin
         .oneshot(authed("/admin/members"))
         .await
@@ -619,7 +619,7 @@ fn live_request(id: &str, user: &str, model: &str) -> ocp_console_usecases::Live
 
 #[tokio::test]
 async fn request_drawer_escapes_model_and_strips_hydration_markers() {
-    let (router, _storage, live) = harness_with_live(VerdictKind::Member);
+    let (router, _storage, live) = harness_with_live(VerdictKind::Member).await;
     let hostile = "</dd><script>alert(1)</script>";
     live.0
         .lock()
@@ -646,7 +646,7 @@ async fn request_drawer_escapes_model_and_strips_hydration_markers() {
 
 #[tokio::test]
 async fn team_detail_and_create_form_escape_and_strip_hydration_markers() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     seed_team(&storage).await;
     for path in ["/admin/teams/new", "/admin/teams/team-1", "/admin/teams"] {
         let response = router
@@ -694,7 +694,7 @@ async fn action_body(router: &axum::Router, request: Request<axum::body::Body>) 
 
 #[tokio::test]
 async fn admin_member_pages_and_fleet_escape_and_strip_markers() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     seed_member(
         &storage,
         "user-2",
@@ -741,7 +741,7 @@ async fn admin_member_pages_and_fleet_escape_and_strip_markers() {
 
 #[tokio::test]
 async fn admin_quota_edit_renders_bare_main_fragment() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     seed_member(&storage, "user-2", "User Two", "user2@example.com").await;
     let quota_edit = Request::builder()
         .method("POST")
@@ -764,7 +764,7 @@ async fn admin_quota_edit_renders_bare_main_fragment() {
 
 #[tokio::test]
 async fn admin_token_revoke_renders_escaped_fragment() {
-    let (router, _) = harness_with_storage(VerdictKind::Admin);
+    let (router, _) = harness_with_storage(VerdictKind::Admin).await;
     let created = router
         .clone()
         .oneshot(authed_post(
@@ -812,7 +812,7 @@ fn assert_no_hydration_artifacts(body: &str, case: &str) {
 
 #[tokio::test]
 async fn rendered_pages_and_fragments_carry_no_hydration_markers() {
-    let member = harness(VerdictKind::Member);
+    let member = harness(VerdictKind::Member).await;
     for path in ["/", "/tokens", "/requests", "/tokens/new"] {
         let response = member
             .clone()
@@ -847,7 +847,7 @@ async fn rendered_pages_and_fragments_carry_no_hydration_markers() {
         .expect("request");
     let response = member.oneshot(fragment).await.expect("response");
     assert_no_hydration_artifacts(&body_string(response).await, "hx fragment");
-    let admin = harness(VerdictKind::Admin);
+    let admin = harness(VerdictKind::Admin).await;
     for path in [
         "/admin/usage",
         "/admin/members",
@@ -863,7 +863,7 @@ async fn rendered_pages_and_fragments_carry_no_hydration_markers() {
 
 #[tokio::test]
 async fn user_data_is_escaped_in_page_text_and_attributes() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let created = router
         .clone()
         .oneshot(authed_post(
@@ -893,7 +893,7 @@ async fn user_data_is_escaped_in_page_text_and_attributes() {
 
 #[tokio::test]
 async fn token_creation_modal_uses_valueless_close_marker() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let response = router
         .oneshot(authed("/tokens/new"))
         .await
@@ -912,7 +912,7 @@ async fn token_creation_modal_uses_valueless_close_marker() {
 
 #[tokio::test]
 async fn htmx_main_navigation_swaps_outer_main_and_team_create_uses_redirect() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     let response = router
         .clone()
         .oneshot(htmx_get("/admin/teams"))
@@ -981,7 +981,7 @@ async fn htmx_main_navigation_swaps_outer_main_and_team_create_uses_redirect() {
 
 #[tokio::test]
 async fn team_create_errors_stay_inline_for_htmx_and_preserve_entered_values() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     let invalid = router
         .clone()
         .oneshot(htmx_post(
@@ -1050,7 +1050,7 @@ async fn team_create_errors_stay_inline_for_htmx_and_preserve_entered_values() {
 
 #[tokio::test]
 async fn team_detail_edits_policy_renames_uses_member_picker_and_deletes() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     let policy = QuotaPolicy::from_dimensions(BTreeMap::from([
         (Dimension::CostTotal, QuotaBound::Finite(50_000_000)),
         (Dimension::TokensTotal, QuotaBound::Finite(1_000_000)),
@@ -1254,7 +1254,7 @@ async fn team_detail_edits_policy_renames_uses_member_picker_and_deletes() {
 
 #[tokio::test]
 async fn member_quota_editor_prefills_cost_and_keeps_inline_errors_and_history() {
-    let (router, storage, live) = harness_with_live(VerdictKind::Admin);
+    let (router, storage, live) = harness_with_live(VerdictKind::Admin).await;
     let user = UserId::new("user-1");
     storage
         .set_private_policy(
@@ -1372,7 +1372,7 @@ async fn member_quota_editor_prefills_cost_and_keeps_inline_errors_and_history()
 
 #[tokio::test]
 async fn token_creation_htmx_refreshes_table_and_revoke_swaps_row() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let created = router
         .clone()
         .oneshot(htmx_post("/tokens", "name=laptop"))
@@ -1452,7 +1452,7 @@ async fn token_creation_htmx_refreshes_table_and_revoke_swaps_row() {
 
 #[tokio::test]
 async fn requests_filters_keep_canonical_url_clear_action_and_empty_copy() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let unfiltered = router
         .clone()
         .oneshot(authed("/requests"))
@@ -1515,7 +1515,7 @@ async fn requests_filters_keep_canonical_url_clear_action_and_empty_copy() {
 
 #[tokio::test]
 async fn shell_sign_out_is_post_form_and_dev_sign_in_links_to_console() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     let response = router.oneshot(authed("/")).await.expect("page");
     let body = body_string(response).await;
     assert!(
@@ -1532,6 +1532,7 @@ async fn shell_sign_out_is_post_form_and_dev_sign_in_links_to_console() {
     );
 
     let dev = harness_dev(VerdictKind::Member)
+        .await
         .oneshot(get("/sign-in"))
         .await
         .expect("sign in dev");
@@ -1549,6 +1550,7 @@ async fn shell_sign_out_is_post_form_and_dev_sign_in_links_to_console() {
     );
 
     let clerk = harness(VerdictKind::Member)
+        .await
         .oneshot(get("/sign-in"))
         .await
         .expect("sign in clerk");
@@ -1561,7 +1563,7 @@ async fn shell_sign_out_is_post_form_and_dev_sign_in_links_to_console() {
 
 #[tokio::test]
 async fn responsive_and_focus_styles_are_served_and_gate_modals_are_promoted() {
-    let router = harness(VerdictKind::Admin);
+    let router = harness(VerdictKind::Admin).await;
     let css = router
         .oneshot(get("/static/components.css"))
         .await
@@ -1574,6 +1576,7 @@ async fn responsive_and_focus_styles_are_served_and_gate_modals_are_promoted() {
     );
 
     let page = harness(VerdictKind::Admin)
+        .await
         .oneshot(authed("/admin/teams"))
         .await
         .expect("page");
@@ -1586,7 +1589,7 @@ async fn responsive_and_focus_styles_are_served_and_gate_modals_are_promoted() {
 
 #[tokio::test]
 async fn token_trace_toggle_roundtrip() {
-    let router = harness(VerdictKind::Member);
+    let router = harness(VerdictKind::Member).await;
     router
         .clone()
         .oneshot(authed_post("/tokens", "name=trace-tok"))
@@ -1639,7 +1642,7 @@ async fn token_trace_toggle_roundtrip() {
 
 #[tokio::test]
 async fn admin_member_and_token_trace_toggles() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     let user = UserId::new("user-1");
     seed_member(&storage, "user-1", "An Nguyen", "an@example.com").await;
     let token = ocp_kernel_accounts::DownstreamToken::new(
@@ -1694,7 +1697,7 @@ async fn admin_member_and_token_trace_toggles() {
 
 #[tokio::test]
 async fn admin_usage_renders_provider_comparison_panel() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     let observation = UsageObservation::new(
         ProtocolFamily::OpenAiResponses,
         Some("kimi-k3".to_owned()),
@@ -1739,7 +1742,7 @@ async fn admin_usage_renders_provider_comparison_panel() {
 
 #[tokio::test]
 async fn request_drawer_renders_traced_body_and_phase1_metrics() {
-    let (router, _storage, live) = harness_with_live(VerdictKind::Member);
+    let (router, _storage, live) = harness_with_live(VerdictKind::Member).await;
     let mut entry = live_request("req-trace-1", "user-1", "kimi-k3");
     entry.request_body = Some(r#"{"prompt":"hello-trace"}"#.to_owned());
     entry.response_body =

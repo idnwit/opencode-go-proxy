@@ -84,6 +84,18 @@ impl AccountStore for SharedStorage {
         self.inner.touch_token(id, used_at_unix).await
     }
 
+    async fn set_member_role(
+        &self,
+        id: &UserId,
+        role: ocp_kernel_accounts::Role,
+    ) -> Result<(), StorageError> {
+        self.inner.set_member_role(id, role).await
+    }
+
+    async fn set_member_enabled(&self, id: &UserId, enabled: bool) -> Result<(), StorageError> {
+        self.inner.set_member_enabled(id, enabled).await
+    }
+
     async fn set_member_trace_enabled(
         &self,
         id: &UserId,
