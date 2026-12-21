@@ -88,6 +88,7 @@ fn alias_row(alias: &StoredAlias, runtime: &RuntimeContext) -> AliasRow {
         shadowed: runtime.shadowed(alias.id()),
         pinned_sessions: runtime.pinned_for_targets(alias.targets()),
         is_draft: alias.is_draft(),
+        enabled: alias.enabled(),
         targets,
     }
 }
@@ -169,6 +170,7 @@ where
         audit,
         last_known: pool.last_known(),
         is_draft: alias.is_draft(),
+        enabled: alias.enabled(),
     })
 }
 

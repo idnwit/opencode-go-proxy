@@ -233,6 +233,54 @@ where
     persist_targets(storage, &alias, targets, audit_id, admin, now).await
 }
 
+/// Flips the enabled flag without touching targets.
+///
+/// The change rides the same compare-and-swap update path as target edits:
+/// the audit entry records the unchanged target set, and a no-op flip is a
+/// success without a version bump or audit row.
+pub(crate) async fn set_enabled<S>(
+    storage: &S,
+    admin: &UserId,
+    id: &str,
+    enabled: bool,
+    audit_id: &str,
+    now: u64,
+) -> Result<(), ConsoleError>
+where
+    S: AliasStore,
+{
+    let alias = load_alias(storage, id).await?;
+    if alias.enabled() == enabled {
+        return Ok(());
+    }
+    let next_version = alias
+        .updated_at_unix()
+        .checked_add(1)
+        .ok_or(ConsoleError::InvalidInput)?
+        .max(now);
+    let updated = alias
+        .with_enabled(enabled, next_version)
+        .map_err(|_| ConsoleError::InvalidInput)?;
+    let audit = audit_entry(
+        audit_id,
+        admin,
+        alias.id(),
+        alias.targets(),
+        updated.targets(),
+        now,
+    )?;
+    storage
+        .apply_alias_change(
+            AliasChange::Update {
+                alias: updated,
+                expected_updated_at_unix: alias.updated_at_unix(),
+            },
+            audit,
+        )
+        .await
+        .map_err(map_change_error)
+}
+
 /// Deletes one alias and audits the removal of its target set in the same
 /// transaction, comparing the version the page rendered.
 pub(crate) async fn delete_alias<S>(

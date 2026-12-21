@@ -29,12 +29,16 @@ pub(crate) async fn ensure_alias_tables_sqlite(db: &mut Db) -> Result<(), Storag
             id TEXT PRIMARY KEY NOT NULL,
             targets_json TEXT NOT NULL,
             created_at_unix INTEGER NOT NULL,
-            updated_at_unix INTEGER NOT NULL
+            updated_at_unix INTEGER NOT NULL,
+            enabled BOOLEAN NOT NULL DEFAULT 1
         )",
     )
     .exec(db)
     .await
     .map_err(|_| StorageError::Unavailable)?;
+    // Databases that already carry `model_aliases` gain the flag with every
+    // stored row enabled, matching the contract default.
+    crate::migrate::ensure_bool_column(db, "model_aliases", "enabled", true).await?;
     toasty::sql::query(
         "CREATE TABLE IF NOT EXISTS model_alias_audit (
             id TEXT PRIMARY KEY NOT NULL,
@@ -106,7 +110,8 @@ pub(crate) async fn ensure_remote_alias_tables(
             id {id_type} PRIMARY KEY NOT NULL,
             targets_json TEXT NOT NULL,
             created_at_unix BIGINT NOT NULL,
-            updated_at_unix BIGINT NOT NULL
+            updated_at_unix BIGINT NOT NULL,
+            enabled BOOLEAN NOT NULL DEFAULT TRUE
         )"
     ))
     .exec(db)
@@ -126,6 +131,48 @@ pub(crate) async fn ensure_remote_alias_tables(
     .await
     .map_err(|_| StorageError::Unavailable)?;
     ensure_audit_index(db, dialect).await?;
+    ensure_alias_enabled_column(db, dialect).await?;
+    Ok(())
+}
+
+/// Adds `enabled` to a pre-existing remote `model_aliases` table.
+///
+/// Same additive probe pattern as the other remote column migrations: an
+/// absent table means a fresh database whose `push_schema` path creates the
+/// full schema, and existing rows backfill enabled.
+#[cfg(any(feature = "postgresql", feature = "mysql"))]
+async fn ensure_alias_enabled_column(
+    db: &mut Db,
+    dialect: DatabaseDialect,
+) -> Result<(), StorageError> {
+    let probe = match dialect {
+        DatabaseDialect::Postgres => {
+            "SELECT column_name::text FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'model_aliases'"
+        }
+        DatabaseDialect::Mysql => {
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'model_aliases'"
+        }
+        DatabaseDialect::Sqlite => return Ok(()),
+    };
+    let rows = toasty::sql::query(probe)
+        .exec(db)
+        .await
+        .map_err(|_| StorageError::Unavailable)?;
+    let columns: Vec<String> = rows
+        .iter()
+        .filter_map(|row| row.as_record())
+        .filter_map(|record| record.as_slice().first())
+        .filter_map(|value| value.as_str().map(str::to_owned))
+        .collect();
+    if columns.is_empty() || columns.iter().any(|c| c == "enabled") {
+        return Ok(());
+    }
+    toasty::sql::query(
+        "ALTER TABLE model_aliases ADD COLUMN enabled BOOLEAN NOT NULL DEFAULT TRUE",
+    )
+    .exec(db)
+    .await
+    .map_err(|_| StorageError::Unavailable)?;
     Ok(())
 }
 
@@ -242,11 +289,12 @@ pub(crate) async fn ensure_mysql_alias_collation(
 
 /// Alias table specs for the existing-database preflight.
 pub(crate) fn alias_table_specs() -> Vec<TableSpec> {
-    const ALIAS_COLUMNS: [ColumnSpec; 4] = [
+    const ALIAS_COLUMNS: [ColumnSpec; 5] = [
         nn("id"),
         nn("targets_json"),
         nn("created_at_unix"),
         nn("updated_at_unix"),
+        nn("enabled"),
     ];
     const ALIAS_AUDIT_COLUMNS: [ColumnSpec; 6] = [
         nn("id"),

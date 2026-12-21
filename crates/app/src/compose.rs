@@ -119,8 +119,9 @@ pub async fn build(config: &AppConfig) -> Result<AppServices, AppError> {
     Ok(AppServices::new(edge, console_router, storage))
 }
 
-/// Seeds the in-process alias router from storage; drafts stay out because
-/// they have no servable definition.
+/// Seeds the in-process alias router from storage; drafts and disabled
+/// aliases stay out because they have no servable install
+/// (`docs/specs/core/10-model-aliases.md` Catalog).
 async fn seed_alias_runtime(
     aliases: &SharedAliases,
     storage: &SharedStorage,
@@ -132,6 +133,7 @@ async fn seed_alias_runtime(
     aliases.replace_definitions(
         stored
             .iter()
+            .filter(|alias| alias.enabled())
             .filter_map(|alias| alias.definition().ok())
             .collect(),
     );

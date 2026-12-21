@@ -7,10 +7,9 @@ use crate::components::StatCard;
 use crate::fmt;
 use crate::url_encode;
 
-use super::AliasDetailState;
-use super::pinned_text;
 use super::target_form::add_target_panel;
 use super::targets::targets_table;
+use super::{AliasDetailState, enabled_pill, enabled_toggle, pinned_text};
 
 fn audit_panel(view: &AdminAliasView) -> View {
     if view.audit.is_empty() {
@@ -91,14 +90,26 @@ fn detail_header(view: &AdminAliasView) -> View {
         )
     };
     let delete_aria = format!("Delete alias {}", view.id);
+    let enabled = enabled_pill(view.enabled);
+    let toggle = enabled_toggle(&view.id, view.enabled);
     view! {
         header(class="fe-pagehead") {
             div {
-                a(class="fe-link", href="/admin/aliases") { "← Aliases" }
+                div(class="fe-pagehead__crumb") {
+                    a(
+                        class="fe-link",
+                        href="/admin/aliases",
+                        "hx-get"="/admin/aliases",
+                        "hx-target"="main",
+                        "hx-push-url"="true"
+                    ) { "← Aliases" }
+                }
                 h1(class="fe-pagehead__title fe-mono") { (id) }
                 p(class="fe-help", style="margin:0") { (meta) }
+                div(style="margin-top:4px") { (enabled) }
             }
             div(class="fe-btn-group") {
+                (toggle)
                 button(
                     class="fe-btn fe-btn--danger",
                     r#type="button",

@@ -120,6 +120,8 @@ body.fe-root { margin: 0; }
 .fe-switch input:checked::after { transform: translateX(12px); background: var(--on-accent); }
 .fe-switch input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .fe-switch input:disabled { opacity: .45; cursor: not-allowed; }
+.fe-switch--ok input:checked { background: var(--ok); border-color: var(--ok); }
+.fe-switch-form { display: inline-flex; align-items: center; }
 .fe-check { appearance: none; margin: 0; width: 14px; height: 14px; border: 1px solid var(--line-control); border-radius: var(--radius-sm); background: var(--bg); position: relative; cursor: pointer; vertical-align: -2px; }
 .fe-check:checked { background: var(--accent); border-color: var(--accent); }
 .fe-check:checked::after { content: ""; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid var(--on-accent); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }

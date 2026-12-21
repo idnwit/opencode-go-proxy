@@ -66,7 +66,7 @@ fn id_field(id: String, focus_attrs: Attributes) -> View {
 
 fn footer(cancel_attrs: Attributes, submit_label: &'static str) -> View {
     view! {
-        div(class="fe-dialog__foot") {
+        div(class="fe-dialog__foot", style="margin:0 calc(var(--space-4) * -1) calc(var(--space-4) * -1)") {
             button(class="fe-btn fe-btn--ghost", r#type="button", ..cancel_attrs) { "Cancel" }
             button(class="fe-btn fe-btn--primary", r#type="submit") { (submit_label) }
         }

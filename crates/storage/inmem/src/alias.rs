@@ -45,7 +45,8 @@ impl AliasStore for InMemoryStorage {
                     alias.targets().to_vec(),
                     alias.created_at_unix(),
                     alias.updated_at_unix(),
-                )?;
+                )?
+                .with_enabled(alias.enabled(), alias.updated_at_unix())?;
                 state.aliases.insert(stored.id().to_owned(), stored);
             }
             AliasChange::Update {
@@ -62,7 +63,8 @@ impl AliasStore for InMemoryStorage {
                     alias.targets().to_vec(),
                     current.created_at_unix(),
                     alias.updated_at_unix(),
-                )?;
+                )?
+                .with_enabled(alias.enabled(), alias.updated_at_unix())?;
                 state.aliases.insert(stored.id().to_owned(), stored);
             }
             AliasChange::Delete {

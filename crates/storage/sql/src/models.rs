@@ -218,6 +218,7 @@ pub(crate) struct AliasRow {
     pub(crate) targets_json: String,
     pub(crate) created_at_unix: u64,
     pub(crate) updated_at_unix: u64,
+    pub(crate) enabled: bool,
 }
 
 #[derive(Model)]

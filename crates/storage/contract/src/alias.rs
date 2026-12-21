@@ -152,11 +152,14 @@ impl AliasDefinition {
 /// One persisted alias row: the definition plus its timestamps.
 ///
 /// Targets may be empty while the console is still editing a freshly created
-/// alias; [`Self::definition`] is the servable projection.
+/// alias; [`Self::definition`] is the servable projection. `enabled` defaults
+/// to true; a disabled alias stays stored but never syncs to the proxy
+/// (`docs/specs/core/10-model-aliases.md` Catalog).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StoredAlias {
     id: String,
     targets: Vec<AliasTarget>,
+    enabled: bool,
     created_at_unix: u64,
     updated_at_unix: u64,
 }
@@ -181,6 +184,7 @@ impl StoredAlias {
         Ok(Self {
             id,
             targets,
+            enabled: true,
             created_at_unix,
             updated_at_unix,
         })
@@ -194,6 +198,11 @@ impl StoredAlias {
     /// Returns the configured targets in deterministic order.
     pub fn targets(&self) -> &[AliasTarget] {
         &self.targets
+    }
+
+    /// Returns whether the alias is enabled; disabled aliases never sync.
+    pub fn enabled(&self) -> bool {
+        self.enabled
     }
 
     /// Returns creation time in unix seconds.
@@ -217,17 +226,32 @@ impl StoredAlias {
     }
 
     /// Returns a copy with replaced targets and the supplied mutation instant.
+    /// The enabled flag carries over unchanged.
     pub fn with_targets(
         &self,
         targets: Vec<AliasTarget>,
         updated_at_unix: u64,
     ) -> Result<Self, StorageError> {
-        Self::new(
+        let mut alias = Self::new(
             self.id.clone(),
             targets,
             self.created_at_unix,
             updated_at_unix,
-        )
+        )?;
+        alias.enabled = self.enabled;
+        Ok(alias)
+    }
+
+    /// Returns a copy with the replaced enabled flag and mutation instant.
+    pub fn with_enabled(&self, enabled: bool, updated_at_unix: u64) -> Result<Self, StorageError> {
+        let mut alias = Self::new(
+            self.id.clone(),
+            self.targets.clone(),
+            self.created_at_unix,
+            updated_at_unix,
+        )?;
+        alias.enabled = enabled;
+        Ok(alias)
     }
 }
 
@@ -466,6 +490,22 @@ mod tests {
             .expect("valid targets");
         assert_eq!(filled.updated_at_unix(), 20);
         assert_eq!(filled.definition().expect("servable").targets().len(), 2);
+    }
+
+    #[test]
+    fn enabled_defaults_true_and_survives_target_edits() {
+        let alias = StoredAlias::new("a", vec![target("p", "m", 1)], 10, 10).expect("alias");
+        assert!(alias.enabled(), "case=default-enabled");
+        let disabled = alias.with_enabled(false, 20).expect("disable");
+        assert!(!disabled.enabled(), "case=disabled");
+        assert_eq!(disabled.created_at_unix(), 10, "case=created-preserved");
+        assert_eq!(disabled.updated_at_unix(), 20, "case=version-advanced");
+        assert_eq!(disabled.targets(), alias.targets(), "case=targets-kept");
+        let retargeted = disabled
+            .with_targets(vec![target("q", "n", 2)], 30)
+            .expect("retarget");
+        assert!(!retargeted.enabled(), "case=flag-survives-target-edit");
+        assert!(alias.enabled(), "case=original-unchanged");
     }
 
     #[test]

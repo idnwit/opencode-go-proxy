@@ -215,8 +215,9 @@ where
 ///
 /// Drafts (no targets) are console editing state, never servable, so they do
 /// not cross the channel: `docs/specs/core/10-model-aliases.md` requires 1..N
-/// targets. Corrupt stored definitions also stay out rather than poisoning the
-/// proxy's routing table.
+/// targets. Disabled aliases stay out for the same reason — only enabled
+/// definitions install into the proxy table. Corrupt stored definitions also
+/// stay out rather than poisoning the proxy's routing table.
 async fn authoritative_aliases<S>(storage: &S) -> Result<Vec<AliasWire>, AccountError>
 where
     S: AliasStore,
@@ -224,6 +225,7 @@ where
     let stored = storage.list_aliases().await?;
     Ok(stored
         .iter()
+        .filter(|alias| alias.enabled())
         .filter_map(|alias| match alias.definition() {
             Ok(definition) => Some(AliasWire::new(
                 definition.id(),

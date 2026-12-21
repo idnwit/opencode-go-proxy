@@ -8,7 +8,7 @@ use ocp_upstream_contract::UpstreamClient;
 
 use crate::aliases::{
     AdminAliasView, AdminAliasesView, add_target, alias_detail, aliases_view, create_alias,
-    delete_alias, remove_target, set_target_weight, shadowed_ids,
+    delete_alias, remove_target, set_enabled, set_target_weight, shadowed_ids,
 };
 use crate::{ConsoleError, ConsoleIdentity};
 
@@ -45,6 +45,7 @@ where
         };
         let definitions = aliases
             .iter()
+            .filter(|alias| alias.enabled())
             .filter_map(|alias| alias.definition().ok())
             .collect();
         self.pool.sync_aliases(definitions);
@@ -193,6 +194,28 @@ where
             id,
             provider,
             model,
+            &self.alias_audit_id(),
+            self.now_unix(),
+        )
+        .await;
+        self.after_alias_change(result).await
+    }
+
+    /// Enables or disables one alias; admin only. A disabled alias stays
+    /// stored but leaves the sync payload, so the proxy drops it within one
+    /// sync interval.
+    pub async fn set_alias_enabled(
+        &self,
+        identity: &ConsoleIdentity,
+        id: &str,
+        enabled: bool,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        let result = set_enabled(
+            self.storage(),
+            identity.user_id(),
+            id,
+            enabled,
             &self.alias_audit_id(),
             self.now_unix(),
         )

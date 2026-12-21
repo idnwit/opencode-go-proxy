@@ -199,7 +199,10 @@ fn harness_mode_storage_with_runtime(
     let randomness: RandomnessSource = Box::new(move || {
         let mut guard = counter.lock().expect("test lock");
         *guard = guard.wrapping_add(1);
-        let mut state = u64::from(*guard) | 1;
+        // Spread consecutive counters across the seed space: `counter | 1`
+        // mapped every even/odd pair onto one seed, so back-to-back mutations
+        // could mint identical ids and collide as audit primary keys.
+        let mut state = u64::from(*guard).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         std::array::from_fn(|_| {
             state ^= state << 13;
             state ^= state >> 7;
@@ -401,7 +404,10 @@ pub(crate) async fn harness_pool(
     let randomness: RandomnessSource = Box::new(move || {
         let mut guard = counter.lock().expect("test lock");
         *guard = guard.wrapping_add(1);
-        let mut state = u64::from(*guard) | 1;
+        // Spread consecutive counters across the seed space: `counter | 1`
+        // mapped every even/odd pair onto one seed, so back-to-back mutations
+        // could mint identical ids and collide as audit primary keys.
+        let mut state = u64::from(*guard).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         std::array::from_fn(|_| {
             state ^= state << 13;
             state ^= state >> 7;

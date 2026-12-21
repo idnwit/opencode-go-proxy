@@ -64,6 +64,7 @@ fn decode_targets(raw: &str) -> Result<Vec<AliasTarget>, StorageError> {
 fn alias_from_row(row: AliasRow) -> Result<StoredAlias, StorageError> {
     let targets = decode_targets(&row.targets_json)?;
     StoredAlias::new(row.id, targets, row.created_at_unix, row.updated_at_unix)
+        .and_then(|alias| alias.with_enabled(row.enabled, row.updated_at_unix))
         .map_err(|_| StorageError::Unavailable)
 }
 
@@ -107,6 +108,7 @@ async fn insert_alias(tx: &mut Transaction<'_>, alias: &StoredAlias) -> Result<(
         .targets_json(encode_targets(alias.targets()))
         .created_at_unix(alias.created_at_unix())
         .updated_at_unix(alias.updated_at_unix())
+        .enabled(alias.enabled())
         .exec(&mut *tx)
         .await
         .map_err(map_error)?;
@@ -139,18 +141,20 @@ async fn cas_update(
     alias: &StoredAlias,
     expected_updated_at_unix: u64,
 ) -> Result<(), StorageError> {
-    let (p1, p2, p3, p4) = (
+    let (p1, p2, p3, p4, p5) = (
         placeholder(dialect, 1),
         placeholder(dialect, 2),
         placeholder(dialect, 3),
         placeholder(dialect, 4),
+        placeholder(dialect, 5),
     );
     let sql = format!(
-        "UPDATE model_aliases SET targets_json = {p1}, updated_at_unix = {p2} WHERE id = {p3} AND updated_at_unix = {p4}"
+        "UPDATE model_aliases SET targets_json = {p1}, updated_at_unix = {p2}, enabled = {p3} WHERE id = {p4} AND updated_at_unix = {p5}"
     );
     let affected = statement(sql)
         .bind(encode_targets(alias.targets()))
         .bind(alias.updated_at_unix())
+        .bind(alias.enabled())
         .bind(alias.id())
         .bind(expected_updated_at_unix)
         .exec(&mut *tx)
@@ -232,7 +236,8 @@ impl AliasStore for SqlStorage {
                     alias.targets().to_vec(),
                     current.created_at_unix(),
                     alias.updated_at_unix(),
-                )?;
+                )?
+                .with_enabled(alias.enabled(), alias.updated_at_unix())?;
                 cas_update(&mut tx, self.dialect(), &alias, *expected_updated_at_unix).await?;
             }
             AliasChange::Delete {
