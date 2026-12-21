@@ -17,6 +17,8 @@ use ocp_kernel_accounts::Role;
 use sycamore::prelude::*;
 
 use crate::ops::ConsoleOperations;
+use crate::routes_aliases::alias_routes;
+use crate::routes_static::static_routes;
 use crate::shell::{MainColumn, Nav};
 use crate::ssr;
 use crate::{
@@ -506,11 +508,7 @@ fn member_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
         .route("/admin/usage", get(handlers::admin_usage::<B>))
         .route("/sign-in", get(handlers::sign_in_page::<B>))
         .route("/logout", post(handlers::logout::<B>))
-        .route("/static/tokens.css", get(static_tokens_css))
-        .route("/static/components.css", get(static_components_css))
-        .route("/static/uplot.min.css", get(static_uplot_css))
-        .route("/static/htmx.min.js", get(static_htmx_js))
-        .route("/static/uplot.min.js", get(static_uplot_js))
+        .merge(static_routes())
 }
 
 fn admin_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
@@ -613,39 +611,5 @@ fn admin_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
             handlers_pool_key::POOL_KEY_METER_REFRESH_ROUTE,
             post(handlers_pool_key::pool_key_meter_refresh::<B>),
         )
-}
-
-async fn static_tokens_css() -> impl IntoResponse {
-    (
-        [(axum::http::header::CONTENT_TYPE, "text/css")],
-        include_str!("../static/tokens.css"),
-    )
-}
-
-async fn static_components_css() -> impl IntoResponse {
-    (
-        [(axum::http::header::CONTENT_TYPE, "text/css")],
-        include_str!("../static/components.css"),
-    )
-}
-
-async fn static_uplot_css() -> impl IntoResponse {
-    (
-        [(axum::http::header::CONTENT_TYPE, "text/css")],
-        include_str!("../static/uplot.min.css"),
-    )
-}
-
-async fn static_htmx_js() -> impl IntoResponse {
-    (
-        [(axum::http::header::CONTENT_TYPE, "application/javascript")],
-        include_str!("../static/htmx.min.js"),
-    )
-}
-
-async fn static_uplot_js() -> impl IntoResponse {
-    (
-        [(axum::http::header::CONTENT_TYPE, "application/javascript")],
-        include_str!("../static/uplot.min.js"),
-    )
+        .merge(alias_routes())
 }

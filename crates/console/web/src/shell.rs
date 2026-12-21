@@ -151,6 +151,7 @@ pub(crate) enum Nav {
     AdminMembers,
     AdminTeams,
     AdminPool,
+    AdminAliases,
 }
 
 #[component(inline_props)]
@@ -184,6 +185,7 @@ pub(crate) fn Sidebar(props: SidebarProps) -> View {
                 NavItem(active=active == Nav::AdminMembers, href="/admin/members", label="Members")
                 NavItem(active=active == Nav::AdminTeams, href="/admin/teams", label="Teams")
                 NavItem(active=active == Nav::AdminPool, href="/admin/pool", label="Pool")
+                NavItem(active=active == Nav::AdminAliases, href="/admin/aliases", label="Aliases")
             }
         }
     } else {

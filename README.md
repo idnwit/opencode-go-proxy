@@ -35,12 +35,12 @@ docker run -d --name ocp-proxy --network host \
   ghcr.io/idnwit/ocp-proxy:latest
 ```
 
-Create a downstream token on `http://127.0.0.1:8081/tokens`, then point your agent at `http://127.0.0.1:8080`:
+Create a downstream token on `http://127.0.0.1:8081/tokens`. An admin must also create at least one model alias under `/admin/aliases`; aliases are the only client-facing inference models and form the operator-controlled support list. Existing bare model names can be preserved with same-name aliases; provider-prefixed names cannot become aliases because `/` is invalid there, so those clients need alias-legal replacement names. Then point your agent at `http://127.0.0.1:8080` using one of those alias ids:
 
 ```sh
 ANTHROPIC_BASE_URL=http://127.0.0.1:8080/anthropic \
 ANTHROPIC_AUTH_TOKEN=ocp_your-downstream-token \
-claude -p "hello"
+claude --model <alias> -p "hello"
 ```
 
 Prebuilt binaries (`opencode-go-{proxy,console}-v*-x86_64-unknown-linux-musl.tar.gz`) are on the [releases page](https://github.com/idnwit/opencode-go-proxy/releases).
@@ -88,7 +88,7 @@ The `local-openai` provider targets an unauthenticated ninfer-rs/OpenAI-compatib
 {"base_url":"http://10.10.0.116:8009"}
 ```
 
-When `base_url` is omitted the proxy uses `OCP_LOCAL_OPENAI_BASE_URL`. Models are namespaced as `local-openai/<catalog-id>`; Chat Completions is native, while Anthropic Messages and OpenAI Responses are translated inside the provider adapter.
+When `base_url` is omitted the proxy uses `OCP_LOCAL_OPENAI_BASE_URL`. Provider catalog ids stay internal; expose the desired catalog id by creating an alias whose target provider is `local-openai`. Chat Completions is native, while Anthropic Messages and OpenAI Responses are translated inside the provider adapter. Slash-bearing upstream ids are valid targets because clients never write provider-prefix routing syntax.
 
 ## Development
 

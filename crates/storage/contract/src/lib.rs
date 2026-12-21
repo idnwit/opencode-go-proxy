@@ -9,11 +9,16 @@ use ocp_kernel_metering::UsageRecord;
 use ocp_kernel_quota::QuotaPolicy;
 use ocp_pipeline_core::ProtocolFamily;
 
+mod alias;
 mod keypool;
 mod ops;
 mod time;
 mod timeseries;
 
+pub use alias::{
+    AliasAuditEntry, AliasChange, AliasDefinition, AliasStore, AliasTarget, MAX_ALIAS_TARGETS,
+    StoredAlias,
+};
 pub use keypool::{KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
 pub use ops::{OpsCheckpoint, OpsCheckpointStore};
 pub use time::utc_day_key;

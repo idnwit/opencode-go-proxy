@@ -7,11 +7,10 @@
 //! general column/table machinery; remote dialects currently migrate only
 //! single additive tables whose absence marks the pre-upgrade state.
 
+#[cfg(feature = "sqlite")]
 use ocp_storage_contract::StorageError;
+#[cfg(feature = "sqlite")]
 use toasty::Db;
-
-#[cfg(any(feature = "postgresql", feature = "mysql"))]
-use crate::uri::DatabaseDialect;
 
 #[cfg(feature = "sqlite")]
 pub(crate) async fn migrate_existing_schema(db: &mut Db) -> Result<(), StorageError> {
@@ -29,8 +28,9 @@ pub(crate) async fn migrate_existing_schema(db: &mut Db) -> Result<(), StorageEr
     ensure_bool_column(db, "members", "trace_enabled", false).await?;
     ensure_bool_column(db, "tokens", "trace_enabled", false).await?;
     ensure_rollup_tables(db).await?;
-    ensure_timeseries_tables(db).await?;
+    crate::timeseries_migrate::ensure_timeseries_tables(db).await?;
     ensure_ops_checkpoint_table_sqlite(db).await?;
+    crate::alias_migrate::ensure_alias_tables_sqlite(db).await?;
     Ok(())
 }
 
@@ -129,7 +129,7 @@ async fn ensure_rollup_tables(db: &mut Db) -> Result<(), StorageError> {
 /// Adds one missing text-flavored column to a pre-existing table.
 ///
 /// `provider` is not nullable and backfills the default provider id so
-/// pre-upgrade keys route exactly as before; `config_json` is nullable and
+/// pre-upgrade keys keep their original provider attribution; `config_json` is nullable and
 /// needs no default. No-op when the table itself does not exist yet — fresh
 /// databases receive the full schema from `push_schema`.
 #[cfg(feature = "sqlite")]
@@ -163,72 +163,6 @@ async fn ensure_text_column(
     toasty::sql::query(format!(
         "ALTER TABLE \"{table}\" ADD COLUMN \"{column}\" {column_type}{constraint}"
     ))
-    .exec(db)
-    .await
-    .map_err(|_| StorageError::Unavailable)?;
-    Ok(())
-}
-
-#[cfg(feature = "sqlite")]
-async fn ensure_timeseries_tables(db: &mut Db) -> Result<(), StorageError> {
-    let rows = toasty::sql::query("PRAGMA table_info(\"usage_records\")")
-        .exec(db)
-        .await
-        .map_err(|_| StorageError::Unavailable)?;
-    if rows.is_empty() {
-        return Ok(());
-    }
-    toasty::sql::query(
-        "CREATE TABLE IF NOT EXISTS ts_series (
-            series_id TEXT PRIMARY KEY NOT NULL,
-            metric TEXT NOT NULL,
-            canonical_key TEXT NOT NULL,
-            labels_encoded TEXT NOT NULL
-        )",
-    )
-    .exec(db)
-    .await
-    .map_err(|_| StorageError::Unavailable)?;
-    toasty::sql::query(
-        "CREATE INDEX IF NOT EXISTS index_ts_series_by_metric ON ts_series (metric)",
-    )
-    .exec(db)
-    .await
-    .map_err(|_| StorageError::Unavailable)?;
-    toasty::sql::query(
-        "CREATE TABLE IF NOT EXISTS ts_samples (
-            resolution TEXT NOT NULL,
-            bucket_ts INTEGER NOT NULL,
-            series_id TEXT NOT NULL,
-            kind TEXT NOT NULL,
-            count INTEGER NOT NULL,
-            counter_value INTEGER NOT NULL,
-            payload TEXT NOT NULL,
-            PRIMARY KEY (resolution, bucket_ts, series_id)
-        )",
-    )
-    .exec(db)
-    .await
-    .map_err(|_| StorageError::Unavailable)?;
-    toasty::sql::query(
-        "CREATE INDEX IF NOT EXISTS index_ts_samples_by_series_id ON ts_samples (series_id)",
-    )
-    .exec(db)
-    .await
-    .map_err(|_| StorageError::Unavailable)?;
-    toasty::sql::query(
-        "CREATE TABLE IF NOT EXISTS ts_batches (
-            batch_id TEXT PRIMARY KEY NOT NULL,
-            ingested_at_unix_s INTEGER NOT NULL,
-            point_count INTEGER NOT NULL
-        )",
-    )
-    .exec(db)
-    .await
-    .map_err(|_| StorageError::Unavailable)?;
-    toasty::sql::query(
-        "CREATE INDEX IF NOT EXISTS index_ts_batches_by_ingested_at_unix_s ON ts_batches (ingested_at_unix_s)",
-    )
     .exec(db)
     .await
     .map_err(|_| StorageError::Unavailable)?;
@@ -427,123 +361,5 @@ async fn ensure_ops_checkpoint_table_sqlite(db: &mut Db) -> Result<(), StorageEr
     .exec(db)
     .await
     .map_err(|_| StorageError::Unavailable)?;
-    Ok(())
-}
-
-/// Creates the ops-checkpoint table on a pre-existing remote database.
-///
-/// Remote dialects have no general column-migration machinery here — the
-/// sqlite path owns that — but a single additive table is portable DDL:
-/// absence is the only pre-upgrade state, and `IF NOT EXISTS` keeps boot
-/// idempotent. MySQL primary keys cannot be `TEXT`, so the key column is
-/// bounded `VARCHAR(191)` there, matching the model annotation. A fresh
-/// database must reach `push_schema` through the `Fresh` preflight path,
-/// which the presence of any table would suppress, so the migration only
-/// runs when the original `usage_records` table already exists.
-#[cfg(any(feature = "postgresql", feature = "mysql"))]
-pub(crate) async fn ensure_remote_ops_checkpoint_table(
-    db: &mut Db,
-    dialect: DatabaseDialect,
-) -> Result<(), StorageError> {
-    let probe = match dialect {
-        DatabaseDialect::Postgres => {
-            "SELECT COUNT(*)::bigint FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'usage_records'"
-        }
-        DatabaseDialect::Mysql => {
-            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'usage_records'"
-        }
-        DatabaseDialect::Sqlite => return Ok(()),
-    };
-    let rows = toasty::sql::query(probe)
-        .exec(db)
-        .await
-        .map_err(|_| StorageError::Unavailable)?;
-    let existing = rows
-        .first()
-        .and_then(|row| row.as_record())
-        .and_then(|record| record.as_slice().first())
-        .is_some_and(|value| match value {
-            toasty::stmt::Value::I64(count) => *count > 0,
-            toasty::stmt::Value::U64(count) => *count > 0,
-            _ => false,
-        });
-    if !existing {
-        return Ok(());
-    }
-    let ddl = match dialect {
-        DatabaseDialect::Postgres => {
-            "CREATE TABLE IF NOT EXISTS ops_checkpoints (
-                key_id TEXT PRIMARY KEY NOT NULL,
-                boot_id TEXT NOT NULL,
-                payload TEXT NOT NULL
-            )"
-        }
-        DatabaseDialect::Mysql => {
-            "CREATE TABLE IF NOT EXISTS ops_checkpoints (
-                key_id VARCHAR(191) PRIMARY KEY NOT NULL,
-                boot_id TEXT NOT NULL,
-                payload TEXT NOT NULL
-            )"
-        }
-        DatabaseDialect::Sqlite => unreachable!("sqlite returned above"),
-    };
-    toasty::sql::query(ddl)
-        .exec(db)
-        .await
-        .map_err(|_| StorageError::Unavailable)?;
-    Ok(())
-}
-
-/// Adds the multi-provider columns to a pre-existing remote `upstream_keys`
-/// table (`docs/specs/core/08-provider-routing.md`): `provider` backfills the
-/// default provider id so pre-upgrade keys route exactly as before, and
-/// `config_json` is nullable. Idempotent probes keep the operation additive
-/// and re-runnable, matching the migration design of this module.
-#[cfg(any(feature = "postgresql", feature = "mysql"))]
-pub(crate) async fn ensure_remote_upstream_key_columns(
-    db: &mut Db,
-    dialect: DatabaseDialect,
-) -> Result<(), StorageError> {
-    if dialect == DatabaseDialect::Sqlite {
-        return Ok(());
-    }
-    let probe = match dialect {
-        DatabaseDialect::Postgres => {
-            "SELECT column_name::text FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'upstream_keys'"
-        }
-        DatabaseDialect::Mysql => {
-            "SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'upstream_keys'"
-        }
-        DatabaseDialect::Sqlite => unreachable!(),
-    };
-    let rows = toasty::sql::query(probe)
-        .exec(db)
-        .await
-        .map_err(|_| StorageError::Unavailable)?;
-    let columns: Vec<String> = rows
-        .iter()
-        .filter_map(|row| row.as_record())
-        .filter_map(|record| record.as_slice().first())
-        .filter_map(|value| value.as_str().map(str::to_owned))
-        .collect();
-    if columns.is_empty() {
-        // The table itself does not exist yet: fresh databases receive the
-        // full schema from `push_schema`.
-        return Ok(());
-    }
-    if !columns.iter().any(|c| c == "provider") {
-        toasty::sql::query(
-            "ALTER TABLE upstream_keys ADD COLUMN provider varchar(64) NOT NULL DEFAULT 'opencode-go'",
-        )
-        .exec(db)
-        .await
-        .map_err(|_| StorageError::Unavailable)?;
-    }
-    if !columns.iter().any(|c| c == "config_json") {
-        toasty::sql::query("ALTER TABLE upstream_keys ADD COLUMN config_json text")
-            .exec(db)
-            .await
-            .map_err(|_| StorageError::Unavailable)?;
-    }
     Ok(())
 }

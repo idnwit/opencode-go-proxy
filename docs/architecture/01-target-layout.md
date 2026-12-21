@@ -24,7 +24,7 @@ workspace
 │  ├─ forward/         inference forwarding lifecycle
 │  └─ http/            HTTP transport adapter
 ├─ crates/storage/      persistence boundary
-│  ├─ contract/        account, usage, quota, upstream-key ports
+│  ├─ contract/        account, usage, quota, upstream-key, alias ports
 │  ├─ inmem/           in-memory adapter, single-process dev/test
 │  └─ sqlite/          durable SQLite adapter for the console service
 ├─ crates/upstream/     provider boundary
@@ -53,7 +53,7 @@ workspace
 | `pipeline` | independent kit | turns transport frames into forwarding, rewrite, and usage actions without I/O |
 | `kernel` | independent kit | decides key selection, usage meaning, quota, and membership without I/O |
 | `edge` | feature | accepts downstream inference requests and forwards them upstream |
-| `storage` | adapter subsystem | persists accounts, usage, quota, and upstream-key records behind ports |
+| `storage` | adapter subsystem | persists accounts, usage, quota, upstream-key, and model-alias records behind ports |
 | `upstream` | adapter subsystem | reaches opencode-go while hiding provider transport and credentials |
 | `console` | feature | serves member and admin htmx pages, including `/admin/*` |
 | `internal-api` | independent kit | wire types for the `/proxy/*` service API between proxy and console service |

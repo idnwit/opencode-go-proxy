@@ -11,8 +11,8 @@ use axum::routing::{Router, post};
 use axum::{Json, body::Bytes};
 use ocp_app::{ProxyBinConfig, build_proxy};
 use ocp_internal_api::{
-    AuthoritativeKeyWire, KeyMaterial, PoolSyncRequest, PoolSyncResponse, QuotaVerdict,
-    ValidateResponse,
+    AliasTargetWire, AliasWire, AuthoritativeKeyWire, KeyMaterial, PoolSyncRequest,
+    PoolSyncResponse, QuotaVerdict, ValidateResponse,
 };
 
 mod e2e {
@@ -35,6 +35,7 @@ struct FakeAccount {
     report_records: Arc<Mutex<Vec<serde_json::Value>>>,
     authoritative: Arc<Mutex<Vec<AuthoritativeKeyWire>>>,
     sync_failures: Arc<Mutex<bool>>,
+    validate_failures: Arc<Mutex<bool>>,
 }
 
 impl FakeAccount {
@@ -51,6 +52,7 @@ impl FakeAccount {
                 None,
             )])),
             sync_failures: Arc::new(Mutex::new(false)),
+            validate_failures: Arc::new(Mutex::new(false)),
         }
     }
 
@@ -62,6 +64,12 @@ impl FakeAccount {
     /// Makes every subsequent sync round fail 500.
     fn fail_sync(&self, fail: bool) {
         *self.sync_failures.lock().expect("failures") = fail;
+    }
+
+    /// Makes every subsequent validation round fail 500 while pool sync keeps
+    /// serving the last-known authoritative state.
+    fn fail_validate(&self, fail: bool) {
+        *self.validate_failures.lock().expect("validate failures") = fail;
     }
 
     async fn spawn(self) -> String {
@@ -95,6 +103,9 @@ async fn validate(
 ) -> impl IntoResponse {
     if !authorized(&headers) {
         return axum::http::StatusCode::UNAUTHORIZED.into_response();
+    }
+    if *state.validate_failures.lock().expect("validate failures") {
+        return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     *state.validate_posts.lock().expect("posts") += 1;
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
@@ -144,7 +155,17 @@ async fn sync(
         return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     let keys = state.authoritative.lock().expect("authoritative").clone();
-    Json(PoolSyncResponse::new(keys)).into_response()
+    Json(PoolSyncResponse::new(keys).with_aliases(test_aliases())).into_response()
+}
+
+/// The operator-configured public alias the fake account authoritatively
+/// distributes. Its target is catalog-backed (`muse-large`) so availability
+/// remains positive after the provider catalog poll becomes known.
+fn test_aliases() -> Vec<AliasWire> {
+    vec![AliasWire::new(
+        "gpt-test",
+        vec![AliasTargetWire::new("opencode-go", "muse-large", 100)],
+    )]
 }
 
 /// Boots the proxy composition against the given fake upstream and console
@@ -176,8 +197,10 @@ const TEST_TOKEN: &str = "ocp_remotevalidatetoken00000000001";
 /// Fires one chat-completions request per poll round until the pool
 /// converges and upstream serves, returning the successful stream body.
 ///
-/// Before the first successful sync the runtime pool is empty and inference
-/// rejects 503 (spec rule 0); convergence takes at most one interval.
+/// Before the first successful sync the alias table is empty, so strict
+/// admission rejects 400 ValidationError; once an alias exists but its pool is
+/// still empty, inference fails closed with 503. Convergence takes at most
+/// one interval.
 async fn inference_until_served(edge: &str, token: &str, client: &reqwest::Client) -> String {
     for _ in 0..30 {
         let response = client
@@ -282,14 +305,24 @@ async fn remote_mode_validates_serves_syncs_and_reports() {
 }
 
 #[tokio::test]
-async fn remote_mode_rejects_when_console_service_unreachable() {
-    // Validation fails closed: boot against a dead console service and every
+async fn remote_mode_rejects_when_console_validation_fails() {
+    // Validation fails closed after the alias table has synced: every
     // inference request rejects 503 ConsoleServiceUnreachableError.
-    let edge = boot_remote("http://127.0.0.1:1", "http://127.0.0.1:1").await;
+    let fake_upstream = MockUpstream::spawn_on(
+        "127.0.0.1:0",
+        vec![(UPSTREAM_SECRET.to_owned(), Behavior::Valid)],
+    )
+    .await;
+    let account = FakeAccount::new();
+    let account_url = account.clone().spawn().await;
+    let edge = boot_remote(fake_upstream.url(), account_url.as_str()).await;
+    let client = reqwest::Client::new();
+    inference_until_served(&edge, TEST_TOKEN, &client).await;
 
-    let response = reqwest::Client::new()
+    account.fail_validate(true);
+    let response = client
         .post(format!("{edge}/openai/v1/chat/completions"))
-        .header("authorization", "Bearer ocp_remotevalidatetoken00000000001")
+        .header("authorization", format!("Bearer {TEST_TOKEN}"))
         .header("content-type", "application/json")
         .body(r#"{"model":"gpt-test","stream":true,"messages":[]}"#)
         .send()
@@ -300,6 +333,18 @@ async fn remote_mode_rejects_when_console_service_unreachable() {
     assert!(
         body.contains("ConsoleServiceUnreachableError"),
         "case=envelope-type got={body}"
+    );
+
+    let catalog = client
+        .get(format!("{edge}/openai/v1/models"))
+        .header("authorization", format!("Bearer {TEST_TOKEN}"))
+        .send()
+        .await
+        .expect("catalog response");
+    assert_eq!(
+        catalog.status(),
+        503,
+        "case=catalog validation also fails closed"
     );
 }
 

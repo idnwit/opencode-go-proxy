@@ -15,7 +15,7 @@ Base URL: operator-configured local HTTP(S) origin, for example `http://HOST:800
 | Model catalog | `GET /v1/models` |
 | Server health | `GET /health` |
 
-1. Downstream `/openai/v1/chat/completions` maps to upstream `/v1/chat/completions`; downstream `/openai/v1/models` maps to `/v1/models`.
+1. Downstream `/openai/v1/chat/completions` maps to upstream `/v1/chat/completions`. Adapter-internal catalog polling uses `GET /v1/models`; the public downstream `/openai/v1/models` endpoint is never proxied because strict alias-only discovery is owned by `../core/10-model-aliases.md`.
 2. The provider natively serves only OpenAI Chat Completions. The adapter implements the Responses/Anthropic → Chat Completions translation of `../core/09-protocol-translation.md`, so all three downstream families are served through that translated non-identity exchange.
 3. Prompt completions, chat rendering, extraction jobs, health, metrics, and operator web pages exist upstream but are outside the downstream proxy contract.
 
@@ -37,7 +37,7 @@ Base URL: operator-configured local HTTP(S) origin, for example `http://HOST:800
 
 1. `GET /v1/models` returns the OpenAI-list shape. Entries may carry local extensions such as `context_length`, `max_draft_depth`, `reasoning_efforts`, `input_modalities`, `audio_enhance`, `extract`, and `tts`.
 2. The catalog carries no pricing fields. The provider has no free-model tier distinction and no priced-model rates; normalized priced-model entries carry absent pricing.
-3. Model ids can themselves contain `/` (the deployment observed while implementing this spec serves `meta-models/Muse-Glimmer-1.5-30B-NVFP4`); routing strips only the first provider-prefix segment (`../core/08-provider-routing.md`).
+3. Model ids can themselves contain `/` (the deployment observed while implementing this spec serves `meta-models/Muse-Glimmer-1.5-30B-NVFP4`). They are opaque alias-target text and are never split or re-parsed; client-facing routing syntax is defined by `../core/10-model-aliases.md`.
 
 ## Errors, quota, and cost
 

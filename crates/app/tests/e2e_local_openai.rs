@@ -1,6 +1,6 @@
 //! local-openai provider end-to-end proof through the remote proxy
 //! composition: Anthropic/Responses translation, credential hygiene,
-//! prefix stripping, namespaced catalog entries, and meterless usage all
+//! slash-bearing alias targets, alias-only catalog entries, and meterless usage all
 //! cross real pool sync — no test shortcuts the sync wire.
 
 use std::sync::{Arc, Mutex};
@@ -12,7 +12,8 @@ use axum::routing::{Router, post};
 use axum::{Json, body::Bytes};
 use ocp_app::{ProxyBinConfig, build_proxy};
 use ocp_internal_api::{
-    AuthoritativeKeyWire, KeyMaterial, PoolSyncResponse, QuotaVerdict, ValidateResponse,
+    AliasTargetWire, AliasWire, AuthoritativeKeyWire, KeyMaterial, PoolSyncResponse, QuotaVerdict,
+    ValidateResponse,
 };
 use ocp_mock_local_openai::{
     Behavior, CACHE_READ_TOKENS, INPUT_TOKENS, MockLocalOpenAi, OUTPUT_TOKENS, REASONING_TOKENS,
@@ -21,7 +22,8 @@ use ocp_mock_local_openai::{
 const SERVICE_TOKEN: &str = "0123456789abcdef0123456789abcdef";
 const LOCAL_SECRET: &str = "local-placeholder-material";
 const TEST_TOKEN: &str = "ocp_localvalidatetoken000000000001";
-const MODEL: &str = "local-openai/meta-models/Muse-Glimmer-1.5-30B-NVFP4";
+const ALIAS: &str = "local-model";
+const UPSTREAM_MODEL: &str = "meta-models/Muse-Glimmer-1.5-30B-NVFP4";
 
 #[derive(Clone)]
 struct FakeAccount {
@@ -104,7 +106,17 @@ async fn sync(
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
     state.sync_requests.lock().expect("syncs").push(json);
     let keys = state.authoritative.lock().expect("authoritative").clone();
-    Json(PoolSyncResponse::new(keys)).into_response()
+    Json(PoolSyncResponse::new(keys).with_aliases(test_aliases())).into_response()
+}
+
+/// Public alias distributed by the fake console. Its slash-bearing target
+/// proves target tuples need no escaping once client provider-prefix routing
+/// is removed.
+fn test_aliases() -> Vec<AliasWire> {
+    vec![AliasWire::new(
+        ALIAS,
+        vec![AliasTargetWire::new("local-openai", UPSTREAM_MODEL, 100)],
+    )]
 }
 
 fn local_key(mock_url: &str) -> AuthoritativeKeyWire {
@@ -161,12 +173,12 @@ async fn inference(
 
 fn anthropic_body(stream: bool) -> String {
     format!(
-        r#"{{"model":"{MODEL}","max_tokens":100,"stream":{stream},"messages":[{{"role":"user","content":"hi"}}]}}"#
+        r#"{{"model":"{ALIAS}","max_tokens":100,"stream":{stream},"messages":[{{"role":"user","content":"hi"}}]}}"#
     )
 }
 
 fn responses_body(stream: bool) -> String {
-    format!(r#"{{"model":"{MODEL}","stream":{stream},"input":"hi","max_output_tokens":100}}"#)
+    format!(r#"{{"model":"{ALIAS}","stream":{stream},"input":"hi","max_output_tokens":100}}"#)
 }
 
 async fn inference_until_served(
@@ -256,7 +268,7 @@ async fn anthropic_stream_translates_end_to_end_and_hygiene_holds() {
     let upstream: serde_json::Value = serde_json::from_slice(&capture.body).expect("json");
     assert_eq!(
         upstream["model"], "meta-models/Muse-Glimmer-1.5-30B-NVFP4",
-        "case=only provider prefix stripped; slash inside model id survives"
+        "case=slash-bearing alias target reaches upstream intact"
     );
     assert_eq!(upstream["stream_options"]["include_usage"], true);
     assert_eq!(upstream["messages"][0]["content"], "hi");
@@ -270,7 +282,7 @@ async fn native_chat_completions_stays_byte_level_pass_through() {
         &rig.client,
         "/openai/v1/chat/completions",
         format!(
-            r#"{{"model":"{MODEL}","stream":true,"messages":[{{"role":"user","content":"hi"}}]}}"#
+            r#"{{"model":"{ALIAS}","stream":true,"messages":[{{"role":"user","content":"hi"}}]}}"#
         ),
     )
     .await;
@@ -401,7 +413,7 @@ async fn injected_upstream_failure_surfaces_as_terminal_failure() {
 }
 
 #[tokio::test]
-async fn catalog_entries_are_namespaced_and_unpriced() {
+async fn catalog_lists_only_the_operator_alias_while_provider_catalog_stays_internal() {
     let rig = boot().await;
     inference_until_served(
         &rig.edge,
@@ -419,16 +431,15 @@ async fn catalog_entries_are_namespaced_and_unpriced() {
         .expect("catalog response");
     assert_eq!(response.status(), 200, "case=catalog served");
     let catalog: serde_json::Value = response.json().await.expect("catalog json");
-    let ids: Vec<&str> = catalog["data"]
-        .as_array()
-        .expect("data array")
+    let entries = catalog["data"].as_array().expect("data array");
+    let ids: Vec<&str> = entries
         .iter()
         .filter_map(|entry| entry["id"].as_str())
         .collect();
+    assert_eq!(ids, vec![ALIAS], "case=only alias listed");
     assert!(
-        ids.iter()
-            .any(|id| id.starts_with("local-openai/meta-models/")),
-        "case=namespaced slash-bearing id got={ids:?}"
+        entries.iter().all(|entry| entry["owned_by"] == "alias"),
+        "case=entry is alias-owned got={entries:?}"
     );
 
     let found = eventually(|| async {
@@ -442,7 +453,7 @@ async fn catalog_entries_are_namespaced_and_unpriced() {
                     keys.iter().any(|key| {
                         key["models"].as_array().is_some_and(|models| {
                             models.iter().any(|model| {
-                                model["id"] == "meta-models/Muse-Glimmer-1.5-30B-NVFP4"
+                                model["id"] == UPSTREAM_MODEL
                                     && model.get("pricing").is_none_or(|p| p.is_null())
                             })
                         })
@@ -451,5 +462,5 @@ async fn catalog_entries_are_namespaced_and_unpriced() {
             })
     })
     .await;
-    assert!(found, "case=catalog entries ride sync with absent pricing");
+    assert!(found, "case=provider catalog still rides sync internally");
 }

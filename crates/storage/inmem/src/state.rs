@@ -7,7 +7,7 @@ use ocp_kernel_keypool::KeyId;
 use ocp_kernel_metering::UsageRecord;
 use ocp_kernel_quota::QuotaPolicy;
 use ocp_metrics_engine::{Resolution, SampleValue, SeriesKey};
-use ocp_storage_contract::StoredUpstreamKey;
+use ocp_storage_contract::{AliasAuditEntry, StoredAlias, StoredUpstreamKey};
 
 /// Maximum retained usage records; oldest records are evicted beyond this
 /// bound. In-memory retention is a bootstrap choice: the durable retention
@@ -64,6 +64,10 @@ pub(crate) struct State {
     /// creation time so listings round-trip the stored record honestly.
     pub(crate) memberships: BTreeMap<(TeamId, UserId), u64>,
     pub(crate) upstream_keys: BTreeMap<KeyId, StoredUpstreamKey>,
+    /// Model-alias definitions keyed by alias id, in deterministic order.
+    pub(crate) aliases: BTreeMap<String, StoredAlias>,
+    /// Append-only alias mutation audit entries in insertion order.
+    pub(crate) alias_audit: Vec<AliasAuditEntry>,
     /// Canonical series metadata keyed by `SeriesKey::canonical_key()`.
     pub(crate) ts_series: BTreeMap<String, SeriesKey>,
     /// Bucketed metric samples keyed by `(resolution, aligned_bucket_ts_unix_s, canonical_key)`.
@@ -89,6 +93,8 @@ impl State {
             teams: BTreeMap::new(),
             memberships: BTreeMap::new(),
             upstream_keys: BTreeMap::new(),
+            aliases: BTreeMap::new(),
+            alias_audit: Vec::new(),
             ts_series: BTreeMap::new(),
             ts_samples: BTreeMap::new(),
             ts_batches: BTreeMap::new(),

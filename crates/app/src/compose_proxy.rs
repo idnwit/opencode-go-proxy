@@ -21,7 +21,9 @@
 use std::fmt;
 use std::sync::Arc;
 
-use ocp_edge_forward::{ClockFn, Forwarder, IdGenFn, ProviderRouter, SharedKeyMaterial};
+use ocp_edge_forward::{
+    ClockFn, Forwarder, IdGenFn, ProviderRouter, SharedAliases, SharedKeyMaterial,
+};
 use ocp_edge_http::{HttpConfig, HttpServer, inference_router};
 use ocp_kernel_keypool::KeyPool;
 use ocp_pipeline_transforms::{IngressRewriteConfig, SharedUsageExtension};
@@ -40,6 +42,7 @@ use crate::config::{
 use crate::env::{optional, parse_bool};
 use crate::meter_poll::{DEFAULT_METER_POLL_INTERVAL_SECS, spawn_meter_poll_loop};
 use crate::pool_sync::spawn_pool_sync_loop;
+use crate::provider_registry::ProviderAssemblyConfig;
 use crate::shared_upstream::{
     PROVIDER_DEEPSEEK, PROVIDER_LOCAL_OPENAI, PROVIDER_OPENCODE_GO, SharedUpstream,
 };
@@ -212,9 +215,10 @@ pub async fn build_proxy(config: &ProxyBinConfig) -> Result<ProxyServices, AppEr
     )
     .map_err(|_| AppError::Config("invalid console service configuration"))?;
     let material = SharedKeyMaterial::new();
+    let aliases = SharedAliases::new();
     let rollup_accumulator = Arc::new(ocp_internal_client::UsageRollupAccumulator::new());
     let forwarders = build_forwarders(config, &client, &material, &rollup_accumulator)?;
-    let mut router = ProviderRouter::new(PROVIDER_OPENCODE_GO);
+    let mut router = ProviderRouter::new().with_aliases(aliases.clone());
     for (provider, forwarder) in &forwarders {
         router = router.with_provider(provider, Arc::clone(forwarder));
     }
@@ -228,10 +232,11 @@ pub async fn build_proxy(config: &ProxyBinConfig) -> Result<ProxyServices, AppEr
         forwarders.clone(),
         client,
         material,
+        aliases,
         config.sync_interval_secs,
         Arc::new(now_unix_millis),
         first_sync_tx,
-        crate::provider_registry::ProviderAssemblyConfig {
+        ProviderAssemblyConfig {
             opencode_base_url: config.upstream_base_url.clone(),
             deepseek_base_url: config.deepseek_base_url.clone(),
             local_openai_base_url: config.local_openai_base_url.clone(),
@@ -308,7 +313,7 @@ fn build_forwarders(
 ) -> Result<Vec<(String, Arc<ProductionForwarder>)>, AppError> {
     // docs/architecture/07-provider-plugging.md: one forwarder per provider
     // partition, each with its own pool, usage extension, and upstream
-    // client; the router owns only model-prefix dispatch.
+    // client; the router owns only strict alias-target dispatch.
     let opencode = provider_forwarder(
         config,
         client,

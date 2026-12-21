@@ -36,3 +36,4 @@ behind the storage port, per `docs/specs/core/06-account-service.md`.
 - `/proxy/` rejects missing or wrong bearer tokens, accepts the bearer scheme case-insensitively, and removed `/internal/*` and `/admin/*` paths return 404.
 - Provisioning resolves the admin role from bootstrap email or verified organization-role input case-insensitively and refreshes stored role changes without restart; disabled members fail stored-role resolution.
 - The runtime registry records proxy sync reports as last-known pool status and renders console pool state without polling upstream.
+- Pool sync returns the authoritative alias set, skips empty drafts, and carries the empty set after removals so the proxy stops serving deleted aliases.

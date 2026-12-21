@@ -24,4 +24,6 @@ Design means operator-facing or client-facing behavior: API shape, configuration
 
 - Resolved: downstream compatibility is pass-through of Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions (`docs/specs/core/01-downstream-api.md`).
 - Resolved: failover happens across upstream keys inside one provider partition, before the first response byte (`docs/specs/core/02-key-pool.md`); cross-provider failover is out of scope.
-- Amended: the pool is multi-provider with model-prefix routing; provider adapters own all upstream behavior including optional cross-protocol translation (`docs/specs/core/08-provider-routing.md`, `docs/architecture/07-provider-plugging.md`). Pass-through remains the default exchange; translation is per-provider opt-in.
+- Amended: the pool is multi-provider; provider adapters own all upstream behavior including optional cross-protocol translation (`docs/specs/core/08-provider-routing.md`, `docs/architecture/07-provider-plugging.md`). Pass-through remains the default exchange; translation is per-provider opt-in.
+- Amended: client-facing inference and discovery are strict alias-only; direct upstream ids and provider-prefix routes are not valid downstream model names (`docs/specs/core/10-model-aliases.md`).
+- Resolved: a model alias may re-resolve to another provider between requests; this is routing, not failover, and one request never crosses providers (`docs/specs/core/10-model-aliases.md`).

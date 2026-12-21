@@ -4,7 +4,10 @@ use ocp_internal_api::{
     DisableCauseWire, FailureClassWire, MetersWire, PoolSyncRequest, RuntimeKeyStatusWire,
 };
 use ocp_kernel_keypool::{DisableReason, KeyId};
-use ocp_storage_contract::{KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
+use ocp_storage_contract::{
+    AliasAuditEntry, AliasChange, AliasStore, AliasTarget, KeyPoolStore, StoredAlias,
+    StoredUpstreamKey, UpstreamKeySecret,
+};
 use ocp_storage_inmem::InMemoryStorage;
 
 use ocp_console_usecases::PoolRuntime;
@@ -23,6 +26,45 @@ async fn seed_key(storage: &InMemoryStorage, id: &str, secret: &str, enabled: bo
         1,
     );
     storage.upsert_upstream_key(&record).await.unwrap();
+}
+
+async fn seed_alias(storage: &InMemoryStorage, alias: StoredAlias) {
+    let audit = AliasAuditEntry::new(
+        format!("seed-{}", alias.id()),
+        alias.id(),
+        "seed",
+        vec![],
+        alias.targets().to_vec(),
+        alias.updated_at_unix(),
+    )
+    .unwrap();
+    storage
+        .apply_alias_change(AliasChange::Create(alias), audit)
+        .await
+        .unwrap();
+}
+
+async fn delete_stored_alias(storage: &InMemoryStorage, id: &str) {
+    let alias = storage.find_alias(id).await.unwrap().expect("stored");
+    let audit = AliasAuditEntry::new(
+        format!("del-{id}"),
+        id,
+        "seed",
+        alias.targets().to_vec(),
+        vec![],
+        alias.updated_at_unix() + 1,
+    )
+    .unwrap();
+    storage
+        .apply_alias_change(
+            AliasChange::Delete {
+                id: id.to_owned(),
+                expected_updated_at_unix: alias.updated_at_unix(),
+            },
+            audit,
+        )
+        .await
+        .unwrap();
 }
 
 fn report_for(key_id: &str, failure: Option<FailureClassWire>) -> RuntimeKeyStatusWire {
@@ -510,5 +552,55 @@ async fn meter_refresh_requests_ride_one_sync_response_then_drain() {
     assert!(
         registry.take_meter_refresh().is_empty(),
         "case=drained-at-most-once"
+    );
+}
+
+#[tokio::test]
+async fn response_carries_authoritative_aliases_and_skips_drafts() {
+    let storage = InMemoryStorage::new();
+    let alias = StoredAlias::new(
+        "fast",
+        vec![
+            AliasTarget::new("opencode-go", "kimi-k3", 70).unwrap(),
+            AliasTarget::new("deepseek", "deepseek-flash", 30).unwrap(),
+        ],
+        1,
+        2,
+    )
+    .unwrap();
+    seed_alias(&storage, alias.clone()).await;
+    let draft = StoredAlias::new("draft", vec![], 1, 1).unwrap();
+    seed_alias(&storage, draft.clone()).await;
+    let registry = RuntimeRegistry::new();
+
+    let response = sync(&storage, &registry, &PoolSyncRequest::default(), NOW)
+        .await
+        .unwrap();
+    assert_eq!(
+        response.aliases().expect("aliases carried").len(),
+        1,
+        "case=draft-not-synced"
+    );
+    let wire = &response.aliases().expect("aliases carried")[0];
+    assert_eq!(wire.id(), "fast");
+    assert_eq!(wire.targets().len(), 2);
+    assert_eq!(
+        wire.targets()
+            .iter()
+            .find(|target| target.provider() == "opencode-go")
+            .expect("opencode target")
+            .weight(),
+        70
+    );
+
+    // A removal round carries the empty authoritative set: the proxy replaces
+    // its whole table, so the alias stops being served.
+    delete_stored_alias(&storage, "fast").await;
+    let response = sync(&storage, &registry, &PoolSyncRequest::default(), NOW)
+        .await
+        .unwrap();
+    assert!(
+        response.aliases().expect("aliases carried").is_empty(),
+        "case=removed-from-next-round"
     );
 }

@@ -1,6 +1,6 @@
 # Storage contract
 
-Hexagonal storage ports for accounts, usage, quota, and upstream keys.
+Hexagonal storage ports for accounts, usage, quota, upstream keys, and model aliases.
 
 ## Quick start
 
@@ -8,7 +8,7 @@ Implement the narrow store traits for a persistence backend. The in-memory and S
 
 ## Mock implementation
 
-A canned stub store implementing all four ports: reads return empty results, writes succeed and drop the data. Simpler than the in-memory adapter; useful when a consumer only needs the ports to exist.
+A canned stub store implementing every storage port: reads return empty results, writes succeed and drop the data. Simpler than the in-memory adapter; useful when a consumer only needs the ports to exist.
 
 ```rust
 use ocp_kernel_accounts::{
@@ -18,8 +18,9 @@ use ocp_kernel_keypool::KeyId;
 use ocp_kernel_metering::UsageRecord;
 use ocp_kernel_quota::QuotaPolicy;
 use ocp_storage_contract::{
-    AccountStore, KeyPoolStore, QuotaStore, StorageError, StoredUpstreamKey, UsageAggregate,
-    UsageQuery, UsageRollupDelta, UsageStore,
+    AccountStore, AliasAuditEntry, AliasChange, AliasStore, KeyPoolStore, QuotaStore,
+    StorageError, StoredAlias, StoredUpstreamKey, UsageAggregate, UsageQuery, UsageRollupDelta,
+    UsageStore,
 };
 
 /// A fixed-value store: every read is empty, every write is a no-op success.
@@ -190,6 +191,25 @@ impl KeyPoolStore for StubStore {
         Ok(())
     }
 }
+
+impl AliasStore for StubStore {
+    async fn list_aliases(&self) -> Result<Vec<StoredAlias>, StorageError> {
+        Ok(vec![])
+    }
+    async fn find_alias(&self, _id: &str) -> Result<Option<StoredAlias>, StorageError> {
+        Ok(None)
+    }
+    async fn apply_alias_change(
+        &self,
+        _change: AliasChange,
+        _audit: AliasAuditEntry,
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn list_alias_audit(&self, _id: &str) -> Result<Vec<AliasAuditEntry>, StorageError> {
+        Ok(vec![])
+    }
+}
 ```
 
 ## Tested behaviors
@@ -205,3 +225,5 @@ impl KeyPoolStore for StubStore {
 - team-name uniqueness is enforced atomically by upserts in every adapter; collisions conflict without mutation.
 - team deletion removes the team and its memberships atomically, returns not found for unknown ids, and leaves other teams’ memberships untouched.
 - usage dedupe enforces unique ids; bounded in-memory retention can lose dedupe for evicted ids (`TBD: bounded dedupe horizon`).
+- Alias ids, target bounds, uniqueness, and weights are validated by the contract constructors; a stored alias may be an empty draft while the servable definition always carries 1..16 targets with at least one positive weight.
+- Alias changes apply together with their audit entry: create is insert-only (an existing id conflicts), updates and deletes compare the stored version, and a rejected change leaves both the row and the audit trail untouched.

@@ -24,16 +24,19 @@ use std::sync::Arc;
 use parking_lot::RwLock;
 
 use ocp_internal_api::{
-    AuthoritativeKeyWire, DisableCauseWire, FailureClassWire, KeyMaterial, PoolSyncRequest,
-    PoolSyncResponse, RuntimeKeyStatusWire,
+    AliasTargetWire, AliasWire, AuthoritativeKeyWire, DisableCauseWire, FailureClassWire,
+    KeyMaterial, PoolSyncRequest, PoolSyncResponse, RuntimeKeyStatusWire,
 };
 use ocp_kernel_keypool::{DisableReason, KeyId};
-use ocp_storage_contract::{KeyPoolStore, OpsCheckpointStore, StorageError, StoredUpstreamKey};
+use ocp_storage_contract::{
+    AliasStore, KeyPoolStore, OpsCheckpointStore, StorageError, StoredUpstreamKey,
+};
 
 use crate::error::AccountError;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct AuthoritativeEntry {
+    provider: String,
     enabled: bool,
     free_models_enabled: bool,
     disable_cause: Option<DisableReason>,
@@ -140,12 +143,23 @@ impl RuntimeRegistry {
             authoritative.insert(
                 key.id().as_str().to_owned(),
                 AuthoritativeEntry {
+                    provider: key.provider().to_owned(),
                     enabled: key.enabled(),
                     free_models_enabled: key.free_models_enabled(),
                     disable_cause: key.disable_cause(),
                 },
             );
         }
+    }
+
+    /// Returns the key ids one provider serves, in deterministic order.
+    pub(crate) fn key_ids_for_provider(&self, provider: &str) -> Vec<String> {
+        self.authoritative
+            .read()
+            .iter()
+            .filter(|(_, entry)| entry.provider == provider)
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 }
 
@@ -178,7 +192,7 @@ pub async fn sync<S>(
     now_unix_s: u64,
 ) -> Result<PoolSyncResponse, AccountError>
 where
-    S: KeyPoolStore + OpsCheckpointStore,
+    S: KeyPoolStore + OpsCheckpointStore + AliasStore,
 {
     apply_reports(storage, registry, request).await?;
     crate::ops_ingest::ingest_ops(storage, now_unix_s, request).await?;
@@ -191,7 +205,45 @@ where
         .map(|key| authoritative_wire(registry, request, key))
         .collect();
     let refresh = registry.take_meter_refresh();
-    Ok(PoolSyncResponse::new(keys).with_meter_refresh(refresh))
+    let aliases = authoritative_aliases(storage).await?;
+    Ok(PoolSyncResponse::new(keys)
+        .with_meter_refresh(refresh)
+        .with_aliases(aliases))
+}
+
+/// Reads the authoritative alias set for the sync response.
+///
+/// Drafts (no targets) are console editing state, never servable, so they do
+/// not cross the channel: `docs/specs/core/10-model-aliases.md` requires 1..N
+/// targets. Corrupt stored definitions also stay out rather than poisoning the
+/// proxy's routing table.
+async fn authoritative_aliases<S>(storage: &S) -> Result<Vec<AliasWire>, AccountError>
+where
+    S: AliasStore,
+{
+    let stored = storage.list_aliases().await?;
+    Ok(stored
+        .iter()
+        .filter_map(|alias| match alias.definition() {
+            Ok(definition) => Some(AliasWire::new(
+                definition.id(),
+                definition
+                    .targets()
+                    .iter()
+                    .map(|target| {
+                        AliasTargetWire::new(target.provider(), target.model(), target.weight())
+                    })
+                    .collect(),
+            )),
+            Err(_) => {
+                tracing::warn!(
+                    alias = alias.id(),
+                    "alias without a servable definition not synced"
+                );
+                None
+            }
+        })
+        .collect())
 }
 
 /// Records reports and applies conditional invalid-credential latches.

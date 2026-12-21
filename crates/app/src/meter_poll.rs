@@ -21,9 +21,12 @@ pub const DEFAULT_METER_POLL_INTERVAL_SECS: u64 = 60;
 
 /// Spawns the meter-polling loop on the current runtime.
 ///
-/// The loop runs until the runtime stops; like the pool-sync loop v1 has no
-/// explicit shutdown handle because the task is pure poll-and-apply. Per
-/// pool-sync rule 6 the first upstream meter round starts only after the
+/// Shutdown contract: the task is detached and owns no teardown state. It
+/// ends when the runtime shuts down (or, before the first sync, when every
+/// sender drops); there is no join handle and callers must not wait for a
+/// final round. An interrupted round only loses the next refresh.
+///
+/// Per pool-sync rule 6 the first upstream meter round starts only after the
 /// first successful pool sync — before then the proxy holds no key material,
 /// so polling could only produce pointless unauthenticated traffic.
 pub(crate) fn spawn_meter_poll_loop(

@@ -1,14 +1,19 @@
 #![doc = include_str!("../README.md")]
 
+#[cfg(test)]
+mod alias_tests;
 mod components;
 mod fmt;
 mod handlers;
 mod handlers_admin;
+mod handlers_alias_target_form;
+mod handlers_aliases;
 mod handlers_pool;
 mod handlers_pool_key;
 mod handlers_teams;
 mod handlers_token;
 mod ops;
+mod ops_aliases;
 mod ops_web;
 #[cfg(test)]
 mod page_tests;
@@ -18,6 +23,8 @@ mod pool_key_tests;
 #[cfg(test)]
 mod pool_tests;
 mod routes;
+mod routes_aliases;
+mod routes_static;
 mod shell;
 mod ssr;
 mod svg;
@@ -30,9 +37,13 @@ mod testsupport;
 #[cfg(test)]
 mod token_usage_tests;
 
-pub use ops::ConsoleOperations;
+pub use ops::{ConsoleAliasOperations, ConsoleOperations};
 
-use ocp_console_usecases::{ConsoleUseCases, IdentityDirectory, PoolRuntime, SessionVerifier};
+use std::sync::Arc;
+
+use ocp_console_usecases::{
+    ConsoleUseCases, IdentityDirectory, LiveRequestLog, PoolRuntime, SessionVerifier,
+};
 use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
 use ocp_upstream_contract::UpstreamClient;
 
@@ -157,11 +168,17 @@ where
 
     /// Attaches a live in-memory request log for `/requests`, dashboard recent
     /// rows, and member detail history.
-    pub fn with_live_requests(
-        mut self,
-        log: std::sync::Arc<dyn ocp_console_usecases::LiveRequestLog>,
-    ) -> Self {
+    pub fn with_live_requests(mut self, log: Arc<dyn LiveRequestLog>) -> Self {
         self.usecases.set_live_requests(log);
+        self
+    }
+
+    /// Attaches the provider metadata/validation port used by admin forms.
+    pub fn with_provider_catalog(
+        mut self,
+        catalog: std::sync::Arc<dyn ocp_upstream_contract::ProviderCatalog>,
+    ) -> Self {
+        self.usecases.set_provider_catalog(catalog);
         self
     }
     /// Returns the identity adapter implementation.

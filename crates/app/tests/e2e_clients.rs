@@ -207,7 +207,14 @@ async fn claude_code_roundtrip_through_proxy() {
         ),
         ("ANTHROPIC_AUTH_TOKEN".to_owned(), token),
     ];
-    let args: Vec<&OsStr> = [OsStr::new("--bare"), OsStr::new("-p"), OsStr::new(PROMPT)].into();
+    let args: Vec<&OsStr> = [
+        OsStr::new("--bare"),
+        OsStr::new("--model"),
+        OsStr::new("muse-large"),
+        OsStr::new("-p"),
+        OsStr::new(PROMPT),
+    ]
+    .into();
     let output = run_cli("claude", &args, envs, home.path()).await;
     assert_hello(&output, "claude");
     assert_cli_request_reached_upstream(&rig, "/anthropic/v1/messages?beta=true", "claude");

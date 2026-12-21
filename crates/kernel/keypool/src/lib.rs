@@ -1,9 +1,11 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod eligibility;
 mod machine;
 mod types;
 
+pub use eligibility::{catalog_permits, status_eligible};
 pub use machine::{KeyPool, METER_STALENESS_SECS};
 pub use types::{
     AvailabilitySnapshot, DisableReason, FailureKind, KeyId, KeyLifecycle, KeyPoolError,

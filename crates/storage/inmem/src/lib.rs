@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod accounts;
+mod alias;
 mod keypool;
 mod ops;
 mod quota;

@@ -29,8 +29,8 @@ impl fmt::Debug for UpstreamKeySecret {
     }
 }
 
-/// The default provider id for keys created before the pool went
-/// multi-provider (`docs/specs/core/08-provider-routing.md`).
+/// The legacy provider attribution for keys created before explicit
+/// multi-provider key metadata (`docs/specs/core/08-provider-routing.md`).
 pub const DEFAULT_PROVIDER_ID: &str = "opencode-go";
 
 /// Persistent upstream-key configuration; runtime cooldown state is not persisted.

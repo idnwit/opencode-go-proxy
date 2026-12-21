@@ -8,16 +8,87 @@
 use std::future::Future;
 
 use ocp_console_usecases::{
-    AdminFleetView, AdminMemberRow, AdminMemberView, AdminPoolView, AdminTeamRow, AdminTeamView,
-    ConsoleError, ConsoleIdentity, DashboardView, HistoryPage, Period, RequestFilters,
-    SessionToken, SessionVerdict, TokenCreation, TokenRow, TokenUsageView,
+    AdminAliasView, AdminAliasesView, AdminFleetView, AdminMemberRow, AdminMemberView,
+    AdminPoolView, AdminTeamRow, AdminTeamView, ConsoleError, ConsoleIdentity, DashboardView,
+    HistoryPage, Period, RequestFilters, SessionToken, SessionVerdict, TokenCreation, TokenRow,
+    TokenUsageView,
 };
 use ocp_kernel_accounts::{DownstreamKeyId, TeamId, TokenName, UserId};
 use ocp_kernel_keypool::KeyId;
 use ocp_kernel_quota::QuotaPolicy;
 
+/// Model-alias operations consumed by the HTTP transport.
+///
+/// This capability trait is separate so its implementations can live in the
+/// alias module without macro-expanded partial impls or delegation-only
+/// forwarding blocks.
+pub trait ConsoleAliasOperations: Send + Sync + 'static {
+    /// Builds the admin model-alias list.
+    fn aliases_view(
+        &self,
+        identity: ConsoleIdentity,
+    ) -> impl Future<Output = Result<AdminAliasesView, ConsoleError>> + Send;
+
+    /// Builds one alias detail; `NotFound` when absent.
+    fn alias_detail(
+        &self,
+        identity: ConsoleIdentity,
+        id: String,
+    ) -> impl Future<Output = Result<AdminAliasView, ConsoleError>> + Send;
+
+    /// Returns every catalog or provider id the candidate alias id overlaps.
+    fn alias_shadowed(
+        &self,
+        identity: ConsoleIdentity,
+        id: String,
+    ) -> impl Future<Output = Result<Vec<String>, ConsoleError>> + Send;
+
+    /// Creates an alias draft.
+    fn create_alias(
+        &self,
+        identity: ConsoleIdentity,
+        id: String,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+
+    /// Adds one weighted target.
+    fn add_alias_target(
+        &self,
+        identity: ConsoleIdentity,
+        id: String,
+        provider: String,
+        model: String,
+        weight: u32,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+
+    /// Replaces one target's weight.
+    fn set_alias_target_weight(
+        &self,
+        identity: ConsoleIdentity,
+        id: String,
+        provider: String,
+        model: String,
+        weight: u32,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+
+    /// Removes one target.
+    fn remove_alias_target(
+        &self,
+        identity: ConsoleIdentity,
+        id: String,
+        provider: String,
+        model: String,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+
+    /// Deletes one alias.
+    fn delete_alias(
+        &self,
+        identity: ConsoleIdentity,
+        id: String,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+}
+
 /// Console operations consumed by the HTTP transport.
-pub trait ConsoleOperations: Send + Sync + 'static {
+pub trait ConsoleOperations: ConsoleAliasOperations {
     /// Verifies one session token.
     fn verify(
         &self,

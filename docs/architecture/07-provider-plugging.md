@@ -10,7 +10,7 @@ Abstract: Implements `../specs/core/08-provider-routing.md`. A provider adapter 
 ```mermaid
 flowchart LR
     subgraph core[edge core — provider-neutral]
-        R[model-prefix routing] --> KP[per-provider key pool]
+        R[strict alias-target routing] --> KP[per-provider key pool]
         KP --> H[boundary hand-off:<br/>protocol family, frames,<br/>credential + config]
     end
     subgraph adapter[provider adapter crate]
@@ -32,6 +32,7 @@ One adapter crate exposes four things:
 1. The registry is compile-time static: `crates/app` maps `ProviderId → factory`. No dynamic loading; the workspace stays 100% Rust with brickie-enforced boundaries.
 2. `edge` and `kernel` depend only on the provider-neutral port types. Provider crates depend on `pipeline` primitives; nothing in `pipeline` or `kernel` depends on a provider crate.
 3. Key pools are separate `KeyPool` instances per provider — the pure state machine in `kernel/keypool` is instantiated per partition unchanged, satisfying horizontal growth: multi-provider adds no logic to the machine.
+4. The edge handler port carries an explicit catalog-access validation hook separate from provider catalog bytes. The provider router authenticates catalog discovery through one registered partition — every partition shares the same downstream account/quota validator — then renders only the alias table. Provider catalog payloads never fan out to downstream discovery.
 
 ## Transform-chain assembly
 
@@ -84,7 +85,7 @@ sequenceDiagram
 | `UpstreamUsage` rolling/weekly/monthly shape | stays — meters are optional per key already; meter-less providers simply never produce them |
 
 1. The migration is a move, not a rewrite: opencode-go behavior becomes the reference adapter proving the boundary.
-2. `free_models` and catalog derivation stay per-adapter. The authenticated catalog merges cached provider snapshots deterministically and namespaces non-default models per `08-provider-routing.md`.
+2. `free_models` and catalog derivation stay per-adapter. Cached provider snapshots remain internal availability/display data; the authenticated downstream catalog is the strict alias list of `10-model-aliases.md`.
 
 ## Open questions
 

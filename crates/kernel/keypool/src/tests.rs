@@ -497,6 +497,75 @@ fn allow_rate_limited_fallback_excludes_disabled_and_cooldown_keys() {
 }
 
 #[test]
+fn has_eligible_mirrors_selection_search_space() {
+    let empty = KeyPool::new(Vec::new());
+    assert!(!empty.has_eligible(MeterPolicy::Strict, 1), "case=empty");
+
+    let mut pool = KeyPool::new(keys(&["a", "b"]));
+    assert!(
+        pool.has_eligible(MeterPolicy::Strict, 1),
+        "case=both-active"
+    );
+    pool.update_meters(&KeyId::new("a"), metered(MeterStatus::RateLimited, 0))
+        .expect("meters");
+    assert!(
+        pool.has_eligible(MeterPolicy::Strict, 1),
+        "case=one-metered-one-active"
+    );
+    pool.update_meters(&KeyId::new("b"), metered(MeterStatus::RateLimited, 0))
+        .expect("meters");
+    assert!(
+        !pool.has_eligible(MeterPolicy::Strict, 1),
+        "case=strict-excludes-rate-limited"
+    );
+    assert!(
+        pool.has_eligible(MeterPolicy::AllowRateLimitedFallback, 1),
+        "case=fallback-allows-rate-limited-active"
+    );
+    for key in ["a", "b"] {
+        pool.set_free_models_enabled(&KeyId::new(key), false)
+            .expect("free models");
+    }
+    assert!(
+        !pool.has_eligible(MeterPolicy::AllowRateLimitedFallback, 1),
+        "case=fallback-respects-free-models"
+    );
+    pool.set_enabled(&KeyId::new("a"), false).expect("disable");
+    pool.failover(
+        &session("init"),
+        &KeyId::new("b"),
+        FailureKind::RateLimited,
+        0,
+    )
+    .expect_err("no other active key");
+    assert!(
+        !pool.has_eligible(MeterPolicy::AllowRateLimitedFallback, 1),
+        "case=disabled-and-cooldown-excluded"
+    );
+    assert!(
+        pool.has_eligible(MeterPolicy::Strict, 601),
+        "case=cooldown-expiry-and-stale-meters-restore"
+    );
+    // The console's pill predicate and the proxy's selection predicate are the
+    // same function; status snapshots must never disagree with the pool.
+    for (policy, now) in [
+        (MeterPolicy::Strict, 1),
+        (MeterPolicy::AllowRateLimitedFallback, 1),
+        (MeterPolicy::Strict, 601),
+        (MeterPolicy::AllowRateLimitedFallback, 601),
+    ] {
+        let statuses = pool.statuses(now);
+        assert_eq!(
+            statuses
+                .iter()
+                .any(|status| status_eligible(status, policy, now)),
+            pool.has_eligible(policy, now),
+            "case=shared-predicate policy={policy:?} now={now}"
+        );
+    }
+}
+
+#[test]
 fn allow_rate_limited_fallback_keeps_sticky_active_and_rebinds_ineligible() {
     let mut pool = KeyPool::new(keys(&["a", "b"]));
     // Bind s1 to "a".
@@ -850,4 +919,19 @@ fn availability_excludes_only_fresh_negative_evidence() {
     )
     .unwrap();
     assert!(pool.select(&session("refilled"), 701).is_ok());
+}
+
+#[test]
+fn catalog_unknown_permits_while_known_empty_excludes() {
+    use std::collections::BTreeSet;
+
+    let empty = BTreeSet::new();
+    assert!(catalog_permits(None, "x"), "case=unknown-never-excludes");
+    assert!(
+        !catalog_permits(Some(&empty), "x"),
+        "case=known-empty-excludes"
+    );
+    let known = BTreeSet::from(["x".to_owned()]);
+    assert!(catalog_permits(Some(&known), "x"), "case=listed");
+    assert!(!catalog_permits(Some(&known), "y"), "case=missing");
 }

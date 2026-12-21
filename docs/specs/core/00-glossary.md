@@ -11,8 +11,11 @@ Abstract: This file defines the terms used by all proxy specs. Add new concepts 
 | Upstream provider | An external inference service the proxy calls (opencode-go, deepseek, …) |
 | Provider id | Opaque lowercase identifier naming one upstream provider kind in the pool |
 | Provider adapter | The isolated module owning all provider-specific behavior behind the core/provider boundary (`08-provider-routing.md`) |
-| Model prefix | First `/`-separated segment of a request model name; selects the provider when it matches a provider id |
-| Default provider | The provider receiving bare model names; `opencode-go` unless configured otherwise |
+| Model alias | The only client-facing inference model id; resolves to one weighted provider target |
+| Target | One `(provider id, upstream model id)` pair an alias resolves to |
+| Target weight | Relative integer weight of one target within an alias |
+| Affinity key | Stable per-session input to deterministic target selection |
+| Effective share | Target weight divided by the weight sum of available targets |
 | Native protocol | A downstream protocol family a provider serves without translation |
 | Protocol translation | Provider-adapter conversion between a downstream protocol family and a provider-native one |
 | Provider config | Per-key JSON validated against the provider adapter's published schema |

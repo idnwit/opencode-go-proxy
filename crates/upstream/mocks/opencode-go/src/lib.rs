@@ -294,8 +294,9 @@ async fn models(State(state): State<Arc<MockState>>, headers: HeaderMap) -> Resp
     // Shape traced from the real service (2026-12): an OpenAI-list envelope
     // whose entries carry models.dev-style cost metadata. muse-large is the
     // free-tier model (zero prices drive free-model detection); deepseek-v4
-    // is paid.
-    json(r#"{"object":"list","data":[{"id":"muse-large","object":"model","owned_by":"opencode","name":"Muse Large","cost":{"text":{"input":{"price":0.0},"output":{"price":0.0}}}},{"id":"deepseek-v4","object":"model","owned_by":"opencode","name":"DeepSeek V4","cost":{"text":{"input":{"price":0.27,"cache":{"read":0.07}},"output":{"price":1.1}}}}]}"#.to_owned())
+    // is paid; vision-lite is paid and deliberately left unaliased by the
+    // strict-catalog end-to-end harness.
+    json(r#"{"object":"list","data":[{"id":"muse-large","object":"model","owned_by":"opencode","name":"Muse Large","cost":{"text":{"input":{"price":0.0},"output":{"price":0.0}}}},{"id":"deepseek-v4","object":"model","owned_by":"opencode","name":"DeepSeek V4","cost":{"text":{"input":{"price":0.27,"cache":{"read":0.07}},"output":{"price":1.1}}}},{"id":"vision-lite","object":"model","owned_by":"opencode","name":"Vision Lite","cost":{"text":{"input":{"price":0.5},"output":{"price":2.0}}}}]}"#.to_owned())
 }
 
 async fn usage(State(state): State<Arc<MockState>>, headers: HeaderMap) -> Response {

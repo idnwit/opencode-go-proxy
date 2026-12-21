@@ -52,6 +52,19 @@ impl ocp_edge_api::InferenceExchange for StubExchange {
 impl ocp_edge_api::InferenceHandler for StubHandler {
     type Exchange = StubExchange;
 
+    async fn validate_catalog_access(
+        &self,
+        credential: &str,
+    ) -> Result<(), ocp_edge_api::ProxyError> {
+        if credential == "bad-catalog" {
+            return Err(ocp_edge_api::ProxyError::new(
+                ocp_edge_api::ErrorCode::UnauthenticatedError,
+                "bad catalog credential",
+            ));
+        }
+        Ok(())
+    }
+
     async fn open(
         &self,
         _request: ocp_edge_api::InferenceRequest,
@@ -106,4 +119,32 @@ async fn response_side_strips_connection_nominated_headers() {
         "visible",
         "end-to-end headers pass through"
     );
+}
+
+#[tokio::test]
+async fn default_catalog_validates_before_returning_empty_list() {
+    let handler = Arc::new(StubHandler);
+    let url = spawn_server(inference_router(handler)).await;
+
+    let rejected = client()
+        .get(format!("{url}/openai/v1/models"))
+        .header("authorization", "Bearer bad-catalog")
+        .send()
+        .await
+        .expect("rejected catalog response");
+    assert_eq!(
+        rejected.status(),
+        401,
+        "case=catalog validation fail closed"
+    );
+
+    let accepted = client()
+        .get(format!("{url}/openai/v1/models"))
+        .header("authorization", "Bearer anything")
+        .send()
+        .await
+        .expect("accepted catalog response");
+    assert_eq!(accepted.status(), 200, "case=validated catalog served");
+    let body: serde_json::Value = accepted.json().await.expect("catalog json");
+    assert_eq!(body["data"].as_array().expect("data").len(), 0);
 }

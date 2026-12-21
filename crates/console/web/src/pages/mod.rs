@@ -1,5 +1,6 @@
 //! One module per page, mirroring the design-system sample files.
 
+pub(crate) mod admin_aliases;
 pub(crate) mod admin_members;
 pub(crate) mod admin_pool;
 pub(crate) mod admin_teams;

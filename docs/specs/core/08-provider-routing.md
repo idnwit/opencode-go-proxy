@@ -3,31 +3,29 @@
 Status: implemented
 Owns: how a request picks its upstream provider, and what the proxy core vs the provider adapter each own
 
-Abstract: The proxy is a transform pipe between client and provider; pass-through is the identity transform, not a separate mode. The pool is multi-provider. Routing is by model-name prefix: `<provider>/<model>` routes to the named provider, bare names route to the default provider. The core owns downstream auth, quota, stickiness, failover policy, and usage attribution; the provider adapter owns everything upstream of the boundary — header rewrite, session semantics, protocol translation, transport, metering extraction, cost model, and meter polling. Providers extend the system horizontally: adding one never changes core contracts.
+Abstract: The proxy is a transform pipe between client and provider; pass-through is the identity transform, not a separate mode. The pool is multi-provider. Client-facing inference models are strict aliases owned by `10-model-aliases.md`; the client never writes provider routing syntax. After an alias selects a `(provider id, upstream model id)` target, that target pins exactly one provider partition. The core owns downstream auth, quota, stickiness, failover policy, and usage attribution; the provider adapter owns everything upstream of the boundary — header rewrite, session semantics, protocol translation, transport, metering extraction, cost model, and meter polling. Providers extend the system horizontally: adding one never changes core contracts.
 
 ## Routing
 
 ```mermaid
 flowchart TD
-    Req[request, model field] --> Split{model contains /?}
-    Split -->|"deepseek/deepseek-flash"| P[provider id = deepseek, upstream model = deepseek-flash]
-    Split -->|bare name| D[default provider, model unchanged]
-    P --> Pool[pool partition of that provider]
-    D --> Pool
+    Req[request, model field] --> Alias[strict alias resolution]
+    Alias -->|target provider + upstream model| Pool[pool partition of target provider]
+    Alias -->|not an alias| Reject[ValidationError]
 ```
 
-1. The model prefix is the first `/`-separated segment of the request model name. When it exactly matches a registered provider id, the request routes to that provider and the model name forwarded upstream is the nonempty remainder after the prefix; an empty remainder fails validation. Quota validation and usage records retain the original client-visible model id, while provider metering receives the stripped upstream id.
-2. Bare model names (no `/`, or prefix matching no registered provider) route to the default provider with the model unchanged. The default provider is `opencode-go` unless the operator configures otherwise. `TBD: is a configurable default needed, or is opencode-go hardcoded acceptable?`
+1. Client model admission and resolution are owned by `10-model-aliases.md`. The router never interprets a client-supplied `/` as a provider prefix and never routes bare names to a default provider.
+2. An alias target names its provider id and provider-native upstream model id as separate opaque fields. Because client input is never split for routing, upstream model ids may themselves contain `/` without an escaping rule.
 3. Provider ids are lowercase opaque strings registered at key-pool configuration time; a key's provider id is fixed at creation and never changes.
 4. A provider with zero eligible keys yields `pool_exhausted` for its traffic only; other providers are unaffected.
-5. `TBD: model names containing / inside the upstream model id itself — escaping rule?`
+5. Failover stays within one provider partition. Cross-provider failover is out of scope — an alias target pins one provider for that request.
 
 ## The core/provider boundary
 
 | Concern | Owner |
 |---|---|
 | Downstream authentication, member quota enforcement | core |
-| Model-prefix routing, key selection, sticky mapping, failover policy | core |
+| Alias-target routing, key selection, sticky mapping, failover policy | core |
 | Usage record schema and attribution | core |
 | Upstream wire path, auth header style, session header semantics | provider adapter |
 | Request/response rewrite rules (headers, targeted body edits) | provider adapter |
@@ -37,7 +35,7 @@ flowchart TD
 
 1. The core hands the provider adapter exactly three things per request: the downstream protocol family, the frame stream, and the selected key's credential plus its provider config. Everything upstream of that hand-off is provider behavior.
 2. Provider behavior is never keyed by provider id inside core logic: the core holds no per-provider `if` branches. Capabilities are declared data on the adapter.
-3. Failover stays within one provider partition. Cross-provider failover is out of scope — a model prefix pins one provider.
+3. Provider catalogs remain provider-owned operational data used for alias-target availability and console display. They are not client-visible routing entries.
 
 ## Provider capabilities (declared data)
 
@@ -49,7 +47,7 @@ flowchart TD
 | Quota meters | meter shape the key pool consumes | rolling/weekly/monthly | none |
 | Catalog shape | how model catalog and free models derive | models.dev v2 | openai-standard |
 
-1. A client protocol outside the provider's native set is translated by the provider adapter when it implements that pair; otherwise the request fails with `protocol_not_supported` before any upstream call. `TBD: exact error shape and status code`
+1. A client protocol outside the provider's native set is translated by the provider adapter when it implements that pair; otherwise the request fails `protocol_not_supported` before any upstream call. `TBD: exact error shape and status code`
 2. Translation, when active, is simply a non-identity transform: bodies are parsed and re-serialized, so byte-identical forwarding no longer applies to that exchange. The pipe framing is uniform — pass-through exchanges are exactly those whose transform chain is the identity, and they keep the byte-identical contract of `01-downstream-api.md`. Translation behavior itself is owned by `09-protocol-translation.md`.
 
 ## Per-key provider config
@@ -63,14 +61,15 @@ flowchart TD
 
 | Invariant | Check |
 |---|---|
-| One model name resolves to exactly one provider for a given pool configuration | routing table test |
+| One request resolves to exactly one provider: the selected alias target's provider | routing table test |
+| Client input never creates a provider route outside the alias table | routing table test |
 | Core code contains no provider-id conditional branches | architecture lint |
 | Invalid provider config never enters the runtime pool | pool sync test |
 | Pass-through exchanges forward byte-identical regardless of which providers are registered | passthrough corpus test |
 
 ## Open questions
 
-- Resolved: the authenticated catalog merges the last successful poll snapshots in deterministic model-id order; non-default entries carry `<provider>/<model>`. Default-provider model ids that would be interpreted as a registered prefix are also namespaced with the default provider id. Providers with no configured keys contribute no entries. Poll failures preserve cached catalog data; discovery never polls synchronously on the inference hot path.
+- Resolved: the authenticated downstream catalog is the strict alias list of `10-model-aliases.md`; provider catalog snapshots stay internal availability/display data. Poll failures preserve cached provider snapshots; discovery never polls synchronously on the inference hot path.
 - TBD: should the sticky session key include the provider id implicitly through the key id, or explicitly for operator visibility?
 
 ## Priced model catalog
@@ -80,7 +79,7 @@ Each provider adapter exposes a normalized view of its model catalog for display
 1. Providers whose catalog carries prices (opencode-go) derive the normalized entries from the fetched catalog bytes; the parse is adapter behavior.
 2. Providers whose catalog carries no prices (DeepSeek) attach the provider's published price list hardcoded in the adapter; a key's configured price overrides replace the matching published rates for that key's display.
 3. A rate the provider cannot know stays absent; the console never invents or converts prices, and never sums or averages peak with off-peak.
-4. The proxy refreshes entries during the meter/catalog poll round per key and reports them in pool sync; the console renders them on the key detail screen with the same freshness semantics as meters. Entries are display data only: routing, eligibility, and cost completion never read them.
+4. The proxy refreshes entries during the meter/catalog poll round per key and reports them in pool sync; the console renders them on the key detail screen with the same freshness semantics as meters. Entries are display data only: availability uses the adapter's catalog-id snapshot, and priced entries never become downstream catalog entries or client-facing routes.
 
 ## Provider ingress capabilities
 

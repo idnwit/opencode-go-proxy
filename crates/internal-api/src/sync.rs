@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::WireError;
+use crate::alias::AliasWire;
 
 /// Upstream key material in wire form.
 ///
@@ -508,6 +509,12 @@ pub struct PoolSyncResponse {
     /// receivers and proxies of different versions never break each other.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     meter_refresh: Vec<String>,
+    /// The authoritative model-alias set (`docs/specs/core/10-model-aliases.md`):
+    /// additive-optional on the wire. `None` means a peer without alias support
+    /// and keeps the proxy's last-known table; `Some(empty)` is authoritative
+    /// emptiness and clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aliases: Option<Vec<AliasWire>>,
 }
 
 impl PoolSyncResponse {
@@ -516,12 +523,19 @@ impl PoolSyncResponse {
         Self {
             keys,
             meter_refresh: Vec::new(),
+            aliases: None,
         }
     }
 
     /// Attaches the meter-refresh requests consumed this round.
     pub fn with_meter_refresh(mut self, key_ids: Vec<String>) -> Self {
         self.meter_refresh = key_ids;
+        self
+    }
+
+    /// Attaches the authoritative model-alias set.
+    pub fn with_aliases(mut self, aliases: Vec<AliasWire>) -> Self {
+        self.aliases = Some(aliases);
         self
     }
 
@@ -533,6 +547,11 @@ impl PoolSyncResponse {
     /// Returns the key ids whose meters the proxy should poll immediately.
     pub fn meter_refresh(&self) -> &[String] {
         &self.meter_refresh
+    }
+
+    /// Returns the authoritative model-alias set when the peer carries one.
+    pub fn aliases(&self) -> Option<&[AliasWire]> {
+        self.aliases.as_deref()
     }
 }
 
@@ -719,6 +738,34 @@ mod tests {
         let legacy: AuthoritativeKeyWire = serde_json::from_str(legacy_raw).unwrap();
         assert!(!legacy.trace_enabled());
         assert!(legacy.free_models_enabled());
+    }
+
+    #[test]
+    fn sync_response_carries_aliases_additively() {
+        use crate::alias::AliasTargetWire;
+        let response = PoolSyncResponse::new(vec![]).with_aliases(vec![AliasWire::new(
+            "fast",
+            vec![
+                AliasTargetWire::new("opencode-go", "kimi-k3", 70),
+                AliasTargetWire::new("deepseek", "deepseek-flash", 30),
+            ],
+        )]);
+        let json = serde_json::to_string(&response).unwrap();
+        let back: PoolSyncResponse = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.aliases(), response.aliases(), "case=round-trip");
+        assert_eq!(back.aliases().unwrap()[0].id(), "fast");
+        assert_eq!(back.aliases().unwrap()[0].targets()[1].weight(), 30);
+
+        // A response from a console without alias support omits the field and
+        // must keep the proxy's last-known table.
+        let legacy: PoolSyncResponse = serde_json::from_str(r#"{"keys":[]}"#).unwrap();
+        assert!(legacy.aliases().is_none(), "case=legacy-absent");
+        let absent = serde_json::to_string(&PoolSyncResponse::new(vec![])).unwrap();
+        assert!(!absent.contains("aliases"), "case=absent-not-serialized");
+        // Present-empty is authoritative emptiness and serializes explicitly.
+        let empty =
+            serde_json::to_string(&PoolSyncResponse::new(vec![]).with_aliases(vec![])).unwrap();
+        assert!(empty.contains(r#""aliases":[]"#), "case=empty-serialized");
     }
 
     #[test]

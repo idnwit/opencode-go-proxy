@@ -57,3 +57,5 @@ Secrets never enter adapter logs, errors, or `Debug` output.
 - Corrupt stored rows fail closed as `StorageError::Unavailable`.
 - Reopening a file preserves all data, enablement, and disable causes; malformed or non-file paths fail closed, foreign or partial schemas and missing unique constraints fail closed, and absent paths create fresh files.
 - Downstream token plaintext never appears in the database file; fresh files use mode `0600` on Unix, and existing files with group or other permission bits fail closed.
+- Alias definitions and audit entries persist targets as JSON, revalidate on every write, order deterministically, and fail closed as `StorageError::Unavailable` on corrupt rows.
+- Alias ids compare case-sensitively on every backend: MySQL alias id columns are forced to `utf8mb4_bin` (the default collation is case-insensitive), while SQLite and PostgreSQL text comparison is exact. No MySQL service runs in the test harness; the SQLite suite proves alias behavior and the MySQL DDL compiles under the `mysql` feature.

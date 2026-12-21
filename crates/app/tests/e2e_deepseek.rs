@@ -13,7 +13,8 @@ use axum::routing::{Router, post};
 use axum::{Json, body::Bytes};
 use ocp_app::{ProxyBinConfig, build_proxy};
 use ocp_internal_api::{
-    AuthoritativeKeyWire, KeyMaterial, PoolSyncResponse, QuotaVerdict, ValidateResponse,
+    AliasTargetWire, AliasWire, AuthoritativeKeyWire, KeyMaterial, PoolSyncResponse, QuotaVerdict,
+    ValidateResponse,
 };
 use ocp_mock_deepseek::{CACHE_HIT_TOKENS, CACHE_MISS_TOKENS, MockDeepseek, OUTPUT_TOKENS};
 
@@ -115,7 +116,21 @@ async fn sync(
     state.sync_requests.lock().expect("syncs").push(json);
     let keys = state.authoritative.lock().expect("authoritative").clone();
     let refresh = std::mem::take(&mut *state.meter_refresh.lock().expect("refresh"));
-    Json(PoolSyncResponse::new(keys).with_meter_refresh(refresh)).into_response()
+    Json(
+        PoolSyncResponse::new(keys)
+            .with_meter_refresh(refresh)
+            .with_aliases(test_aliases()),
+    )
+    .into_response()
+}
+
+/// Public alias distributed by the fake console. The alias target is the
+/// provider-native catalog id; clients never write `deepseek/` routing syntax.
+fn test_aliases() -> Vec<AliasWire> {
+    vec![AliasWire::new(
+        "deepseek-flash",
+        vec![AliasTargetWire::new("deepseek", "deepseek-flash", 100)],
+    )]
 }
 
 fn price_overrides() -> String {
@@ -246,13 +261,13 @@ async fn boot() -> Rig {
 }
 
 #[tokio::test]
-async fn deepseek_inference_routes_strips_and_isolates_credentials() {
+async fn deepseek_alias_routes_and_isolates_credentials() {
     let rig = boot().await;
     let body = inference_until_served(
         &rig.edge,
         &rig.client,
         "/openai/v1/chat/completions",
-        "deepseek/deepseek-flash",
+        "deepseek-flash",
     )
     .await;
     assert!(body.contains("hello"), "case=stream payload passes through");
@@ -284,7 +299,7 @@ async fn deepseek_inference_routes_strips_and_isolates_credentials() {
     assert_eq!(
         upstream_body["model"],
         serde_json::json!("deepseek-flash"),
-        "case=provider prefix stripped upstream"
+        "case=alias target reaches the provider-native upstream model"
     );
 }
 
@@ -295,7 +310,7 @@ async fn deepseek_cost_completion_is_exact_decimal() {
         &rig.edge,
         &rig.client,
         "/openai/v1/chat/completions",
-        "deepseek/deepseek-flash",
+        "deepseek-flash",
     )
     .await;
     let found = eventually(|| async {
@@ -326,7 +341,7 @@ async fn deepseek_balance_exhaustion_skips_and_replenishment_restores() {
         &rig.edge,
         &rig.client,
         "/openai/v1/chat/completions",
-        "deepseek/deepseek-flash",
+        "deepseek-flash",
     )
     .await;
 
@@ -336,7 +351,7 @@ async fn deepseek_balance_exhaustion_skips_and_replenishment_restores() {
             &rig.edge,
             &rig.client,
             "/openai/v1/chat/completions",
-            "deepseek/deepseek-flash",
+            "deepseek-flash",
             true,
         )
         .await
@@ -352,7 +367,7 @@ async fn deepseek_balance_exhaustion_skips_and_replenishment_restores() {
         &rig.edge,
         &rig.client,
         "/openai/v1/chat/completions",
-        "deepseek/deepseek-flash",
+        "deepseek-flash",
     )
     .await;
     assert!(
@@ -362,13 +377,13 @@ async fn deepseek_balance_exhaustion_skips_and_replenishment_restores() {
 }
 
 #[tokio::test]
-async fn deepseek_catalog_entries_are_namespaced() {
+async fn deepseek_catalog_lists_only_the_operator_alias() {
     let rig = boot().await;
     inference_until_served(
         &rig.edge,
         &rig.client,
         "/openai/v1/chat/completions",
-        "deepseek/deepseek-flash",
+        "deepseek-flash",
     )
     .await;
     let response = rig
@@ -380,19 +395,19 @@ async fn deepseek_catalog_entries_are_namespaced() {
         .expect("catalog response");
     assert_eq!(response.status(), 200, "case=catalog served");
     let catalog: serde_json::Value = response.json().await.expect("catalog json");
-    let ids: Vec<&str> = catalog["data"]
-        .as_array()
-        .expect("data array")
+    let entries = catalog["data"].as_array().expect("data array");
+    let ids: Vec<&str> = entries
         .iter()
         .filter_map(|entry| entry["id"].as_str())
         .collect();
+    assert_eq!(ids, vec!["deepseek-flash"], "case=only alias listed");
     assert!(
-        ids.contains(&"deepseek/deepseek-flash"),
-        "case=namespaced catalog id got={ids:?}"
+        entries.iter().all(|entry| entry["owned_by"] == "alias"),
+        "case=entry is alias-owned got={entries:?}"
     );
     assert!(
-        ids.iter().all(|id| id.starts_with("deepseek/")),
-        "case=no bare ids leak from the non-default provider got={ids:?}"
+        ids.iter().all(|id| !id.contains('/')),
+        "case=no provider-namespaced upstream ids leak got={ids:?}"
     );
 }
 

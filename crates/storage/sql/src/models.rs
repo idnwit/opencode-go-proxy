@@ -207,3 +207,33 @@ pub(crate) struct OpsCheckpointRow {
     #[column(type = text)]
     pub(crate) payload: String,
 }
+
+#[derive(Model)]
+#[table = "model_aliases"]
+pub(crate) struct AliasRow {
+    #[key]
+    #[column(type = varchar(191))]
+    pub(crate) id: String,
+    #[column(type = text)]
+    pub(crate) targets_json: String,
+    pub(crate) created_at_unix: u64,
+    pub(crate) updated_at_unix: u64,
+}
+
+#[derive(Model)]
+#[table = "model_alias_audit"]
+pub(crate) struct AliasAuditRow {
+    #[key]
+    #[column(type = varchar(191))]
+    pub(crate) id: String,
+    #[index]
+    #[column(type = varchar(191))]
+    pub(crate) alias_id: String,
+    #[column(type = varchar(191))]
+    pub(crate) admin_id: String,
+    #[column(type = text)]
+    pub(crate) old_targets_json: String,
+    #[column(type = text)]
+    pub(crate) new_targets_json: String,
+    pub(crate) at_unix: u64,
+}

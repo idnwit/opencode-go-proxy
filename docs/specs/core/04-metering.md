@@ -28,7 +28,7 @@ Abstract: Every inference response is metered by parsing token and cost data out
 | `upstream_key_id` | pool | opaque id, never the secret |
 | `session_id` | header or synthesized | |
 | `protocol` | endpoint family | `messages` / `responses` / `chat-completions` |
-| `model` | request body | as sent |
+| `model` | request body | as sent; alias resolution substitutes the target model id (`10-model-aliases.md`) |
 | `input_tokens` `output_tokens` `reasoning_tokens` `cache_read` `cache_write` | `usage` / `usage.opencode.tokens` | absent fields stay absent |
 | `cost` | `usage.opencode.cost`, `usage.cost`, or `usage.opencode.list_cost` | micro-USD integer, normalized at write time from the upstream-reported dollar figure |
 | `billing_source` `allowance` | `usage.opencode` | as reported upstream |

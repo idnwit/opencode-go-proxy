@@ -53,6 +53,7 @@ impl Rig {
         let storage = services.storage().clone();
         let edge = spawn(services.edge().router()).await;
         let console = spawn(services.console_router()).await;
+        seed_identity_aliases(&console).await;
         Self {
             edge,
             console,
@@ -95,6 +96,65 @@ impl Rig {
             .await
             .expect("quota response");
         assert_eq!(response.status(), 200, "case=quota policy set");
+    }
+}
+
+/// Seeds the operator-facing aliases ordinary tests use as their public
+/// model ids. Strict alias-only routing makes this the realistic deployment
+/// baseline: clients can keep using `muse-large` or `deepseek-v4` only because
+/// the operator created same-name aliases for those upstream targets.
+async fn seed_identity_aliases(console: &str) {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("alias seed client");
+    // First console contact provisions the dev member as bootstrap admin.
+    let page = client
+        .get(format!("{console}/"))
+        .send()
+        .await
+        .expect("dashboard response");
+    assert_eq!(page.status(), 200, "case=dev member provisioned");
+
+    for model in ["muse-large", "deepseek-v4"] {
+        let created = client
+            .post(format!("{console}/admin/aliases"))
+            .form(&[("alias", model), ("confirm", model)])
+            .send()
+            .await
+            .expect("create identity alias response");
+        assert_eq!(created.status(), 303, "case=identity alias {model} created");
+        assert!(
+            eventually(|| async {
+                match client
+                    .get(format!(
+                        "{console}/admin/aliases/{model}/target-form?provider=opencode-go"
+                    ))
+                    .send()
+                    .await
+                {
+                    Ok(response) => response
+                        .text()
+                        .await
+                        .map(|body| body.contains(model))
+                        .unwrap_or(false),
+                    Err(_) => false,
+                }
+            })
+            .await,
+            "case=identity alias {model} catalog visible"
+        );
+        let added = client
+            .post(format!("{console}/admin/aliases/{model}/targets"))
+            .form(&[
+                ("provider", "opencode-go"),
+                ("model", model),
+                ("weight", "100"),
+            ])
+            .send()
+            .await
+            .expect("add identity target response");
+        assert_eq!(added.status(), 303, "case=identity target {model} added");
     }
 }
 

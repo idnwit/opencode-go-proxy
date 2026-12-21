@@ -4,6 +4,9 @@ publish = false
 version.workspace = true
 edition.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 parking_lot.workspace = true
 ocp-edge-api = { path = "../../../crates/edge/api" }

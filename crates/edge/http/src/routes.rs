@@ -51,7 +51,7 @@ fn nominations(headers: &HeaderMap) -> Vec<String> {
 
 /// Builds the inference router over a concrete forwarding handler.
 ///
-/// The router serves inference routes only; admin actions live in the
+/// The router serves inference and model-discovery routes only; admin actions live in the
 /// console htmx UI and `/proxy/*` lives with the account core. The handler
 /// stays concrete through routing; axum erases only its own state type.
 pub fn inference_router<H>(handler: Arc<H>) -> Router

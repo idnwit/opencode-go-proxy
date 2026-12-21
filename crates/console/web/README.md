@@ -8,6 +8,8 @@ Composition roots construct a concrete service implementing
 [`ConsoleOperations`] — [`ConsoleWeb`] in-process for dev/test or `LocalConsole`
 over the account core in the combined console binary — and pass it to
 [`console_router`] or [`serve_console`].
+[`ConsoleOperations`] extends the narrower [`ConsoleAliasOperations`] capability
+so alias operations can live in `src/ops_aliases.rs` without partial-impl macros.
 Pages and fragments render with sycamore 0.9.4 server-only
 SSR and typed design-system components in `src/components/` and `shell.rs`;
 `src/ssr.rs` strips hydration artifacts and relies on sycamore escaping. htmx
@@ -45,3 +47,4 @@ Rendering:
 
 - rendered pages and fragments carry no sycamore hydration markers; user text and attributes escape tags, quotes, and ampersands; typed components cover stat cards, period pills, ranks, meters, status pills, request tables, modals, and shell
 - responsive stylesheet breakpoints and focus-visible treatments ship from the web crate; modal promotion script and shell script budget stay in the document shell
+- alias list and detail pages render drafts, target pills, availability, pinned counts, and audit history behind the admin guard; create, add, weight, remove, and delete round-trip through the htmx routes; overlap confirmation is bound to the exact displayed alias id

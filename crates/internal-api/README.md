@@ -39,6 +39,15 @@ assert_eq!(response, round_trip);
 - The contract evolves additively in v1: new optional fields may appear, existing fields never change meaning, and every type tolerates unknown fields (serde default).
 - Invariant types have private fields and validated constructors: [`KeyHash`] validates its SHA-256 hex shape, [`MeterSnapshotWire`] validates `percent <= 100`.
 - [`KeyMaterial`] is a secret type: it redacts `Debug` and never implements `Display`. Service tokens are validated to at least 32 characters, redact `Debug`, and compare in constant time. Key material and tokens cross only over TLS or loopback per the spec.
+- Pool sync carries the authoritative model-alias set as an additive optional field: `AliasWire` lists each alias id with weighted `(provider, model)` targets, and a response from a console without alias support still deserializes.
+
+## Tested behaviors
+
+- validate, usage-report, rollup, ops, and pool-sync payloads round-trip and tolerate unknown additive fields.
+- secret-bearing key material, token, and key-hash debug output is redacted; service tokens compare in constant time.
+- meter percent and invalid-credential observation invariants reject malformed wire input.
+- absent optional pool-sync fields stay absent for legacy peers; the authoritative alias set round-trips, and present-empty aliases serialize explicitly.
+- priced-model catalog entries and provider/default behavior survive wire round-trips.
 
 ## Errors
 

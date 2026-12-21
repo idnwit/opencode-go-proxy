@@ -20,6 +20,7 @@ use ocp_kernel_keypool::{
 use ocp_upstream_contract::{UpstreamClient, UpstreamCredential};
 
 use crate::service::Forwarder;
+use crate::service::parse_catalog_models;
 
 /// One pool mutation reconciling runtime state toward the authoritative set.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -351,7 +352,7 @@ where
     /// one key's credential; a failed poll keeps the last snapshot.
     async fn refresh_free_models(&self, credential: &UpstreamCredential) -> bool {
         if let Ok(catalog) = self.upstream.model_catalog(credential).await {
-            *self.catalog_cache.write() = Some(catalog.as_bytes().to_vec());
+            *self.catalog_models.write() = parse_catalog_models(catalog.as_bytes());
         }
         match self.upstream.free_models(credential).await {
             Ok(models) => {
