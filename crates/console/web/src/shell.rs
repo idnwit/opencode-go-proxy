@@ -50,6 +50,16 @@ document.addEventListener('click', async (event) => {
     if (dialog) dialog.close();
     else dialogClose.closest('.fe-drawer')?.remove();
   }
+  const modeBtn = event.target.closest('[data-trace-mode-btn]');
+  if (modeBtn) {
+    const dialog = modeBtn.closest('dialog[data-trace-mode]');
+    if (dialog) {
+      dialog.setAttribute('data-trace-mode', modeBtn.getAttribute('data-trace-mode-btn'));
+      dialog.querySelectorAll('[data-trace-mode-btn]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', btn.getAttribute('data-trace-mode-btn') === dialog.getAttribute('data-trace-mode') ? 'true' : 'false');
+      });
+    }
+  }
   if (event.target.matches('dialog')) event.target.close();
 });
 document.addEventListener('keydown', (event) => {

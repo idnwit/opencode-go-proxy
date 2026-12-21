@@ -36,6 +36,7 @@ mod tests;
 mod testsupport;
 #[cfg(test)]
 mod token_usage_tests;
+mod trace_messages;
 
 pub use ops::{ConsoleAliasOperations, ConsoleOperations};
 
