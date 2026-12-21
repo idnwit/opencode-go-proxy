@@ -143,8 +143,16 @@ fn valid_hostname(host: &str) -> bool {
 }
 
 pub(crate) fn decode_base64(input: &str) -> Option<Vec<u8>> {
-    let bytes = input.as_bytes();
-    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
+    // Clerk publishable keys carry unpadded base64; accept both padded and
+    // unpadded input by restoring the missing `=` trail before decoding.
+    let mut bytes = input.as_bytes().to_vec();
+    match bytes.len() % 4 {
+        0 => {}
+        2 => bytes.extend_from_slice(b"=="),
+        3 => bytes.push(b'='),
+        _ => return None,
+    }
+    if bytes.is_empty() {
         return None;
     }
     let pad = if bytes.ends_with(b"==") {
@@ -221,6 +229,22 @@ mod tests {
         let unpadded =
             PublishableKey::parse("pk_live_YXV0aC5leGFtcGxlLnRlc3Qk").expect("unpadded pk");
         assert_eq!(unpadded.frontend_api_host(), "auth.example.test");
+
+        // Real Clerk keys are unpadded: `open-hagfish-3131.clerk.accounts.dev$`
+        // is 37 bytes -> 52 padded base64 chars, shipped without the `==` tail.
+        let real =
+            PublishableKey::parse("pk_test_b3Blbi1oYWdmaXNoLTMxMzEuY2xlcmsuYWNjb3VudHMuZGV2JA")
+                .expect("unpadded real-world pk");
+        assert_eq!(real.env(), ClerkKeyEnv::Test);
+        assert_eq!(
+            real.frontend_api_host(),
+            "open-hagfish-3131.clerk.accounts.dev"
+        );
+        // The same key with the `==` trail restored must parse identically.
+        let padded =
+            PublishableKey::parse("pk_test_b3Blbi1oYWdmaXNoLTMxMzEuY2xlcmsuYWNjb3VudHMuZGV2JA==")
+                .expect("padded real-world pk");
+        assert_eq!(padded, real);
     }
 
     #[test]
