@@ -1773,10 +1773,28 @@ async fn request_drawer_renders_traced_body_and_phase1_metrics() {
         Some("event: message_start\ndata: {\"reply\":\"hi-trace\"}\n\ndata: [DONE]\n".to_owned());
     let mut xml_entry = live_request("req-trace-xml", "user-1", "kimi-k3");
     xml_entry.request_body = Some("<root><msg>hello-xml</msg></root>".to_owned());
+    let mut chat_entry = live_request("req-trace-chat", "user-1", "kimi-k3");
+    chat_entry.protocol = ProtocolFamily::AnthropicMessages;
+    chat_entry.request_body = Some(
+        r#"{"system":"You are helpful.","messages":[{"role":"user","content":"Hello there"},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"path":"notes.txt"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"file contents"}]}],"tools":[{"name":"Read","description":"Read a file from disk","input_schema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}]}"#
+            .to_owned(),
+    );
+    chat_entry.response_body = Some(concat!(
+        "event: message_start\n",
+        r#"data: {"type":"message_start","message":{}}"#,
+        "\n\nevent: content_block_start\n",
+        r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+        "\n\nevent: content_block_delta\n",
+        r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Folded reply"}}"#,
+        "\n\nevent: message_delta\n",
+        r#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}"#,
+        "\n"
+    ).to_owned());
     {
         let mut guard = live.0.lock().expect("live lock");
         guard.push(entry);
         guard.push(xml_entry);
+        guard.push(chat_entry);
     }
 
     let list = router
@@ -1811,6 +1829,10 @@ async fn request_drawer_renders_traced_body_and_phase1_metrics() {
         ("fe-dialog fe-dialog--fullscreen", "fullscreen dialog class"),
         ("fe-trace-split", "split pane"),
         ("fe-trace-pane", "trace pane"),
+        ("data-trace-mode=\"messages\"", "default messages mode"),
+        ("data-trace-mode-btn", "mode toggle buttons"),
+        ("fe-trace-chat", "chat preview"),
+        ("Response — folded from 1 SSE events", "response divider"),
         (r#"<pre class="fe-trace-pre">"#, "trace pre"),
         (">JSON<", "json format badge"),
         (">SSE<", "sse format badge"),
@@ -1826,8 +1848,30 @@ async fn request_drawer_renders_traced_body_and_phase1_metrics() {
     ] {
         assert!(body.contains(needle), "case={case}: {body}");
     }
-
+    assert!(
+        body.contains(
+            "Request body could not be reassembled as a conversation — switch to Raw to inspect it."
+        ),
+        "case=request-not-reassembled notice: {body}"
+    );
+    assert!(
+        !body.contains("Request (raw — could not reassemble)"),
+        "case=no raw fallback pane title in messages mode: {body}"
+    );
+    let chat_section = body
+        .split_once("fe-trace-chat")
+        .map(|(_, rest)| rest)
+        .unwrap_or("");
+    assert!(
+        !chat_section.contains("fe-trace-pane"),
+        "case=no trace pane inside chat: {body}"
+    );
+    assert!(
+        !chat_section.contains("Request (raw"),
+        "case=no raw fallback inside chat: {body}"
+    );
     let xml_drawer = router
+        .clone()
         .oneshot(authed("/requests/req-trace-xml"))
         .await
         .expect("xml drawer");
@@ -1840,4 +1884,83 @@ async fn request_drawer_renders_traced_body_and_phase1_metrics() {
     ] {
         assert!(xml_body.contains(needle), "case={case}: {xml_body}");
     }
+
+    let chat_drawer = router
+        .oneshot(authed("/requests/req-trace-chat"))
+        .await
+        .expect("chat drawer");
+    assert_eq!(chat_drawer.status(), StatusCode::OK, "case=chat drawer ok");
+    let chat_body = body_string(chat_drawer).await;
+    for (needle, case) in [
+        ("data-trace-mode=\"messages\"", "chat default messages mode"),
+        ("data-trace-mode-btn", "chat mode toggle buttons"),
+        ("fe-trace-chat", "chat preview"),
+        ("fe-chat-bubble", "chat bubble"),
+        ("fe-chat-role--user", "user role gutter"),
+        ("fe-chat-role--assistant", "assistant role gutter"),
+        ("fe-chat-role--system", "system role gutter"),
+        (">Hello there<", "folded user bubble"),
+        (">Folded reply<", "folded assistant text_delta bubble"),
+        ("You are helpful.", "folded system prompt"),
+        ("System prompt — 16 chars", "system details summary"),
+        (
+            "Response — folded from 4 SSE events",
+            "chat response divider",
+        ),
+        ("fe-chat-foot", "chat usage foot"),
+        ("end_turn", "stop reason in foot"),
+        ("out 3", "output tokens in foot"),
+        ("fe-trace-split", "chat split pane retained"),
+        (">SSE<", "chat sse format badge"),
+        ("Available tools (1)", "available tools divider"),
+        ("Declared in request — not calls", "tools caption"),
+        ("fe-chat-tool--def", "tool definition card class"),
+        ("input — 25 chars", "tool call input summary"),
+        ("output — 13 chars", "tool result output summary"),
+        ("toolu_1", "tool call id"),
+        (">Read<", "tool definition name"),
+        ("Read a file from disk", "tool definition description"),
+        ("parameters schema", "tool schema details"),
+        (r#""path": {"#, "tool schema content"),
+    ] {
+        assert!(chat_body.contains(needle), "case={case}: {chat_body}");
+    }
+    let chat_section = chat_body
+        .split_once("fe-trace-chat")
+        .map(|(_, rest)| rest)
+        .unwrap_or("");
+    assert!(
+        chat_section.contains("Available tools (1)") && chat_section.contains(">Read<"),
+        "case=available tools section inside chat: {chat_body}"
+    );
+    // Tool declarations are request context: they lead the timeline,
+    // before the first conversation message and the response divider.
+    let tools_pos = chat_section
+        .find("Available tools (1)")
+        .expect("case=available tools divider present");
+    let first_message_pos = chat_section
+        .find("You are helpful.")
+        .expect("case=first conversation message present");
+    let response_pos = chat_section
+        .find("Response — folded from 4 SSE events")
+        .expect("case=response divider present");
+    assert!(
+        tools_pos < first_message_pos && tools_pos < response_pos,
+        "case=tool declarations precede conversation and response: {chat_body}"
+    );
+    assert!(
+        chat_section.contains(r#""path": {"#),
+        "case=tool schema inside chat: {chat_body}"
+    );
+    // The tool result card head (immediately before its output summary)
+    // carries the paired tool call's name, not a bare "tool result".
+    let result_pos = chat_section
+        .find("output — 13 chars")
+        .expect("case=tool result output summary present");
+    let result_head = &chat_section[..result_pos];
+    let result_head = &result_head[result_head.rfind("fe-chat-tool__name").unwrap_or(0)..];
+    assert!(
+        result_head.contains(">Read<") && result_head.contains("toolu_1"),
+        "case=tool result shows paired tool name: {chat_body}"
+    );
 }
