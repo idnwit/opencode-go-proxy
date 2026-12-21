@@ -12,20 +12,26 @@
 //! acquires and releases inside a single synchronous function, never across
 //! an await point or I/O.
 
-use std::collections::{HashMap, HashSet};
+mod aliases;
+mod headers;
+
+pub(crate) use aliases::parse_catalog_models;
+pub(crate) use headers::{downstream_headers, is_sse};
+
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use parking_lot::{Mutex, RwLock};
 
-use ocp_edge_api::{DownstreamHeader, ErrorCode, InferenceHandler, InferenceRequest, ProxyError};
+use ocp_edge_api::{ErrorCode, InferenceHandler, InferenceRequest, ProxyError};
 use ocp_kernel_keypool::{
     FailureKind, KeyId, KeyPool, KeyPoolError, KeySelection, KeyStatus, MeterPolicy, SessionId,
-    UpstreamMeters,
+    UpstreamMeters, catalog_permits,
 };
 use ocp_kernel_quota::ModelId;
 use ocp_pipeline_core::ProtocolFamily;
 use ocp_pipeline_transforms::{IngressRewrite, IngressRewriteConfig, SharedUsageExtension};
-use ocp_upstream_contract::{UpstreamClient, UpstreamResponseHead};
+use ocp_upstream_contract::UpstreamClient;
 
 use crate::ForwardExchange;
 use crate::material::KeyMaterialPort;
@@ -62,7 +68,9 @@ where
     key_material: K,
     keypool: Mutex<KeyPool>,
     free_models: RwLock<HashSet<String>>,
-    pub(crate) catalog_cache: RwLock<Option<Vec<u8>>>,
+    /// Parsed model ids of the last successful catalog, so alias availability
+    /// never re-parses the payload per target per request.
+    pub(crate) catalog_models: RwLock<Option<BTreeSet<String>>>,
     /// Latest priced-model catalog entries per key id: display data reported
     /// in pool sync, never read by selection or metering.
     pub(crate) priced_models:
@@ -76,37 +84,6 @@ where
     pub(crate) ids: IdGenFn,
     pub(crate) sink: UsageSink,
     pub(crate) ops: std::sync::Arc<crate::ops::OpsCounters>,
-}
-
-pub(crate) fn is_sse(head: &UpstreamResponseHead) -> bool {
-    head.headers().iter().any(|h| {
-        h.name().eq_ignore_ascii_case("content-type")
-            && h.value()
-                .to_ascii_lowercase()
-                .starts_with("text/event-stream")
-    })
-}
-
-/// Drops hop-by-hop and transport-managed headers; everything else passes
-/// through unchanged. RFC 7230 §6.1: the static hop-by-hop list plus any
-/// header the upstream nominated in its `Connection` header. `content-length`
-/// is transport-managed — the downstream leg recomputes it for streaming
-/// bodies — so it is stripped beyond the RFC list.
-pub(crate) fn downstream_headers(head: &UpstreamResponseHead) -> Vec<DownstreamHeader> {
-    let nominated = ocp_edge_api::hop::connection_nominations(
-        head.headers()
-            .iter()
-            .filter(|h| h.name().eq_ignore_ascii_case("connection"))
-            .map(|h| h.value()),
-    );
-    head.headers()
-        .iter()
-        .filter(|h| {
-            !ocp_edge_api::hop::is_stripped(h.name(), &nominated)
-                && !h.name().eq_ignore_ascii_case("content-length")
-        })
-        .map(|h| DownstreamHeader::new(h.name().to_owned(), h.value().to_owned()))
-        .collect()
 }
 
 impl<U, V, K> Forwarder<U, V, K>
@@ -141,7 +118,7 @@ where
             key_material,
             keypool: Mutex::new(keypool),
             free_models: RwLock::new(HashSet::new()),
-            catalog_cache: RwLock::new(None),
+            catalog_models: RwLock::new(None),
             priced_models: RwLock::new(std::collections::HashMap::new()),
             traced_upstream_keys: RwLock::new(HashSet::new()),
             rewrite_config,
@@ -191,6 +168,11 @@ where
             config.user_agent().to_owned(),
             config.inject_include_usage(),
         ))
+    }
+
+    /// Returns the provider's last-known free-model ids.
+    pub fn free_models(&self) -> HashSet<String> {
+        self.free_models.read().clone()
     }
 
     /// Runs `f` with exclusive access to the pool, the guard never escaping
@@ -305,7 +287,6 @@ where
             session_id: session.clone(),
             protocol: request.protocol(),
             request_model,
-            downstream_model: request.routed_model().map(str::to_owned),
             started_at_unix_ms,
             trace_enabled: validated.trace_enabled(),
         }
@@ -327,7 +308,6 @@ where
             user_id: seed.user_id.clone(),
             downstream_key_id: seed.downstream_key_id.clone(),
             provider: self.provider.clone(),
-            downstream_model: seed.downstream_model.clone(),
             upstream_key_id: key_id.clone(),
             session_id: seed.session_id.clone(),
             protocol: seed.protocol,
@@ -389,7 +369,6 @@ pub(crate) struct UsageFactsSeed {
     pub(crate) session_id: SessionId,
     pub(crate) protocol: ProtocolFamily,
     pub(crate) request_model: Option<String>,
-    pub(crate) downstream_model: Option<String>,
     pub(crate) started_at_unix_ms: u64,
     pub(crate) trace_enabled: bool,
 }
@@ -415,18 +394,24 @@ where
 {
     type Exchange = ForwardExchange<U::Exchange>;
 
-    async fn catalog(&self, credential: &str) -> Result<Vec<u8>, ProxyError> {
+    async fn validate_catalog_access(&self, credential: &str) -> Result<(), ProxyError> {
         self.validator
             .validate(credential, UNKNOWN_MODEL, (self.clock)() / 1000)
             .await?;
-        if self.pool_statuses((self.clock)() / 1000).is_empty() {
-            return Ok(b"{\"object\":\"list\",\"data\":[]}".to_vec());
+        Ok(())
+    }
+
+    /// Reports whether this partition can serve `model` for alias filtering
+    /// (`docs/specs/core/10-model-aliases.md` availability): a known catalog
+    /// must list the id, and the pool must have an eligible key under the
+    /// model's meter policy. An unknown catalog never excludes.
+    fn model_available(&self, model: &str) -> bool {
+        let now = (self.clock)() / 1000;
+        if !catalog_permits(self.catalog_models.read().as_ref(), model) {
+            return false;
         }
-        Ok(self
-            .catalog_cache
-            .read()
-            .clone()
-            .unwrap_or_else(|| b"{\"object\":\"list\",\"data\":[]}".to_vec()))
+        let policy = self.meter_policy_for_model(Some(model));
+        self.with_pool(|pool| pool.has_eligible(policy, now))
     }
 
     async fn open(&self, request: InferenceRequest) -> Result<Self::Exchange, ProxyError> {
@@ -437,9 +422,8 @@ where
         // A missing or unparseable model falls back to the never-matching
         // unknown model: total quota dimensions still enforce, per-model
         // dimensions never apply.
-        let model = request
-            .routed_model()
-            .or(request_model.as_deref())
+        let model = request_model
+            .as_deref()
             .filter(|m| ModelId::new(*m).is_ok())
             .unwrap_or(UNKNOWN_MODEL)
             .to_owned();

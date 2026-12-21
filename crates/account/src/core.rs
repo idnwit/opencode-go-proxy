@@ -13,7 +13,8 @@ use ocp_internal_api::{
 };
 use ocp_kernel_accounts::UserId;
 use ocp_storage_contract::{
-    AccountStore, KeyPoolStore, OpsCheckpointStore, QuotaStore, TimeSeriesStore, UsageStore,
+    AccountStore, AliasStore, KeyPoolStore, OpsCheckpointStore, QuotaStore, TimeSeriesStore,
+    UsageStore,
 };
 
 use crate::error::AccountError;
@@ -184,6 +185,7 @@ where
         + QuotaStore
         + KeyPoolStore
         + OpsCheckpointStore
+        + AliasStore
         + Clone
         + Send
         + Sync

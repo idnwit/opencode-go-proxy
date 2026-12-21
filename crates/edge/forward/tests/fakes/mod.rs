@@ -97,24 +97,30 @@ impl UpstreamExchange for FakeExchange {
     }
 }
 
+/// Attempt log `(session id, credential, body)` shared by the fake and its
+/// probe clones.
+type AttemptLog = Arc<Mutex<Vec<(String, String, Vec<u8>)>>>;
+
 /// One scripted fake upstream client. Each `open_exchange` pops one script;
-/// credentials are recorded per attempt.
+/// credentials are recorded per attempt. Cloning shares the same scripted
+/// state, so a test can keep a probe handle after the forwarder owns one.
+#[derive(Clone)]
 pub(crate) struct FakeUpstream {
-    scripts: Mutex<VecDeque<Script>>,
-    attempts: Mutex<Vec<(String, String, Vec<u8>)>>,
-    exchange_states: Mutex<Vec<Arc<Mutex<ExchangeObservations>>>>,
-    usage_meter: Mutex<Option<(bool, u8, u64)>>,
-    free_models_result: Mutex<Result<HashSet<String>, UpstreamError>>,
+    scripts: Arc<Mutex<VecDeque<Script>>>,
+    attempts: AttemptLog,
+    exchange_states: Arc<Mutex<Vec<Arc<Mutex<ExchangeObservations>>>>>,
+    usage_meter: Arc<Mutex<Option<(bool, u8, u64)>>>,
+    free_models_result: Arc<Mutex<Result<HashSet<String>, UpstreamError>>>,
 }
 
 impl FakeUpstream {
     pub(crate) fn new(scripts: Vec<Script>) -> Self {
         Self {
-            scripts: Mutex::new(scripts.into()),
-            attempts: Mutex::new(Vec::new()),
-            exchange_states: Mutex::new(Vec::new()),
-            usage_meter: Mutex::new(None),
-            free_models_result: Mutex::new(Ok(HashSet::new())),
+            scripts: Arc::new(Mutex::new(scripts.into())),
+            attempts: Arc::new(Mutex::new(Vec::new())),
+            exchange_states: Arc::new(Mutex::new(Vec::new())),
+            usage_meter: Arc::new(Mutex::new(None)),
+            free_models_result: Arc::new(Mutex::new(Ok(HashSet::new()))),
         }
     }
 

@@ -8,7 +8,7 @@ All locks are `parking_lot` types per `.rules/architecture.md` §Ownership rule 
 
 ## Entries
 
-### 1. `KeyPool` selection state machine — `crates/edge/forward/src/service.rs`
+### 1. `KeyPool` selection state machine — `crates/edge/forward/src/service/mod.rs`
 
 - **Lock**: one `parking_lot::Mutex<KeyPool>` (write-frequent: selection mutates per request).
 - **State protected**: sticky session map, round-robin cursor, per-key status, cooldowns, meter snapshots.
@@ -16,7 +16,7 @@ All locks are `parking_lot` types per `.rules/architecture.md` §Ownership rule 
 - **Why a lock**: selection and failover are atomic check-and-set mutations on `&mut` state that must be synchronous — the forwarder's `open` path cannot tolerate a scheduling hop per key probe before first byte. All operations are CPU-only, nanosecond-scale.
 - **Why nothing simpler**: a `watch` snapshot cannot perform atomic mutation. An owner actor would be correct but serializes the same operations through a bounded channel plus a dedicated task, adding a channel round-trip to the hottest path in the system (P2) for zero behavioral gain: the operations are trivially non-blocking, so there is no cross-await hazard to remove. If pool mutation ever requires async I/O, the actor upgrade documented in the crate README becomes mandatory.
 
-### 2. Pool flags — `crates/edge/forward/src/service.rs`
+### 2. Pool flags — `crates/edge/forward/src/service/mod.rs`
 
 - **Locks**: `parking_lot::RwLock<HashSet<String>>` (`free_models`), `parking_lot::RwLock<HashSet<KeyId>>` (`traced_upstream_keys`) — read-mostly.
 - **State protected**: the cached free-model set from the upstream catalog; the set of upstream keys with trace mode active.
@@ -50,8 +50,8 @@ All locks are `parking_lot` types per `.rules/architecture.md` §Ownership rule 
 
 ### 6. Pool runtime registry — `crates/account/src/sync.rs`
 
-- **Locks**: three `parking_lot::RwLock`s inside `RuntimeRegistry` (runtime statuses, invalid-credential latches, authoritative entries) — write-rare (one sync round per interval), read per page render.
-- **State protected**: last-known proxy-reported pool state used for console rendering and recovery signalling.
+- **Locks**: four `parking_lot::RwLock`s inside `RuntimeRegistry` (runtime statuses, pending meter-refresh key ids, invalid-credential latches, authoritative entries) — write-rare (one sync round per interval), read per page render.
+- **State protected**: last-known proxy-reported pool state used for console rendering and recovery signalling, plus the at-most-once operator meter-refresh queue riding one sync response.
 - **Call sites**: written inside `POST /proxy/pool/sync` handling (~every 10 s); read by `/admin/pool` and member drill-down renders.
 - **Why a lock**: writes and reads are small map operations with no I/O inside. The latch clear/set interleavings stay inside single synchronous functions of the sync handler.
 - **Why nothing simpler**: a `watch` snapshot fits the read side, but the sync handler performs interdependent multi-field mutations (latch vs authoritative vs report) that must not be observable half-applied; scoped locks keep each mutation atomic without rebuilding and republishing a combined snapshot in the middle of response construction. An actor would serialize sync handling against page renders with no behavioral benefit.
@@ -96,13 +96,21 @@ All locks are `parking_lot` types per `.rules/architecture.md` §Ownership rule 
 - **Why a lock**: recording must be callable from synchronous, possibly non-async contexts — stream finalization runs from `Drop` where no `.await` exists, the exact constraint of entry 9. Every operation is a bounded CPU increment; key cardinality is bounded by pool size.
 - **Why nothing simpler**: a channel `send().await` is impossible in `Drop` and `try_send` would silently drop quality data under burst load; a `watch` snapshot cannot perform atomic multi-field increments. No mutation performs I/O, so no cross-await hazard exists to justify an owner actor.
 
-### 12. Provider runtime snapshots — `crates/app/src/shared_upstream.rs`, `crates/edge/forward/src/service.rs`
+### 12. Provider runtime snapshots — `crates/app/src/shared_upstream.rs`, `crates/edge/forward/src/service/mod.rs`
 
-- **Locks**: per-provider `parking_lot::RwLock` maps for credential-bound clients and per-key usage extensions; one `RwLock<Option<Vec<u8>>>` for the provider catalog cache.
-- **State protected**: validated, RAM-only client assemblies, immutable usage-extension handles, and the last successful catalog payload.
-- **Call sites**: `replace_clients` and `update_key_extensions` during pool sync; `client_for` and usage-fact construction during inference; `refresh_free_models` writes the catalog after I/O and `catalog` clones it for authenticated discovery.
+- **Locks**: per-provider `parking_lot::RwLock` maps for credential-bound clients and per-key usage extensions; one `RwLock<Option<BTreeSet<String>>>` for the model ids parsed from the last successful catalog, and one `RwLock<HashMap<String, Vec<PricedModel>>>` for the last-known priced-model entries per key.
+- **State protected**: validated, RAM-only client assemblies, immutable usage-extension handles, the last-known model-id availability snapshot, and priced-model display entries.
+- **Call sites**: `replace_clients` and `update_key_extensions` during pool sync; `client_for` and usage-fact construction during inference; `refresh_free_models` rewrites parsed model ids after I/O; alias target-availability filtering reads them per request; meter/catalog polls rewrite priced-model snapshots and pool-sync reports read them.
 - **Why a lock**: sync and inference run concurrently; reads clone immutable handles and release guards before any I/O. Writes replace bounded snapshots assembled outside the lock.
 - **Why nothing simpler**: immutable `Arc` alone cannot replace snapshots after configuration changes; an actor adds a request-path round trip, while `watch` requires equivalent snapshot plumbing without simplifying these synchronous lookups.
+
+### 13. Shared model-alias table — `crates/edge/forward/src/aliases.rs`
+
+- **Lock**: one `parking_lot::RwLock<BTreeMap<String, AliasDefinition>>` inside `SharedAliases` — read-mostly: one lookup per request, wholesale replacement per sync round.
+- **State protected**: the installed alias namespace the provider router uses for strict client model admission.
+- **Call sites**: `replace_all` from the pool-sync loop (every sync interval); `replace_definitions` from boot seeding and single-process console alias mutations; `get` per inference request during strict alias resolution; `definitions` per downstream catalog render.
+- **Why a lock**: lookups clone one immutable definition and replacement swaps the whole map; both are trivially non-blocking CPU work with no I/O inside.
+- **Why nothing simpler**: `watch` offers the same snapshot semantics with no simpler read path, while an actor would add a channel round-trip to the routing hot path (P2) without removing a cross-await hazard — no mutation performs I/O.
 
 ## Review checklist
 

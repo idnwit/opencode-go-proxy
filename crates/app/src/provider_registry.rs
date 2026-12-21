@@ -38,6 +38,45 @@ impl ProviderCatalog for StaticProviderCatalog {
     }
 }
 
+/// Catalog view containing only the provider partitions a composition wired.
+///
+/// The single-process dev/test path wires only the opencode-go provider forwarder.
+/// Advertising the full static catalog there would let operators store keys
+/// the edge cannot route honestly; validation therefore fails closed for every
+/// unwired provider id.
+pub(crate) struct WiredProviderCatalog {
+    provider: &'static str,
+}
+
+impl WiredProviderCatalog {
+    /// Creates the catalog view for one wired provider partition.
+    pub(crate) fn single(provider: &'static str) -> Self {
+        Self { provider }
+    }
+}
+
+impl ProviderCatalog for WiredProviderCatalog {
+    fn definitions(&self) -> Vec<ProviderDefinition> {
+        StaticProviderCatalog
+            .definitions()
+            .into_iter()
+            .filter(|definition| definition.id == self.provider)
+            .collect()
+    }
+
+    fn validate(
+        &self,
+        provider: &str,
+        credential: &str,
+        config_json: &str,
+    ) -> Result<(), ProviderConfigError> {
+        if provider != self.provider {
+            return Err(ProviderConfigError);
+        }
+        StaticProviderCatalog.validate(provider, credential, config_json)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ProviderAssemblyConfig {
     pub opencode_base_url: String,
@@ -152,6 +191,28 @@ mod tests {
             StaticProviderCatalog
                 .validate("local-openai", "", "{}")
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn wired_catalog_hides_and_rejects_unwired_providers() {
+        use super::WiredProviderCatalog;
+
+        let catalog = WiredProviderCatalog::single("opencode-go");
+        let definitions = catalog.definitions();
+        assert_eq!(definitions.len(), 1, "case=only wired provider visible");
+        assert_eq!(definitions[0].id, "opencode-go");
+        assert!(
+            catalog
+                .validate("deepseek", "sk-deepseek-test-material", "{}")
+                .is_err(),
+            "case=unwired provider validation fails closed"
+        );
+        assert!(
+            catalog
+                .validate("opencode-go", "oc_sk_validkey00000001", "{}")
+                .is_ok(),
+            "case=wired provider validation delegates"
         );
     }
 }

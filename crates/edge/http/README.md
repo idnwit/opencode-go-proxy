@@ -10,9 +10,10 @@ lives here.
 
 - Routes implement docs/specs/core/01-downstream-api.md:
   `POST /anthropic/v1/messages`, `POST /openai/v1/responses`,
-  `POST /openai/v1/chat/completions`. Any other path is the default `404`,
-  which never contacts upstream. The model-catalog endpoint is a contract gap
-  (`TBD:` no catalog method exists in the edge-api inference contract).
+  `POST /openai/v1/chat/completions`, and `GET /openai/v1/models`. Any other
+  path is the default `404`, which never contacts upstream. The transport only
+  delegates catalog behavior to the composed edge handler; strict alias-only
+  discovery is owned by `edge/forward`'s provider router.
 - Admin and `/proxy/*` routes are not served here; admin operations are htmx
   routes on the console service and `/proxy/*` lives with the account core.
 - Bearer extraction and hop-by-hop removal happen at the boundary; everything
@@ -37,7 +38,7 @@ exchange errors surface as one terminal stream error.
 ## Quick start
 
 ```rust,ignore
-let server = HttpServer::inference_only(config, Arc::new(forwarder));
+let server = HttpServer::inference_only(config, Arc::new(edge_handler));
 server.serve().await?;
 ```
 
@@ -55,3 +56,4 @@ server.serve().await?;
 - `Connection`-nominated request headers never reach upstream; nominated
   response headers never reach downstream
 - exchange errors surface as terminal stream errors, never silent EOF
+- the default model-catalog contract validates access before returning an empty list

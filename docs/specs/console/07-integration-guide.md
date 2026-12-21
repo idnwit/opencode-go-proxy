@@ -15,7 +15,7 @@ Abstract: Members need copy-pasteable instructions for pointing coding agents at
    - per-harness configuration for the harnesses named in `../core/01-downstream-api.md`: Claude Code, Codex, and generic OpenAI-compatible tooling,
    - the exact downstream paths the edge serves,
    - session stickiness via `x-opencode-session`, including that the proxy synthesizes one when absent,
-   - the model catalog endpoint for client-side discovery.
+   - the model catalog endpoint for client-side discovery, including that clients must choose one of the operator-configured alias ids because upstream model ids are not valid downstream inference names.
 4. The edge base URL renders from optional operator configuration `OCP_EDGE_PUBLIC_URL` on the console service. When unset, the page renders the literal placeholder `<edge-url>` and a note that the operator must substitute the deployed proxy address — fabricating a URL the console cannot know would be worse than an honest placeholder.
 5. `OCP_EDGE_PUBLIC_URL` is display-only: it influences no request routing, validation, or auth behavior, and is validated as a structural `http`/`https` URL when present.
 6. The page follows the design system (`docs/design/DESIGN.md`): document shell, sidebar navigation with the entry highlighted, code blocks for every copyable command.

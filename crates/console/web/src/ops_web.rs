@@ -13,7 +13,9 @@ use ocp_console_usecases::{
 use ocp_kernel_accounts::{DownstreamKeyId, TeamId, TokenName, UserId};
 use ocp_kernel_keypool::KeyId;
 use ocp_kernel_quota::QuotaPolicy;
-use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, TimeSeriesStore, UsageStore};
+use ocp_storage_contract::{
+    AccountStore, AliasStore, KeyPoolStore, QuotaStore, TimeSeriesStore, UsageStore,
+};
 use ocp_upstream_contract::UpstreamClient;
 
 use crate::ConsoleWeb;
@@ -25,6 +27,7 @@ where
         + UsageStore
         + QuotaStore
         + KeyPoolStore
+        + AliasStore
         + TimeSeriesStore
         + Send
         + Sync

@@ -40,3 +40,4 @@ Usage:
 - Concurrent appends retain every record with distinct ids.
 - Duplicate record ids conflict atomically and store nothing, including under concurrent appends, within retained records only.
 - Limitation: retention keeps the newest 100000 records; an evicted record id can be appended again, unlike SQLite's global unique-id rule. `TBD: bounded dedupe horizon across eviction`.
+- Alias definitions and their audit trail round-trip with deterministic id ordering; deleting an absent alias returns not found.

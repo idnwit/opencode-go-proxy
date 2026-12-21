@@ -4,9 +4,10 @@
 
 use std::collections::HashMap;
 
+use crate::eligibility::key_eligible;
 use crate::types::{
     DisableReason, KeyId, KeyLifecycle, KeyPoolError, KeySelection, KeyState, KeyStatus,
-    MeterPolicy, MeterStatus, SessionId, UpstreamMeters,
+    MeterPolicy, SessionId, UpstreamMeters,
 };
 use crate::{
     FAILURE_COOLDOWN_SECS, FailureKind, MAX_STICKY_SESSIONS, RATE_LIMIT_COOLDOWN_SECS,
@@ -380,29 +381,40 @@ impl KeyPool {
         None
     }
 
+    /// Reports whether any key is selectable under `policy` at `now`.
+    ///
+    /// Alias availability (`docs/specs/core/10-model-aliases.md`) needs the
+    /// eligibility answer without binding a session or moving the round-robin
+    /// cursor, so this mirrors [`Self::pick_round_robin`]'s search space as a
+    /// pure query.
+    pub fn has_eligible(&self, policy: MeterPolicy, now: UnixSeconds) -> bool {
+        self.keys.iter().any(|entry| {
+            key_eligible(
+                entry.state.at(now),
+                &entry.meters,
+                entry.free_models_enabled,
+                policy,
+                now,
+            )
+        })
+    }
+
     fn is_active(&self, index: usize, now: UnixSeconds) -> bool {
         self.keys[index].state.at(now) == KeyLifecycle::Active
             && !self.keys[index].meters.unavailable(now)
     }
 
     /// A key is eligible when lifecycle-active at `now` and no fresh rolling
-    /// or monthly meter reports `rate-limited` (spec: quota awareness).
+    /// or monthly meter reports `rate-limited` (spec: quota awareness). The
+    /// shared [`key_eligible`] predicate is the same one console views use.
     fn eligible(&self, index: usize, now: UnixSeconds) -> bool {
         let entry = &self.keys[index];
-        if !self.is_active(index, now) {
-            return false;
-        }
-        !meter_rate_limited(entry.meters.rolling(), now)
-            && !meter_rate_limited(entry.meters.monthly(), now)
-    }
-}
-
-fn meter_rate_limited(snapshot: Option<&crate::MeterSnapshot>, now: UnixSeconds) -> bool {
-    match snapshot {
-        Some(snap) => {
-            snap.status() == MeterStatus::RateLimited
-                && now.saturating_sub(snap.observed_at_unix()) < METER_STALENESS_SECS
-        }
-        None => false,
+        key_eligible(
+            entry.state.at(now),
+            &entry.meters,
+            entry.free_models_enabled,
+            MeterPolicy::Strict,
+            now,
+        )
     }
 }

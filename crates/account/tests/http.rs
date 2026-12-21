@@ -10,7 +10,10 @@ use axum::body::{Body, Bytes};
 use axum::http::{Request, StatusCode};
 use ocp_account::{AccountCore, ServiceToken, proxy_router};
 use ocp_kernel_accounts::{Member, Role, UserId};
-use ocp_storage_contract::{AccountStore, KeyPoolStore, StoredUpstreamKey, UpstreamKeySecret};
+use ocp_storage_contract::{
+    AccountStore, AliasAuditEntry, AliasChange, AliasStore, AliasTarget, KeyPoolStore, StoredAlias,
+    StoredUpstreamKey, UpstreamKeySecret,
+};
 use ocp_storage_inmem::InMemoryStorage;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -301,6 +304,26 @@ async fn pool_sync_returns_authoritative_keys_and_latches() {
         1,
     );
     storage.upsert_upstream_key(&record).await.unwrap();
+    let alias = StoredAlias::new(
+        "fast",
+        vec![AliasTarget::new("opencode-go", "kimi-k3", 70).unwrap()],
+        1,
+        2,
+    )
+    .unwrap();
+    let audit = AliasAuditEntry::new(
+        "seed-audit",
+        "fast",
+        "seed",
+        vec![],
+        alias.targets().to_vec(),
+        2,
+    )
+    .unwrap();
+    storage
+        .apply_alias_change(AliasChange::Create(alias), audit)
+        .await
+        .unwrap();
     let router = test_router(storage);
 
     let report = json!({
@@ -325,5 +348,10 @@ async fn pool_sync_returns_authoritative_keys_and_latches() {
     assert_eq!(
         parsed["keys"][0]["material"], "oc_sk_secretmaterial000000",
         "case=material-crosses-channel"
+    );
+    assert_eq!(parsed["aliases"][0]["id"], "fast", "case=alias-id");
+    assert_eq!(
+        parsed["aliases"][0]["targets"][0]["model"], "kimi-k3",
+        "case=alias-target"
     );
 }

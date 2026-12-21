@@ -14,9 +14,9 @@ use crate::{
     SqlStorage,
     error::map_error,
     models::{
-        MemberRow, MembershipRow, OpsCheckpointRow, PrivatePolicyRow, TeamRow, TokenRow,
-        TsBatchRow, TsSampleRow, TsSeriesRow, UpstreamKeyRow, UsageRollupBatchRow, UsageRollupRow,
-        UsageRow,
+        AliasAuditRow, AliasRow, MemberRow, MembershipRow, OpsCheckpointRow, PrivatePolicyRow,
+        TeamRow, TokenRow, TsBatchRow, TsSampleRow, TsSeriesRow, UpstreamKeyRow,
+        UsageRollupBatchRow, UsageRollupRow, UsageRow,
     },
     schema::{self, SchemaState},
     uri::{self, DatabaseDialect, DatabaseTarget},
@@ -37,15 +37,22 @@ fn model_builder() -> toasty::db::Builder {
         TsSeriesRow,
         TsSampleRow,
         TsBatchRow,
-        OpsCheckpointRow
+        OpsCheckpointRow,
+        AliasRow,
+        AliasAuditRow
     ));
     builder
 }
 
 #[cfg(feature = "sqlite")]
 async fn build_sqlite(driver: Sqlite) -> Result<Db, StorageError> {
+    build_sqlite_with_pool(driver, 1).await
+}
+
+#[cfg(feature = "sqlite")]
+async fn build_sqlite_with_pool(driver: Sqlite, max_pool_size: usize) -> Result<Db, StorageError> {
     model_builder()
-        .max_pool_size(1)
+        .max_pool_size(max_pool_size)
         .build(driver)
         .await
         .map_err(map_error)
@@ -101,39 +108,61 @@ pub(crate) async fn open_uri(uri: &str) -> Result<SqlStorage, StorageError> {
 
 #[cfg(feature = "sqlite")]
 pub(crate) async fn open_memory() -> Result<SqlStorage, StorageError> {
+    let dialect = DatabaseDialect::Sqlite;
     let db = build_sqlite(Sqlite::in_memory()).await?;
     db.push_schema().await.map_err(map_error)?;
-    Ok(SqlStorage { db })
+    Ok(SqlStorage { db, dialect })
 }
 
 #[cfg(feature = "sqlite")]
 pub(crate) async fn open_sqlite_file(path: &Path) -> Result<SqlStorage, StorageError> {
+    open_sqlite_with_pool(path, 1).await
+}
+
+/// Opens a file-backed SQLite adapter with a caller-chosen connection pool,
+/// so concurrency tests can hold more than one transaction at a time.
+#[cfg(all(test, feature = "sqlite"))]
+pub(crate) async fn open_sqlite_file_for_concurrency(
+    path: &Path,
+    max_pool_size: usize,
+) -> Result<SqlStorage, StorageError> {
+    open_sqlite_with_pool(path, max_pool_size).await
+}
+
+#[cfg(feature = "sqlite")]
+async fn open_sqlite_with_pool(
+    path: &Path,
+    max_pool_size: usize,
+) -> Result<SqlStorage, StorageError> {
+    let dialect = DatabaseDialect::Sqlite;
     if check_existing_file(path).await? {
         create_private_file(path).await?;
     }
-    let mut db = build_sqlite(Sqlite::open(path)).await?;
+    let mut db = build_sqlite_with_pool(Sqlite::open(path), max_pool_size).await?;
     crate::migrate::migrate_existing_schema(&mut db).await?;
     match schema::preflight(&mut db, DatabaseDialect::Sqlite).await? {
-        SchemaState::Ready => Ok(SqlStorage { db }),
+        SchemaState::Ready => {}
         SchemaState::Fresh => {
             db.push_schema().await.map_err(map_error)?;
-            Ok(SqlStorage { db })
         }
     }
+    Ok(SqlStorage { db, dialect })
 }
 
 #[cfg(any(feature = "postgresql", feature = "mysql"))]
 async fn open_remote(url: &str, dialect: DatabaseDialect) -> Result<SqlStorage, StorageError> {
     let mut db = model_builder().connect(url).await.map_err(map_error)?;
-    crate::migrate::ensure_remote_ops_checkpoint_table(&mut db, dialect).await?;
-    crate::migrate::ensure_remote_upstream_key_columns(&mut db, dialect).await?;
+    crate::remote_migrate::ensure_remote_ops_checkpoint_table(&mut db, dialect).await?;
+    crate::remote_migrate::ensure_remote_upstream_key_columns(&mut db, dialect).await?;
+    crate::alias_migrate::ensure_remote_alias_tables(&mut db, dialect).await?;
     match schema::preflight(&mut db, dialect).await? {
-        SchemaState::Ready => Ok(SqlStorage { db }),
+        SchemaState::Ready => {}
         SchemaState::Fresh => {
             db.push_schema().await.map_err(map_error)?;
-            Ok(SqlStorage { db })
         }
     }
+    crate::alias_migrate::ensure_mysql_alias_collation(&mut db, dialect).await?;
+    Ok(SqlStorage { db, dialect })
 }
 
 /// Checks the existing path or reports that it was absent.
@@ -492,6 +521,48 @@ mod tests {
         assert_eq!(rows[0].cache_write_tokens(), 5);
         assert_eq!(rows[0].incomplete_requests(), 0);
         assert_eq!(rows[0].first_byte_count(), 0);
+
+        // Reopen is idempotent.
+        open_sqlite_file(temp.path())
+            .await
+            .expect("idempotent reopen");
+    }
+
+    #[tokio::test]
+    async fn migrates_alias_tables_into_pre_existing_database() {
+        use ocp_storage_contract::{
+            AliasAuditEntry, AliasChange, AliasStore, AliasTarget, StoredAlias,
+        };
+
+        let temp = TempDb::new("migrate-aliases");
+        fresh_db(&temp).await;
+        raw_exec(&temp, "DROP TABLE model_aliases").await;
+        raw_exec(&temp, "DROP TABLE model_alias_audit").await;
+
+        let storage = open_sqlite_file(temp.path())
+            .await
+            .expect("migrates alias tables");
+        let alias = StoredAlias::new(
+            "fast",
+            vec![AliasTarget::new("p", "m", 1).expect("target")],
+            1,
+            2,
+        )
+        .expect("alias");
+        let audit = AliasAuditEntry::new(
+            "au-1",
+            "fast",
+            "admin-1",
+            vec![],
+            alias.targets().to_vec(),
+            2,
+        )
+        .expect("audit");
+        storage
+            .apply_alias_change(AliasChange::Create(alias), audit)
+            .await
+            .expect("alias write after migration");
+        assert_eq!(storage.list_aliases().await.expect("list").len(), 1);
 
         // Reopen is idempotent.
         open_sqlite_file(temp.path())

@@ -39,9 +39,9 @@ Downstream paths never match upstream paths one-to-one, so the provider ingress 
 | `/openai/v1/chat/completions` | `/chat/completions` |
 | `/openai/v1/responses` | `/responses` |
 | `/anthropic/v1/messages` | `/anthropic/v1/messages` |
-| `/openai/v1/models` | `/models` |
+| adapter-internal catalog request `/openai/v1/models` | `/models` |
 
-1. Rewriting applies to the exact endpoint paths only; unrecognized suffixes pass through unchanged and fail upstream as they would anywhere.
+1. Rewriting applies to the exact endpoint paths only; unrecognized suffixes pass through unchanged and fail upstream as they would anywhere. The catalog row is internal meter/availability polling only: public downstream `/openai/v1/models` serves the strict alias list of `../core/10-model-aliases.md`, never this upstream catalog.
 2. DeepSeek accepts `stream_options.include_usage` on Chat Completions exactly like the OpenAI baseline, so the sanctioned body edit carries over unchanged.
 
 ## Streaming usage shapes
@@ -79,7 +79,7 @@ Downstream paths never match upstream paths one-to-one, so the provider ingress 
 
 `GET /models` returns the OpenAI-list shape: `{ "object": "list", "data": [ { "id", "object": "model", "owned_by", "name", "context_window", "max_output_tokens", "input_modalities", "output_modalities", "effort", "api_capabilities" } ] }`.
 
-1. No pricing or cost fields exist in the catalog, so free-model detection never applies: this provider has no free tier and its catalog contributes models to the merged downstream catalog under the provider namespace (`docs/specs/core/08-provider-routing.md`).
+1. No pricing or cost fields exist in the catalog, so free-model detection never applies: this provider has no free tier. Its catalog remains provider-internal availability/display data and can be exposed downstream only through aliases (`docs/specs/core/10-model-aliases.md`).
 2. Known models at fetch time: `deepseek-flash` (text+image input, vision-capable) and `deepseek-v4-pro` (text-only); both 1M context, thinking-capable.
 
 ## Error shapes

@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod alias;
 mod error;
 mod ops;
 mod report;
@@ -8,6 +9,7 @@ mod sync;
 mod token;
 mod validate;
 
+pub use alias::{AliasTargetWire, AliasWire};
 pub use error::WireError;
 pub use ops::{
     ErrorClassWire, ErrorCountWire, FailoverCountWire, FailoverReasonWire, KeyOpsWire,

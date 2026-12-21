@@ -86,6 +86,54 @@ fn pairs(entries: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Creates one servable console alias through the real htmx flow. The target
+/// is added only after the proxy's catalog report reaches the console's
+/// last-known runtime registry, exactly like an operator would.
+async fn create_console_alias(console: &str, alias: &str, target_model: &str) {
+    let no_redirect = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("no-redirect client");
+    let created = no_redirect
+        .post(format!("{console}/admin/aliases"))
+        .form(&[("alias", alias)])
+        .send()
+        .await
+        .expect("create alias response");
+    assert_eq!(created.status(), 303, "case=alias {alias} created");
+    assert!(
+        eventually(|| async {
+            match no_redirect
+                .get(format!(
+                    "{console}/admin/aliases/{alias}/target-form?provider=opencode-go"
+                ))
+                .send()
+                .await
+            {
+                Ok(response) => response
+                    .text()
+                    .await
+                    .map(|body| body.contains(target_model))
+                    .unwrap_or(false),
+                Err(_) => false,
+            }
+        })
+        .await,
+        "case=alias {alias} catalog visible"
+    );
+    let added = no_redirect
+        .post(format!("{console}/admin/aliases/{alias}/targets"))
+        .form(&[
+            ("provider", "opencode-go"),
+            ("model", target_model),
+            ("weight", "100"),
+        ])
+        .send()
+        .await
+        .expect("add target response");
+    assert_eq!(added.status(), 303, "case=alias {alias} target added");
+}
+
 /// Boots the combined console composition exactly as `opencode-go-console`
 /// does, serving on an ephemeral loopback port.
 async fn boot_console(db_path: &str) -> String {
@@ -157,6 +205,10 @@ async fn two_service_split_proves_the_full_loop() {
     let plaintext = create_token(&client, &console).await;
     assert!(plaintext.starts_with("ocp_"), "case=token-reveal");
 
+    // Strict alias-only deployment baseline: the operator exposes `gpt-two`
+    // as a stable public alias over the catalog-backed `deepseek-v4` target.
+    create_console_alias(&console, "gpt-two", "deepseek-v4").await;
+
     // 4. Inference through the proxy: validation crosses
     // `/proxy/auth/validate`, key material arrives through pool sync — the
     // proxy config never carried it. The pool is empty until the first sync
@@ -209,7 +261,7 @@ async fn two_service_split_proves_the_full_loop() {
                 && page
                     .text()
                     .await
-                    .map(|body| body.contains("gpt-two"))
+                    .map(|body| body.contains("deepseek-v4"))
                     .unwrap_or(false)
         })
         .await,
@@ -228,7 +280,7 @@ async fn two_service_split_proves_the_full_loop() {
                 && page
                     .text()
                     .await
-                    .map(|body| body.contains("gpt-two"))
+                    .map(|body| body.contains("deepseek-v4"))
                     .unwrap_or(false)
         })
         .await,
@@ -340,6 +392,122 @@ async fn two_service_split_proves_the_full_loop() {
         })
         .await,
         "case=console-pool-actions-propagate"
+    );
+
+    // 10b. A model alias configured through the console resolves on the proxy
+    // after one sync interval: the upstream sees the target model id, never
+    // the alias. The target is added only once the console's last-known catalog
+    // lists it, which arrives through the proxy's sync reports.
+    create_console_alias(&console, "fast-alias", "muse-large").await;
+    assert!(
+        eventually(|| async {
+            let response = client
+                .post(format!("{proxy}/openai/v1/chat/completions"))
+                .header("authorization", format!("Bearer {plaintext}"))
+                .header("content-type", "application/json")
+                .body(r#"{"model":"fast-alias","stream":true,"messages":[]}"#)
+                .send()
+                .await;
+            matches!(response, Ok(r) if r.status() == 200)
+                && fake.captures().iter().any(|capture| {
+                    capture.method == "POST"
+                        && String::from_utf8_lossy(&capture.body)
+                            .contains(r#""model":"muse-large""#)
+                })
+        })
+        .await,
+        "case=alias-resolves-on-proxy"
+    );
+    // Only captures from the first resolved target onward are in scope: earlier
+    // traffic belonged to the separate `gpt-two` alias and its different target.
+    let captures = fake.captures();
+    let first_resolved = captures
+        .iter()
+        .position(|capture| {
+            capture.method == "POST"
+                && String::from_utf8_lossy(&capture.body).contains(r#""model":"muse-large""#)
+        })
+        .expect("a resolved target capture exists");
+    assert!(
+        captures[first_resolved..]
+            .iter()
+            .all(|capture| !String::from_utf8_lossy(&capture.body).contains("fast-alias")),
+        "case=alias-never-reaches-upstream"
+    );
+
+    // Deleting the alias makes the name a non-alias again: strict admission
+    // rejects it with ValidationError and no provider partition is contacted.
+    let no_redirect = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("no-redirect delete client");
+    let deleted = no_redirect
+        .post(format!("{console}/admin/aliases/fast-alias/delete"))
+        .send()
+        .await
+        .expect("delete alias response");
+    assert_eq!(deleted.status(), 303, "case=alias-deleted");
+    let mut deletion_rejected = false;
+    for _ in 0..30 {
+        let inference_before = fake
+            .captures()
+            .iter()
+            .filter(|capture| capture.method == "POST")
+            .count();
+        let response = client
+            .post(format!("{proxy}/openai/v1/chat/completions"))
+            .header("authorization", format!("Bearer {plaintext}"))
+            .header("content-type", "application/json")
+            .body(r#"{"model":"fast-alias","stream":true,"messages":[]}"#)
+            .send()
+            .await
+            .expect("post-delete inference response");
+        if response.status() == 400 {
+            let body = response.text().await.expect("post-delete error body");
+            let inference_after = fake
+                .captures()
+                .iter()
+                .filter(|capture| capture.method == "POST")
+                .count();
+            assert!(
+                body.contains("ValidationError"),
+                "case=deleted alias rejects as non-alias got={body}"
+            );
+            assert_eq!(
+                inference_after, inference_before,
+                "case=deleted alias never contacts a provider partition"
+            );
+            deletion_rejected = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    assert!(deletion_rejected, "case=deleted-alias-stops-serving");
+    let catalog_forgets_alias = eventually(|| async {
+        let response = client
+            .get(format!("{proxy}/openai/v1/models"))
+            .header("authorization", format!("Bearer {plaintext}"))
+            .send()
+            .await;
+        let Ok(response) = response else {
+            return false;
+        };
+        if response.status() != 200 {
+            return false;
+        }
+        match response.json::<serde_json::Value>().await {
+            Ok(body) => body["data"].as_array().is_some_and(|entries| {
+                entries
+                    .iter()
+                    .all(|entry| entry["id"].as_str() != Some("fast-alias"))
+            }),
+            Err(_) => false,
+        }
+    })
+    .await;
+    assert!(
+        catalog_forgets_alias,
+        "case=deleted alias disappears from discovery"
     );
 
     // 11. Surface boundaries: the proxy API requires the bearer token, and

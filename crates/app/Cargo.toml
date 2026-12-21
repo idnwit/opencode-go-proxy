@@ -39,6 +39,7 @@ parking_lot.workspace = true
 [dev-dependencies]
 sha2 = "0.10"
 reqwest = { version = "0.12.12", default-features = false, features = ["stream", "json"] }
+ocp-edge-forward = { path = "../../crates/edge/forward", features = ["test-support"] }
 ocp-mock-opencode-go = { path = "../upstream/mocks/opencode-go" }
 ocp-mock-deepseek = { path = "../upstream/mocks/deepseek" }
 ocp-mock-local-openai = { path = "../upstream/mocks/local-openai" }

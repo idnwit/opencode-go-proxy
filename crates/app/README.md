@@ -22,7 +22,10 @@ upstream meters. Both shut down gracefully after `ctrl-c`.
 `build` wires the single-process dev/test path: in-memory storage, in-process
 validation and key material, and a console router sharing live forwarding-then
 storage state. It serves inference and htmx routes only; no machine admin API
-exists.
+exists. This path wires only the `opencode-go` provider partition, so its console
+provider catalog exposes and accepts only `opencode-go` keys; multi-provider
+serving uses the two-service proxy composition. Client-facing models remain
+strict aliases in every composition.
 
 ## Configuration
 
@@ -101,6 +104,9 @@ the wired services without serving them.
 - E2E: a tightened token quota rejects the next inference request with a 429 envelope naming the exhausted dimension.
 - E2E: a 429-injected first key fails over transparently to the second key, proven by upstream captures.
 - E2E: streaming Chat Completions injects `include_usage` upstream, delivers the usage chunk downstream, and records cost.
-- Remote e2e: the proxy fails closed when the console service is unreachable, syncs the key pool, reports usage, and leaves the last-known pool serving after a failed sync round.
+- Remote e2e: the proxy fails closed when console validation fails, syncs the key pool, reports usage, and leaves the last-known pool serving after a failed sync round.
 - The meter-poll gate stays closed before the first successful pool sync and never opens if the sync loop is gone.
-- Real Claude Code, Codex, and Pi CLI round trips pass through the proxy when the binaries are installed.
+- Real Claude Code, Codex, and Pi CLI round trips pass through the proxy when the binaries are installed, each configured with an operator-created alias.
+- Pool sync installs the authoritative alias table by whole-table replacement only after a successful round; a failed round leaves the last-known aliases in place.
+- Two-service e2e: a console-created alias with a weighted target reaches the proxy on the next sync, and the upstream request body carries the target model id, never the alias. Deleting the alias makes the same public id reject `ValidationError` with no provider contact.
+- Strict alias-only e2e: the authenticated downstream catalog contains exactly the operator aliases, rejects invalid catalog credentials, and provider-prefixed or unknown inference models return `400 ValidationError` without upstream contact.

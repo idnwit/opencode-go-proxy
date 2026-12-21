@@ -66,7 +66,6 @@ where
 /// Facts needed to build exactly one record for one exchange.
 pub(crate) struct UsageFacts {
     pub(crate) provider: Option<String>,
-    pub(crate) downstream_model: Option<String>,
     pub(crate) user_id: UserId,
     pub(crate) downstream_key_id: DownstreamKeyId,
     pub(crate) upstream_key_id: KeyId,
@@ -136,9 +135,8 @@ fn effective_observation(
     match observation {
         Some(obs) => {
             let model = facts
-                .downstream_model
+                .request_model
                 .clone()
-                .or_else(|| facts.request_model.clone())
                 .or_else(|| obs.model().map(str::to_owned))?;
             Some(UsageObservation::new(
                 obs.protocol(),
@@ -157,20 +155,16 @@ fn effective_observation(
                     .map(|a| ObservedCost::from_decimal_lexeme(a.as_decimal_lexeme().to_owned())),
             ))
         }
-        None => facts
-            .downstream_model
-            .clone()
-            .or_else(|| facts.request_model.clone())
-            .map(|model| {
-                UsageObservation::new(
-                    facts.protocol,
-                    Some(model),
-                    ObservedTokens::new(None, None, None, None, None),
-                    None,
-                    None,
-                    None,
-                )
-            }),
+        None => facts.request_model.clone().map(|model| {
+            UsageObservation::new(
+                facts.protocol,
+                Some(model),
+                ObservedTokens::new(None, None, None, None, None),
+                None,
+                None,
+                None,
+            )
+        }),
     }
 }
 

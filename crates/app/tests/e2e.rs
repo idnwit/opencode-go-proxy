@@ -52,6 +52,201 @@ async fn usage_rows(
 }
 
 #[tokio::test]
+async fn console_alias_resolves_in_single_process_composition() {
+    let rig = Rig::boot(&[VALID_KEY], vec![]).await;
+    let client = client();
+    let token = rig.provision_inference(&client).await;
+
+    let created = client
+        .post(format!("{}/admin/aliases", rig.console))
+        .form(&[("alias", "dev-fast")])
+        .send()
+        .await
+        .expect("create alias response");
+    assert_eq!(created.status(), 303, "case=alias created");
+
+    // The background meter/catalog poll makes muse-large a known model; the
+    // console write-time catalog check accepts it once the sync-shaped
+    // snapshot arrives.
+    assert!(
+        eventually(|| async {
+            match client
+                .get(format!(
+                    "{}/admin/aliases/dev-fast/target-form?provider=opencode-go",
+                    rig.console
+                ))
+                .send()
+                .await
+            {
+                Ok(response) => response
+                    .text()
+                    .await
+                    .map(|body| body.contains("muse-large"))
+                    .unwrap_or(false),
+                Err(_) => false,
+            }
+        })
+        .await,
+        "case=dev alias catalog visible"
+    );
+    let added = client
+        .post(format!("{}/admin/aliases/dev-fast/targets", rig.console))
+        .form(&[
+            ("provider", "opencode-go"),
+            ("model", "muse-large"),
+            ("weight", "100"),
+        ])
+        .send()
+        .await
+        .expect("add target response");
+    assert_eq!(added.status(), 303, "case=target added");
+
+    let response = client
+        .post(format!("{}/anthropic/v1/messages", rig.edge))
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(
+            r#"{"model":"dev-fast","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"say hello"}]}"#,
+        )
+        .send()
+        .await
+        .expect("inference response");
+    assert_eq!(response.status(), 200, "case=alias serves");
+    let _ = response.text().await.expect("stream body");
+
+    let bodies: Vec<String> = rig
+        .fake
+        .captures()
+        .iter()
+        .filter(|capture| capture.method == "POST")
+        .map(|capture| String::from_utf8_lossy(&capture.body).into_owned())
+        .collect();
+    assert!(
+        bodies
+            .iter()
+            .any(|body| body.contains(r#""model":"muse-large""#)),
+        "case=upstream sees the target model"
+    );
+    assert!(
+        bodies.iter().all(|body| !body.contains("dev-fast")),
+        "case=alias never reaches upstream"
+    );
+}
+
+#[tokio::test]
+async fn strict_alias_only_catalog_and_inference_boundary() {
+    let rig = Rig::boot(&[VALID_KEY], vec![]).await;
+    let client = client();
+    let token = rig.provision_inference(&client).await;
+
+    let catalog_response = client
+        .get(format!("{}/openai/v1/models", rig.edge))
+        .header("authorization", format!("Bearer {token}"))
+        .send()
+        .await
+        .expect("catalog response");
+    assert_eq!(catalog_response.status(), 200, "case=catalog serves");
+    let catalog: serde_json::Value = catalog_response.json().await.expect("catalog json");
+    let entries = catalog["data"].as_array().expect("catalog data");
+    let ids: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| entry["id"].as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        vec!["deepseek-v4", "muse-large"],
+        "case=catalog is exactly the operator aliases"
+    );
+    assert!(
+        entries.iter().all(|entry| entry["owned_by"] == "alias"),
+        "case=every catalog entry is alias-owned"
+    );
+
+    let unauthenticated = client
+        .get(format!("{}/openai/v1/models", rig.edge))
+        .header("authorization", "Bearer ocp_unknowncatalogtoken0000001")
+        .send()
+        .await
+        .expect("unauthenticated catalog response");
+    assert_eq!(
+        unauthenticated.status(),
+        401,
+        "case=catalog still validates downstream credentials"
+    );
+
+    for (model, case) in [
+        ("opencode-go/muse-large", "provider-prefixed"),
+        ("not-configured", "unknown-bare"),
+    ] {
+        let response = client
+            .post(format!("{}/openai/v1/chat/completions", rig.edge))
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(format!(
+                r#"{{"model":"{model}","stream":true,"messages":[]}}"#
+            ))
+            .send()
+            .await
+            .expect("non-alias inference response");
+        assert_eq!(response.status(), 400, "case={case} rejects 400");
+        let body: serde_json::Value = response.json().await.expect("error envelope");
+        assert_eq!(
+            body["error"]["type"], "ValidationError",
+            "case={case} stable validation error"
+        );
+    }
+    assert!(
+        rig.fake
+            .captures()
+            .iter()
+            .all(|capture| capture.path != "/openai/v1/chat/completions"),
+        "case=non-alias never reaches upstream"
+    );
+}
+
+#[tokio::test]
+async fn single_process_console_exposes_only_wired_providers() {
+    use ocp_storage_contract::KeyPoolStore;
+
+    let rig = Rig::boot(&[VALID_KEY], vec![]).await;
+    let client = client();
+
+    let form = client
+        .get(format!("{}/admin/pool/keys/new", rig.console))
+        .send()
+        .await
+        .expect("provider form response");
+    assert_eq!(form.status(), 200, "case=provider form renders");
+    let body = form.text().await.expect("provider form body");
+    assert!(
+        body.contains(r#"value="opencode-go""#),
+        "case=wired provider offered: {body}"
+    );
+    for unwired in ["deepseek", "local-openai"] {
+        assert!(
+            !body.contains(&format!(r#"value="{unwired}""#)),
+            "case=unwired provider hidden {unwired}: {body}"
+        );
+    }
+
+    let rejected = client
+        .post(format!("{}/admin/pool/keys", rig.console))
+        .form(&[
+            ("key", "sk-deepseek-test-material"),
+            ("provider", "deepseek"),
+        ])
+        .send()
+        .await
+        .expect("unwired provider add response");
+    assert_eq!(rejected.status(), 422, "case=unwired provider rejected");
+    let keys = rig.storage().list_upstream_keys().await.expect("list keys");
+    assert!(
+        keys.iter().all(|key| key.provider() != "deepseek"),
+        "case=unwired provider key never enters storage"
+    );
+}
+
+#[tokio::test]
 async fn console_member_flow_provisions_and_manages_tokens() {
     let rig = Rig::boot(&[VALID_KEY], vec![]).await;
     let client = client();

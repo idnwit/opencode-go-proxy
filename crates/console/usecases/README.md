@@ -108,3 +108,5 @@ Key pool:
 - a failed re-poll never clears meters already pushed into the runtime pool
 - every pool operation requires the admin role
 - existing-member provisioning refreshes role changes from freshly verified inputs without another identity-directory call
+- alias views renormalize effective shares over last-known availability and render `—` (never zero) when runtime data is missing
+- alias mutations reject invalid ids, provider-id collisions, unknown catalog models, duplicate targets, and more than 16 targets; every change appends an audit entry

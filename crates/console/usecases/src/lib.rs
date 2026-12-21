@@ -4,6 +4,7 @@ mod admin;
 mod admin_teams;
 #[cfg(test)]
 mod admin_tests;
+mod aliases;
 mod dashboard;
 mod day_series;
 #[cfg(test)]
@@ -44,6 +45,10 @@ pub use admin::{
     AdminFleetView, AdminMemberRow, AdminMemberView, FleetMemberRow, ProviderComparisonRow,
 };
 pub use admin_teams::{AdminTeamRow, AdminTeamView, TeamCandidateRow, TeamMemberRow};
+pub use aliases::{
+    AdminAliasView, AdminAliasesView, AliasAuditRow, AliasRow, AliasTargetRow, ProviderModels,
+    TargetAvailability,
+};
 pub use dashboard::{DashboardView, DaySeriesRow, ModelRow, QuotaSourceRow, QuotaSummary, Totals};
 pub use live_requests::{LiveRequest, LiveRequestLog, NullLiveRequestLog};
 pub use period::Period;

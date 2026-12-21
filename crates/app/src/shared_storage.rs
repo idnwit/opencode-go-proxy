@@ -15,8 +15,9 @@ use ocp_kernel_metering::UsageRecord;
 use ocp_kernel_quota::QuotaPolicy;
 use ocp_metrics_engine::{CompactionReport, IngestPoint, RangeQuery, TimeSeriesStream};
 use ocp_storage_contract::{
-    AccountStore, KeyPoolStore, OpsCheckpoint, OpsCheckpointStore, QuotaStore, StorageError,
-    StoredUpstreamKey, TimeSeriesStore, UsageAggregate, UsageQuery, UsageRollupDelta, UsageStore,
+    AccountStore, AliasAuditEntry, AliasChange, AliasStore, KeyPoolStore, OpsCheckpoint,
+    OpsCheckpointStore, QuotaStore, StorageError, StoredAlias, StoredUpstreamKey, TimeSeriesStore,
+    UsageAggregate, UsageQuery, UsageRollupDelta, UsageStore,
 };
 use ocp_storage_inmem::InMemoryStorage;
 
@@ -257,6 +258,28 @@ impl OpsCheckpointStore for SharedStorage {
         self.inner
             .ingest_ops_batch(batch_id, now_unix_s, points, checkpoints)
             .await
+    }
+}
+
+impl AliasStore for SharedStorage {
+    async fn list_aliases(&self) -> Result<Vec<StoredAlias>, StorageError> {
+        self.inner.list_aliases().await
+    }
+
+    async fn find_alias(&self, id: &str) -> Result<Option<StoredAlias>, StorageError> {
+        self.inner.find_alias(id).await
+    }
+
+    async fn apply_alias_change(
+        &self,
+        change: AliasChange,
+        audit: AliasAuditEntry,
+    ) -> Result<(), StorageError> {
+        self.inner.apply_alias_change(change, audit).await
+    }
+
+    async fn list_alias_audit(&self, id: &str) -> Result<Vec<AliasAuditEntry>, StorageError> {
+        self.inner.list_alias_audit(id).await
     }
 }
 

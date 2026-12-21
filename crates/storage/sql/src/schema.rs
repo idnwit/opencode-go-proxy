@@ -17,19 +17,19 @@ pub(crate) enum SchemaState {
     Ready,
 }
 
-struct ColumnSpec {
-    name: &'static str,
-    not_null: bool,
+pub(crate) struct ColumnSpec {
+    pub(crate) name: &'static str,
+    pub(crate) not_null: bool,
 }
 
-struct TableSpec {
-    name: &'static str,
-    columns: &'static [ColumnSpec],
-    primary_key: &'static [&'static str],
-    unique: &'static [&'static [&'static str]],
+pub(crate) struct TableSpec {
+    pub(crate) name: &'static str,
+    pub(crate) columns: &'static [ColumnSpec],
+    pub(crate) primary_key: &'static [&'static str],
+    pub(crate) unique: &'static [&'static [&'static str]],
 }
 
-const fn nn(name: &'static str) -> ColumnSpec {
+pub(crate) const fn nn(name: &'static str) -> ColumnSpec {
     ColumnSpec {
         name,
         not_null: true,
@@ -152,95 +152,92 @@ const TS_SAMPLES_COLUMNS: [ColumnSpec; 7] = [
 const TS_BATCHES_COLUMNS: [ColumnSpec; 3] =
     [nn("batch_id"), nn("ingested_at_unix_s"), nn("point_count")];
 
-const OPS_CHECKPOINTS_COLUMNS: [ColumnSpec; 3] = [nn("key_id"), nn("boot_id"), nn("payload")];
-
-const TABLE_SPECS: [TableSpec; 13] = [
-    TableSpec {
-        name: "members",
-        columns: &MEMBERS_COLUMNS,
-        primary_key: &["id"],
-        unique: &[],
-    },
-    TableSpec {
-        name: "tokens",
-        columns: &TOKENS_COLUMNS,
-        primary_key: &["id"],
-        unique: &[&["hash"]],
-    },
-    TableSpec {
-        name: "private_policies",
-        columns: &PRIVATE_POLICY_COLUMNS,
-        primary_key: &["user_id"],
-        unique: &[],
-    },
-    TableSpec {
-        name: "teams",
-        columns: &TEAMS_COLUMNS,
-        primary_key: &["id"],
-        unique: &[&["name"]],
-    },
-    TableSpec {
-        name: "memberships",
-        columns: &MEMBERSHIP_COLUMNS,
-        primary_key: &["team_id", "user_id"],
-        unique: &[],
-    },
-    TableSpec {
-        name: "usage_records",
-        columns: &USAGE_COLUMNS,
-        primary_key: &["id"],
-        unique: &[],
-    },
-    TableSpec {
-        name: "upstream_keys",
-        columns: &UPSTREAM_KEY_COLUMNS,
-        primary_key: &["id"],
-        unique: &[&["secret"]],
-    },
-    TableSpec {
-        name: "usage_rollups",
-        columns: &USAGE_ROLLUPS_COLUMNS,
-        primary_key: &[
-            "utc_day",
-            "user_id",
-            "downstream_key_id",
-            "provider",
-            "model",
-            "protocol",
-        ],
-        unique: &[],
-    },
-    TableSpec {
-        name: "usage_rollup_batches",
-        columns: &USAGE_ROLLUP_BATCHES_COLUMNS,
-        primary_key: &["batch_id"],
-        unique: &[],
-    },
-    TableSpec {
-        name: "ts_series",
-        columns: &TS_SERIES_COLUMNS,
-        primary_key: &["series_id"],
-        unique: &[],
-    },
-    TableSpec {
-        name: "ts_samples",
-        columns: &TS_SAMPLES_COLUMNS,
-        primary_key: &["resolution", "bucket_ts", "series_id"],
-        unique: &[],
-    },
-    TableSpec {
-        name: "ts_batches",
-        columns: &TS_BATCHES_COLUMNS,
-        primary_key: &["batch_id"],
-        unique: &[],
-    },
-    TableSpec {
-        name: "ops_checkpoints",
-        columns: &OPS_CHECKPOINTS_COLUMNS,
-        primary_key: &["key_id"],
-        unique: &[],
-    },
-];
+fn table_specs() -> Vec<TableSpec> {
+    let mut specs = vec![
+        TableSpec {
+            name: "members",
+            columns: &MEMBERS_COLUMNS,
+            primary_key: &["id"],
+            unique: &[],
+        },
+        TableSpec {
+            name: "tokens",
+            columns: &TOKENS_COLUMNS,
+            primary_key: &["id"],
+            unique: &[&["hash"]],
+        },
+        TableSpec {
+            name: "private_policies",
+            columns: &PRIVATE_POLICY_COLUMNS,
+            primary_key: &["user_id"],
+            unique: &[],
+        },
+        TableSpec {
+            name: "teams",
+            columns: &TEAMS_COLUMNS,
+            primary_key: &["id"],
+            unique: &[&["name"]],
+        },
+        TableSpec {
+            name: "memberships",
+            columns: &MEMBERSHIP_COLUMNS,
+            primary_key: &["team_id", "user_id"],
+            unique: &[],
+        },
+        TableSpec {
+            name: "usage_records",
+            columns: &USAGE_COLUMNS,
+            primary_key: &["id"],
+            unique: &[],
+        },
+        TableSpec {
+            name: "upstream_keys",
+            columns: &UPSTREAM_KEY_COLUMNS,
+            primary_key: &["id"],
+            unique: &[&["secret"]],
+        },
+        TableSpec {
+            name: "usage_rollups",
+            columns: &USAGE_ROLLUPS_COLUMNS,
+            primary_key: &[
+                "utc_day",
+                "user_id",
+                "downstream_key_id",
+                "provider",
+                "model",
+                "protocol",
+            ],
+            unique: &[],
+        },
+        TableSpec {
+            name: "usage_rollup_batches",
+            columns: &USAGE_ROLLUP_BATCHES_COLUMNS,
+            primary_key: &["batch_id"],
+            unique: &[],
+        },
+        TableSpec {
+            name: "ts_series",
+            columns: &TS_SERIES_COLUMNS,
+            primary_key: &["series_id"],
+            unique: &[],
+        },
+        TableSpec {
+            name: "ts_samples",
+            columns: &TS_SAMPLES_COLUMNS,
+            primary_key: &["resolution", "bucket_ts", "series_id"],
+            unique: &[],
+        },
+        TableSpec {
+            name: "ts_batches",
+            columns: &TS_BATCHES_COLUMNS,
+            primary_key: &["batch_id"],
+            unique: &[],
+        },
+    ];
+    specs.extend(crate::alias_migrate::alias_table_specs());
+    specs.extend(crate::ops_schema::ops_table_specs());
+    specs
+}
 
 /// Validates an opened database schema or reports it is fresh.
 pub(crate) async fn preflight(
@@ -251,14 +248,15 @@ pub(crate) async fn preflight(
     if names.is_empty() {
         return Ok(SchemaState::Fresh);
     }
-    if names.len() != TABLE_SPECS.len()
-        || TABLE_SPECS
+    let specs = table_specs();
+    if names.len() != specs.len()
+        || specs
             .iter()
             .any(|spec| !names.iter().any(|name| name == spec.name))
     {
         return Err(StorageError::Unavailable);
     }
-    for spec in &TABLE_SPECS {
+    for spec in &specs {
         validate_table(db, dialect, spec).await?;
     }
     Ok(SchemaState::Ready)

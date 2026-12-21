@@ -6,14 +6,14 @@
 //! bound (rule 5). Poll failures and absent meters render as `—`, never as
 //! zero, and never block pool management actions (invariant).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ocp_kernel_keypool::{
     DisableReason, KeyId, KeyLifecycle, KeyPoolError, KeyStatus, METER_STALENESS_SECS,
     MeterSnapshot, MeterStatus, UnixSeconds, UpstreamMeters,
 };
-use ocp_storage_contract::{KeyPoolStore, StoredUpstreamKey};
-use ocp_upstream_contract::UpstreamClient;
+use ocp_storage_contract::{AliasDefinition, KeyPoolStore, StoredUpstreamKey};
+use ocp_upstream_contract::{PricedModel, UpstreamClient};
 
 use crate::ConsoleError;
 pub(crate) use crate::pool_meters::MeterCache;
@@ -57,7 +57,7 @@ pub trait PoolRuntime: Send + Sync {
     /// (`docs/specs/core/08-provider-routing.md` priced-model catalog). The
     /// default is empty — a runtime without catalog reporting displays
     /// nothing rather than inventing data.
-    fn priced_models(&self, _key: &KeyId) -> Vec<ocp_upstream_contract::PricedModel> {
+    fn priced_models(&self, _key: &KeyId) -> Vec<PricedModel> {
         Vec::new()
     }
 
@@ -65,6 +65,25 @@ pub trait PoolRuntime: Send + Sync {
     /// skips rate-limited keys (`docs/specs/core/02-key-pool.md` quota
     /// awareness rule 2).
     fn update_meters(&self, key: &KeyId, meters: UpstreamMeters);
+
+    /// Returns the provider's last-known free-model ids.
+    ///
+    /// Alias availability uses the same free-model fallback as key selection:
+    /// a rate-limited key may still serve a free model. The set is keyed by
+    /// provider because a model id free under one provider may be paid under
+    /// another. The default is empty, so an unknown set falls back to strict
+    /// meter policy rather than over-reporting availability.
+    fn free_models(&self, _provider: &str) -> HashSet<String> {
+        HashSet::new()
+    }
+
+    /// Installs the servable alias definitions into a live local routing
+    /// table.
+    ///
+    /// The single-process dev/test composition wires a real router here so
+    /// console edits take effect without a sync loop. The two-service console
+    /// leaves the default no-op: aliases reach the proxy through pool sync.
+    fn sync_aliases(&self, _aliases: Vec<AliasDefinition>) {}
     /// Whether the statuses are last-known pool-sync reports rather than
     /// the live pool.
     ///

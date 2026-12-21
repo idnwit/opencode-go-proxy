@@ -19,6 +19,7 @@ ocp-kernel-quota = { path = "../../../crates/kernel/quota" }
 ocp-metrics-engine = { path = "../../../crates/metrics-engine" }
 ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
 ocp-storage-contract = { path = "../../../crates/storage/contract" }
+serde_json = "1.0.128"
 sha2 = "0.10"
 toasty = { version = "=0.7.0", default-features = false }
 toasty-driver-sqlite = { version = "=0.7.0", optional = true }

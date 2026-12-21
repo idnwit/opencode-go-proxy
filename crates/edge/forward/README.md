@@ -142,3 +142,11 @@ Timeouts, exhaustion, and response shape:
 - synthesized failover failures carry a JSON `content-type` head
 - authoritative clear-invalid-credential sync operations remove only the invalid-credential latch, preserving manual disablement and cooldowns, and recovery is proven through runtime reports
 - an authoritative manual disable cause replaces a local invalid-credential latch reason on the runtime pool
+
+Model aliases (`docs/specs/core/10-model-aliases.md`):
+
+- aliases are the only admitted downstream models; unaliased upstream ids, provider-prefixed strings, unknown names, and missing models reject `ValidationError` before provider contact, while the surgical rewrite preserves every unrelated request byte and the upstream body carries only the selected target model id, never the alias
+- quota validation and usage records carry the resolved model id
+- unavailable targets (missing provider, known catalog without the model, no eligible key) are filtered; a session re-resolves when its target's keys all cool
+- zero-weight targets are never selected; selection is deterministic per affinity key and its frequency over many keys approximates the weights
+- the downstream catalog lists aliases only in deterministic order, keeps unavailable aliases discoverable while inference fails closed, and authenticates through the explicit catalog-access validation hook before any alias data is revealed

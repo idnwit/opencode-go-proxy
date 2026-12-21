@@ -4,7 +4,7 @@ Downstream endpoint, streaming-handler, and error contracts.
 
 ## Quick start
 
-Implement [`InferenceHandler`] at a service boundary. The public interface is a typed skeleton in this revision; behavior is intentionally unimplemented on the contract side.
+Implement [`InferenceHandler`] at a service boundary. Besides opening exchanges, implementations explicitly validate catalog access so strict alias-only discovery never becomes an unauthenticated side channel.
 
 ## Mock implementation
 
@@ -43,6 +43,10 @@ pub struct AcceptAll;
 impl InferenceHandler for AcceptAll {
     type Exchange = CannedExchange;
 
+    async fn validate_catalog_access(&self, _: &str) -> Result<(), ProxyError> {
+        Ok(())
+    }
+
     async fn open(&self, _request: InferenceRequest) -> Result<Self::Exchange, ProxyError> {
         Ok(CannedExchange {
             head: InferenceResponseHead::new(200, vec![]),
@@ -58,5 +62,6 @@ impl InferenceHandler for AcceptAll {
   construction with `ValidationError`
 - control bytes in the inference path reject at construction
 - ordinary token-shaped headers pass validation
+- the catalog default validates access before returning an empty list
 - RFC 7230 §6.1 static hop-by-hop names and `Connection`-nominated headers
   strip; end-to-end headers do not

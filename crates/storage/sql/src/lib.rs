@@ -3,17 +3,22 @@
 
 mod accounts;
 mod aggregate;
+mod alias;
+mod alias_migrate;
 mod codec;
 mod error;
 mod keypool;
 mod migrate;
 mod models;
 mod ops;
+mod ops_schema;
 mod quota;
+mod remote_migrate;
 mod schema;
 mod setup;
 mod storage;
 mod timeseries;
+mod timeseries_migrate;
 mod uri;
 mod usage;
 

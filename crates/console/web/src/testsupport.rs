@@ -123,6 +123,15 @@ pub(crate) fn harness_with_storage(kind: VerdictKind) -> (axum::Router, InMemory
     (router, storage)
 }
 
+/// Builds the console router over supplied storage and pool runtime.
+pub(crate) fn harness_with_pool_runtime(
+    kind: VerdictKind,
+    storage: InMemoryStorage,
+    pool_runtime: Box<dyn PoolRuntime>,
+) -> axum::Router {
+    harness_mode_storage_with_runtime(kind, false, storage, None, pool_runtime)
+}
+
 /// In-memory live request log for web transport tests.
 #[derive(Default)]
 pub(crate) struct FakeLiveLog(pub(crate) StdMutex<Vec<LiveRequest>>);
@@ -170,6 +179,22 @@ fn harness_mode_storage(
     storage: InMemoryStorage,
     live_requests: Option<std::sync::Arc<dyn LiveRequestLog>>,
 ) -> axum::Router {
+    harness_mode_storage_with_runtime(
+        kind,
+        dev_auth,
+        storage,
+        live_requests,
+        Box::new(ocp_console_usecases::NullPoolRuntime),
+    )
+}
+
+fn harness_mode_storage_with_runtime(
+    kind: VerdictKind,
+    dev_auth: bool,
+    storage: InMemoryStorage,
+    live_requests: Option<std::sync::Arc<dyn LiveRequestLog>>,
+    pool_runtime: Box<dyn PoolRuntime>,
+) -> axum::Router {
     let counter = std::sync::Arc::new(StdMutex::new(0u8));
     let randomness: RandomnessSource = Box::new(move || {
         let mut guard = counter.lock().expect("test lock");
@@ -199,7 +224,7 @@ fn harness_mode_storage(
         config(),
         randomness,
         clock,
-        Box::new(ocp_console_usecases::NullPoolRuntime),
+        pool_runtime,
     );
     if let Some(log) = live_requests {
         web = web.with_live_requests(log);

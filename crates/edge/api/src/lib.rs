@@ -98,7 +98,6 @@ pub struct InferenceRequest {
     body: Vec<u8>,
     credential: DownstreamCredential,
     session_id: Option<String>,
-    routed_model: Option<String>,
 }
 
 impl InferenceRequest {
@@ -141,24 +140,13 @@ impl InferenceRequest {
             body,
             credential,
             session_id,
-            routed_model: None,
         })
     }
 
-    pub fn with_routed_model(mut self, model: String) -> Self {
-        self.routed_model = Some(model);
-        self
-    }
-
-    pub fn routed_model(&self) -> Option<&str> {
-        self.routed_model.as_deref()
-    }
-
     /// Replaces the body through one transformation, keeping every other
-    /// validated field. Used by the provider router for the sanctioned
-    /// model-prefix strip of `docs/specs/core/08-provider-routing.md`; the
-    /// body carries no validation invariants of its own, so the transform
-    /// never re-validates.
+    /// validated field. Used by the provider router for strict alias
+    /// resolution (`docs/specs/core/10-model-aliases.md`); the body carries no
+    /// validation invariants of its own, so the transform never re-validates.
     pub fn map_body(mut self, transform: impl FnOnce(&[u8]) -> Vec<u8>) -> Self {
         self.body = transform(&self.body);
         self
@@ -229,12 +217,42 @@ pub trait InferenceHandler {
     /// The live exchange implementation returned by this handler.
     type Exchange: InferenceExchange;
 
-    fn catalog(
+    /// Returns the downstream model catalog.
+    ///
+    /// The safe default validates access and exposes an empty catalog.
+    /// Composite edge handlers override it with the operator-controlled alias
+    /// catalog; provider partitions must not expose raw upstream catalogs
+    /// through this downstream port.
+    fn catalog(&self, credential: &str) -> impl Future<Output = Result<Vec<u8>, ProxyError>> + Send
+    where
+        Self: Sync,
+    {
+        async move {
+            self.validate_catalog_access(credential).await?;
+            Ok(b"{\"object\":\"list\",\"data\":[]}".to_vec())
+        }
+    }
+
+    /// Validates downstream access to the model catalog.
+    ///
+    /// Implementations apply the same fail-closed credential and quota checks
+    /// as inference. The hook exists separately from provider catalog bytes
+    /// because strict alias-only discovery (`docs/specs/core/10-model-aliases.md`)
+    /// never exposes upstream catalogs downstream.
+    fn validate_catalog_access(
         &self,
         credential: &str,
-    ) -> impl Future<Output = Result<Vec<u8>, ProxyError>> + Send {
-        let _ = credential;
-        async { Ok(b"{\"object\":\"list\",\"data\":[]}".to_vec()) }
+    ) -> impl Future<Output = Result<(), ProxyError>> + Send;
+
+    /// Reports whether this provider partition can currently serve `model`.
+    ///
+    /// Alias resolution (`docs/specs/core/10-model-aliases.md`) filters
+    /// targets with it: a registered provider whose partition has an eligible
+    /// upstream key and whose last successful catalog either lists the model
+    /// or is still unknown. The default is `true` — a handler with no pool
+    /// knowledge never excludes a target.
+    fn model_available(&self, _model: &str) -> bool {
+        true
     }
 
     /// Opens one authenticated, quota-checked forwarding exchange.

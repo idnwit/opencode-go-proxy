@@ -31,7 +31,7 @@ pub(crate) fn render(edge: &str, configured: bool) -> View {
         "export ANTHROPIC_BASE_URL=\"{edge}/anthropic\"\nexport ANTHROPIC_AUTH_TOKEN=\"<token>\""
     );
     let codex_conf = format!(
-        "model_provider = \"ocp\"\nmodel_providers.ocp = {{ name = \"ocp\", base_url = \"{edge}/openai/v1\", wire_api = \"responses\", env_key = \"OCP_API_KEY\" }}"
+        "model = \"<alias>\"\nmodel_provider = \"ocp\"\nmodel_providers.ocp = {{ name = \"ocp\", base_url = \"{edge}/openai/v1\", wire_api = \"responses\", env_key = \"OCP_API_KEY\" }}"
     );
     let codex_env = "export OCP_API_KEY=\"<token>\"";
     let openai_hint = format!("{edge}/openai/v1");
@@ -81,7 +81,10 @@ pub(crate) fn render(edge: &str, configured: bool) -> View {
                 (edge_note)
                 p {
                     "The edge is a thin pass-through for the three agent protocols. Append the "
-                    "path of the API your harness speaks to the base URL:"
+                    "path of the API your harness speaks to the base URL. Model discovery lists only "
+                    "the aliases your operator chose to support; use one of those exact ids. Upstream "
+                    "ids are not implicitly valid: a bare name works only when the operator made it "
+                    "an alias, and provider-prefixed ids are always rejected."
                 }
                 div(class="fe-table-wrap") {
                     table(class="fe-table") {
@@ -124,7 +127,12 @@ pub(crate) fn render(edge: &str, configured: bool) -> View {
                 h2(class="fe-panel__title") { "3 · Claude Code" }
             }
             div(class="fe-panel__body fe-stack") {
-                p { "Point the Anthropic SDK environment at the edge and start Claude Code as usual:" }
+                p {
+                    "Point the Anthropic SDK environment at the edge and start Claude Code with one "
+                    "catalog alias, for example "
+                    span(class="fe-inline-code") { "claude --model <alias> -p \"hello\"" }
+                    ":"
+                }
                 div(class="fe-codeblock") {
                     pre(class="fe-code") { code { (claude_cmd) } }
                 }
@@ -160,7 +168,8 @@ pub(crate) fn render(edge: &str, configured: bool) -> View {
                     "completions directly. Configure the base URL "
                     span(class="fe-inline-code") { (openai_hint) }
                     " and the token as the API key; consult the harness documentation for where "
-                    "custom providers are registered."
+                    "custom providers are registered. Set the harness model to one alias id from the "
+                    "catalog."
                 }
             }
         }

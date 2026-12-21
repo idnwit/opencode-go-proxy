@@ -6,20 +6,21 @@ use std::sync::Arc;
 use axum::Router;
 use ocp_console_clerk::{ClerkClient, DevAuth};
 use ocp_console_web::{ConsoleWeb, console_router as build_console_router};
-use ocp_edge_forward::{ClockFn, Forwarder, IdGenFn};
+use ocp_edge_forward::{ClockFn, Forwarder, IdGenFn, ProviderRouter, SharedAliases};
 use ocp_edge_http::{HttpConfig, HttpServer, inference_router};
 use ocp_kernel_keypool::KeyPool;
 use ocp_pipeline_transforms::IngressRewriteConfig;
-use ocp_storage_contract::{KeyPoolStore, StoredUpstreamKey};
+use ocp_storage_contract::{AliasStore, KeyPoolStore, StoredUpstreamKey};
 use ocp_upstream_opencode_go::OpenCodeGoClient;
 
 use crate::config::{
     ConsoleAuth, copy_clerk_config, copy_dev_config, copy_upstream_config, copy_web_config,
 };
 use crate::pool::ForwardPoolInspector;
+use crate::provider_registry::WiredProviderCatalog;
 use crate::seeding::seed_boot_keys;
 use crate::shared_storage::SharedStorage;
-use crate::shared_upstream::SharedUpstream;
+use crate::shared_upstream::{PROVIDER_OPENCODE_GO, SharedUpstream};
 use crate::system::{hex, now_unix_millis, now_unix_seconds, secure_random_bytes};
 use crate::{
     AppConfig, AppError, ProductionEdge, ProductionForwarder, ProductionStorage, ProductionUpstream,
@@ -77,6 +78,8 @@ pub async fn build(config: &AppConfig) -> Result<AppServices, AppError> {
     seed_boot_keys(config.upstream_keys(), &storage).await?;
     let upstream = build_upstream(config)?;
     let storage_arc = Arc::new(storage.clone());
+    let aliases = SharedAliases::new();
+    seed_alias_runtime(&aliases, &storage).await?;
 
     // Boot reconciliation (`docs/specs/core/02-key-pool.md` key-states rule
     // 2): the in-process runtime pool seeds from every stored upstream key.
@@ -91,11 +94,48 @@ pub async fn build(config: &AppConfig) -> Result<AppServices, AppError> {
         upstream.clone(),
         keypool,
     ));
+    // The catalog/meter poll runs as the same bounded background loop as the
+    // proxy composition: boot never blocks serving on upstream I/O and the
+    // last-known catalog keeps refreshing for console alias editing.
+    let (_first_sync_tx, first_sync_rx) = tokio::sync::watch::channel(true);
+    crate::meter_poll::spawn_meter_poll_loop(
+        Arc::clone(&forwarder),
+        crate::meter_poll::DEFAULT_METER_POLL_INTERVAL_SECS,
+        first_sync_rx,
+    );
 
-    let console_router = build_console(config, storage.clone(), upstream, Arc::clone(&forwarder))?;
+    let console_router = build_console(
+        config,
+        storage.clone(),
+        upstream,
+        Arc::clone(&forwarder),
+        aliases.clone(),
+    )?;
     let edge_config = copy_edge_config(config.edge_http())?;
-    let edge = HttpServer::new(edge_config, inference_router(Arc::clone(&forwarder)));
+    let router = ProviderRouter::new()
+        .with_provider(PROVIDER_OPENCODE_GO, Arc::clone(&forwarder))
+        .with_aliases(aliases);
+    let edge = HttpServer::new(edge_config, inference_router(Arc::new(router)));
     Ok(AppServices::new(edge, console_router, storage))
+}
+
+/// Seeds the in-process alias router from storage; drafts stay out because
+/// they have no servable definition.
+async fn seed_alias_runtime(
+    aliases: &SharedAliases,
+    storage: &SharedStorage,
+) -> Result<(), AppError> {
+    let stored = storage
+        .list_aliases()
+        .await
+        .map_err(|_| AppError::Adapter("alias storage unreadable at boot"))?;
+    aliases.replace_definitions(
+        stored
+            .iter()
+            .filter_map(|alias| alias.definition().ok())
+            .collect(),
+    );
+    Ok(())
 }
 
 fn wire_forwarder(
@@ -142,7 +182,8 @@ where
     T: ocp_storage_contract::AccountStore
         + ocp_storage_contract::UsageStore
         + ocp_storage_contract::QuotaStore
-        + ocp_storage_contract::KeyPoolStore,
+        + ocp_storage_contract::KeyPoolStore
+        + ocp_storage_contract::AliasStore,
 {
 }
 
@@ -192,6 +233,7 @@ fn build_console(
     storage: SharedStorage,
     upstream: SharedUpstream,
     forwarder: Arc<ProductionForwarder>,
+    aliases: SharedAliases,
 ) -> Result<Router, AppError> {
     let web_config = copy_web_config(config.console_web())?;
     match config.auth() {
@@ -204,8 +246,9 @@ fn build_console(
                 web_config.clone(),
                 Box::new(secure_random_bytes),
                 Box::new(now_unix_seconds),
-                Box::new(ForwardPoolInspector::new(forwarder)),
-            );
+                Box::new(ForwardPoolInspector::new(forwarder, aliases)),
+            )
+            .with_provider_catalog(Arc::new(WiredProviderCatalog::single(PROVIDER_OPENCODE_GO)));
             Ok(build_console_router(web, web_config))
         }
         ConsoleAuth::Dev(dev) => {
@@ -223,8 +266,9 @@ fn build_console(
                 web_config.clone(),
                 Box::new(secure_random_bytes),
                 Box::new(now_unix_seconds),
-                Box::new(ForwardPoolInspector::new(forwarder)),
-            );
+                Box::new(ForwardPoolInspector::new(forwarder, aliases)),
+            )
+            .with_provider_catalog(Arc::new(WiredProviderCatalog::single(PROVIDER_OPENCODE_GO)));
             Ok(build_console_router(web, web_config))
         }
     }
