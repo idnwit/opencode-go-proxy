@@ -10,8 +10,8 @@ use std::future::Future;
 use ocp_console_usecases::{
     AdminAliasView, AdminAliasesView, AdminFleetView, AdminMemberRow, AdminMemberView,
     AdminPoolView, AdminTeamRow, AdminTeamView, ConsoleError, ConsoleIdentity, DashboardView,
-    HistoryPage, Period, RequestFilters, SessionToken, SessionVerdict, TokenCreation, TokenRow,
-    TokenUsageView,
+    HistoryPage, Period, RequestFilters, RequestRow, SessionToken, SessionVerdict, TokenCreation,
+    TokenRow, TokenUsageView,
 };
 use ocp_kernel_accounts::{DownstreamKeyId, Role, TeamId, TokenName, UserId};
 use ocp_kernel_keypool::KeyId;
@@ -184,6 +184,14 @@ pub trait ConsoleOperations: ConsoleAliasOperations {
         cursor: Option<String>,
         limit: usize,
     ) -> impl Future<Output = Result<HistoryPage, ConsoleError>> + Send;
+
+    /// Reads one request by id for the detail drawer; `None` when absent or
+    /// owned by another member.
+    fn request_by_id(
+        &self,
+        identity: ConsoleIdentity,
+        id: String,
+    ) -> impl Future<Output = Result<Option<RequestRow>, ConsoleError>> + Send;
 
     /// Builds the admin fleet view.
     fn fleet(

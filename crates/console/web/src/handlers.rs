@@ -410,22 +410,13 @@ pub(crate) async fn request_drawer<B: ConsoleOperations>(
     Path(id): Path<String>,
 ) -> Result<Html<String>, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
-    let page = state
+    let row = state
         .ops
-        .history(
-            identity_clone(&identity),
-            RequestFilters::default(),
-            None,
-            200,
-        )
+        .request_by_id(identity_clone(&identity), id)
         .await
-        .map_err(|_| internal_error())?;
-    let row = page
-        .rows
-        .iter()
-        .find(|row| row.id == id)
+        .map_err(|_| internal_error())?
         .ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
-    Ok(Html(pages::requests::drawer(row)))
+    Ok(Html(pages::requests::drawer(&row)))
 }
 
 pub(crate) async fn admin_usage<B: ConsoleOperations>(
