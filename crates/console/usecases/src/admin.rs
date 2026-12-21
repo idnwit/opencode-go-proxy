@@ -74,6 +74,12 @@ pub struct AdminMemberView {
     pub display_name: String,
     /// Verified email when provisioned.
     pub email: String,
+    /// Console role when the member record exists.
+    pub role: ocp_kernel_accounts::Role,
+    /// Whether the member is enabled; meaningful only when `provisioned`.
+    pub enabled: bool,
+    /// Whether a member record exists for this id.
+    pub provisioned: bool,
     /// Whether request-body tracing is enabled for this member.
     pub trace_enabled: bool,
     /// Private policy when set.
@@ -283,6 +289,12 @@ where
             .as_ref()
             .map(|m| m.email().to_owned())
             .unwrap_or_default(),
+        role: member
+            .as_ref()
+            .map(|m| m.role())
+            .unwrap_or(ocp_kernel_accounts::Role::Member),
+        enabled: member.as_ref().is_some_and(|m| m.enabled()),
+        provisioned: member.is_some(),
         trace_enabled: member
             .as_ref()
             .is_some_and(ocp_kernel_accounts::Member::trace_enabled),
@@ -307,6 +319,8 @@ pub struct AdminMemberRow {
     pub email: String,
     /// Console role.
     pub role: ocp_kernel_accounts::Role,
+    /// Whether the member is enabled for console and inference.
+    pub enabled: bool,
     /// Whether request-body tracing is enabled for this member.
     pub trace_enabled: bool,
     /// Private policy summary when present.
@@ -369,6 +383,7 @@ where
             display_name: member.display_name().to_owned(),
             email: member.email().to_owned(),
             role: member.role(),
+            enabled: member.enabled(),
             trace_enabled: member.trace_enabled(),
             private_policy,
             teams: labeled

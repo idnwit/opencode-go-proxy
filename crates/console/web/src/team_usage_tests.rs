@@ -77,7 +77,7 @@ fn usage_record(id: &str, user: &str, model: &str, cache_read: u64) -> UsageReco
 
 #[tokio::test]
 async fn team_detail_renders_unified_usage_anatomy() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     seed_member(&storage, "user-2", "Bob").await;
     seed_member(&storage, "user-3", "Cid").await;
     seed_team(&storage, &["user-2", "user-3"]).await;
@@ -126,7 +126,7 @@ async fn team_detail_renders_unified_usage_anatomy() {
 
 #[tokio::test]
 async fn team_detail_empty_team_renders_honest_empty_states() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     seed_team(&storage, &[]).await;
     let response = router
         .oneshot(authed("/admin/teams/team-1"))
@@ -146,7 +146,7 @@ async fn team_detail_empty_team_renders_honest_empty_states() {
 
 #[tokio::test]
 async fn team_detail_requires_admin() {
-    let (router, storage) = harness_with_storage(VerdictKind::Member);
+    let (router, storage) = harness_with_storage(VerdictKind::Member).await;
     seed_team(&storage, &[]).await;
     let response = router
         .oneshot(authed("/admin/teams/team-1"))
@@ -157,7 +157,7 @@ async fn team_detail_requires_admin() {
 
 #[tokio::test]
 async fn teams_list_rows_link_to_detail_screen() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     seed_team(&storage, &[]).await;
     let response = router
         .oneshot(authed("/admin/teams"))
@@ -172,7 +172,7 @@ async fn teams_list_rows_link_to_detail_screen() {
 
 #[tokio::test]
 async fn team_detail_period_pills_carry_model_filter_forward() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     seed_team(&storage, &[]).await;
     let response = router
         .oneshot(authed("/admin/teams/team-1?period=7d&model=kimi-k3"))
@@ -189,7 +189,7 @@ async fn team_detail_period_pills_carry_model_filter_forward() {
 
 #[tokio::test]
 async fn dashboard_renders_cache_read_column_and_model_filter() {
-    let (router, storage) = harness_with_storage(VerdictKind::Member);
+    let (router, storage) = harness_with_storage(VerdictKind::Member).await;
     storage
         .append_usage(usage_record("r-1", "user-1", "kimi-k3", 300))
         .await
@@ -214,7 +214,7 @@ async fn dashboard_renders_cache_read_column_and_model_filter() {
 
 #[tokio::test]
 async fn dashboard_model_filter_narrows_breakdown() {
-    let (router, storage) = harness_with_storage(VerdictKind::Member);
+    let (router, storage) = harness_with_storage(VerdictKind::Member).await;
     storage
         .append_usage(usage_record("r-1", "user-1", "kimi-k3", 300))
         .await
@@ -239,7 +239,7 @@ async fn dashboard_model_filter_narrows_breakdown() {
 
 #[tokio::test]
 async fn admin_member_detail_mounts_member_usage_anatomy() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     seed_member(&storage, "user-2", "Bob").await;
     storage
         .append_usage(usage_record("r-1", "user-2", "kimi-k3", 300))

@@ -15,6 +15,7 @@ Abstract: Internal users authenticate with downstream keys issued through the co
 1. A user has one display name, one or more downstream keys, and an enabled flag.
 2. Console users are provisioned by sign-in, not by key creation; see `../console/01-identity.md`.
 3. There is no machine admin credential and no admin REST API; admin operations use role-guarded htmx pages.
+4. Admins grant or revoke the admin role and enable or disable members through `/admin/*` console pages; both flags live on the member record and gate console access and inference together. See `../console/01-identity.md`.
 
 ## Downstream keys
 

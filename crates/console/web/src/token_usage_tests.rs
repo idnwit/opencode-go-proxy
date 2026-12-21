@@ -41,11 +41,12 @@ fn test_config() -> WebConfig {
         )
 }
 
-fn build_state(
+async fn build_state(
     kind: VerdictKind,
     storage: InMemoryStorage,
     live_requests: Option<Arc<dyn LiveRequestLog>>,
 ) -> TestState {
+    crate::testsupport::seed_console_members(&storage).await;
     let counter = Arc::new(StdMutex::new(0u8));
     let randomness: RandomnessSource = Box::new(move || {
         let mut guard = counter.lock().expect("test lock");
@@ -162,7 +163,7 @@ fn ts_point(key: &str, model: &str, ts: u64, count: u64) -> IngestPoint {
 /// Seeds one member-owned token plus rollup and timeseries usage for it.
 async fn seeded() -> (TestState, DownstreamKeyId) {
     let storage = InMemoryStorage::new();
-    let state = build_state(VerdictKind::Member, storage.clone(), None);
+    let state = build_state(VerdictKind::Member, storage.clone(), None).await;
     let creation = state
         .ops
         .create_token(member_identity(), TokenName::new("laptop").expect("name"))
@@ -288,7 +289,7 @@ async fn foreign_token_is_not_found_for_member() {
     // the token of a member that is not the verifier's user.
     let stranger_state = {
         let storage = state.ops.usecases().storage().clone();
-        build_state(VerdictKind::Member, storage, None)
+        build_state(VerdictKind::Member, storage, None).await
     };
     drop(state);
     let stranger = ConsoleIdentity::new(UserId::new("user-2"), Role::Member, "sess-9".to_owned());
@@ -312,7 +313,7 @@ async fn foreign_token_is_not_found_for_member() {
 #[tokio::test]
 async fn unknown_token_returns_404_through_handler() {
     let storage = InMemoryStorage::new();
-    let state = build_state(VerdictKind::Member, storage, None);
+    let state = build_state(VerdictKind::Member, storage, None).await;
     let response = invoke(
         state,
         "/tokens/ocpkey_missing",
@@ -330,7 +331,7 @@ async fn unknown_token_returns_404_through_handler() {
 #[tokio::test]
 async fn zero_usage_token_renders_honest_empty_anatomy() {
     let storage = InMemoryStorage::new();
-    let state = build_state(VerdictKind::Member, storage, None);
+    let state = build_state(VerdictKind::Member, storage, None).await;
     let creation = state
         .ops
         .create_token(member_identity(), TokenName::new("ci-bot").expect("name"))
@@ -363,7 +364,7 @@ async fn zero_usage_token_renders_honest_empty_anatomy() {
 async fn recent_rows_filtered_to_this_token() {
     let storage = InMemoryStorage::new();
     let live = Arc::new(crate::testsupport::FakeLiveLog::default());
-    let state = build_state(VerdictKind::Member, storage, None);
+    let state = build_state(VerdictKind::Member, storage, None).await;
     let creation = state
         .ops
         .create_token(member_identity(), TokenName::new("laptop").expect("name"))
@@ -392,6 +393,7 @@ async fn recent_rows_filtered_to_this_token() {
             storage,
             Some(live as Arc<dyn LiveRequestLog>),
         )
+        .await
     };
     let path = format!("/tokens/{}", key);
     let response = invoke(state, &path, &key, query(None, None)).await;
@@ -416,35 +418,24 @@ async fn admin_can_read_member_token_page() {
     // The admin verdict identity is `admin-1`; token owner is `user-1`, so
     // the page must resolve the owner scan and render the owner label.
     let storage = InMemoryStorage::new();
-    let member_state = build_state(VerdictKind::Member, storage.clone(), None);
+    let member_state = build_state(VerdictKind::Member, storage.clone(), None).await;
     let creation = member_state
         .ops
         .create_token(member_identity(), TokenName::new("laptop").expect("name"))
         .await
         .expect("create token");
     let token = creation.metadata().id().clone();
-    // Provision both members so the admin owner scan finds records.
-    for user in ["user-1", "admin-1"] {
-        let member = ocp_kernel_accounts::Member::new(
-            UserId::new(user),
-            format!("sub-{user}"),
-            format!("{user}@example.com"),
-            user.to_owned(),
-            Role::Member,
-            true,
-            None,
-        )
-        .expect("member");
-        ocp_storage_contract::AccountStore::upsert_member(&storage, &member)
-            .await
-            .expect("provision");
-    }
-    let state = build_state(VerdictKind::Admin, storage, None);
+    // `build_state` seeds both verdict identities as enabled members, so the
+    // admin owner scan finds the `user-1` record without extra provisioning.
+    let state = build_state(VerdictKind::Admin, storage, None).await;
     let path = format!("/tokens/{}", token.as_str());
     let response = invoke(state, &path, token.as_str(), query(None, None)).await;
     assert_eq!(response.status(), StatusCode::OK, "case=admin renders");
     let body = body_string(response).await;
-    assert!(body.contains("user-1"), "case=owner member named for admin");
+    assert!(
+        body.contains("An Nguyen"),
+        "case=owner member named for admin"
+    );
 }
 
 /// Compile-level proof the harness wiring used by production boots with the
@@ -452,7 +443,7 @@ async fn admin_can_read_member_token_page() {
 /// into the existing `/tokens/{id}` route.
 #[tokio::test]
 async fn harness_router_still_serves_token_mutations() {
-    let (router, _storage, _live) = harness_with_live(VerdictKind::Member);
+    let (router, _storage, _live) = harness_with_live(VerdictKind::Member).await;
     use tower::ServiceExt;
     let create = router
         .oneshot(crate::testsupport::authed_post("/tokens", "name=laptop"))
@@ -469,7 +460,7 @@ async fn wired_route_serves_token_page_and_unknown_id_is_404() {
     use ocp_kernel_accounts::{DownstreamToken, PlaintextToken, TokenStatus, hash_token};
     use ocp_storage_contract::AccountStore;
     use tower::ServiceExt;
-    let (router, storage) = harness_with_storage(VerdictKind::Member);
+    let (router, storage) = harness_with_storage(VerdictKind::Member).await;
     let plaintext = PlaintextToken::new("ocp_z2345678901234567890123456789012").expect("shape");
     let record = DownstreamToken::new(
         DownstreamKeyId::new("ocpkey_wiredtest"),

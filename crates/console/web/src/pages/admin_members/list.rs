@@ -20,6 +20,14 @@ fn member_meter(percent: u8, label: String) -> View {
     }
 }
 
+fn member_status(enabled: bool) -> View {
+    if enabled {
+        view! { StatusPill(tone=PillTone::Ok, label="active") }
+    } else {
+        view! { StatusPill(tone=PillTone::Dim, label="inactive") }
+    }
+}
+
 fn member_row(row: &AdminMemberRow) -> View {
     let cost_primary = row.cost_progress.limit.is_some();
     let progress = if cost_primary {
@@ -70,6 +78,7 @@ fn member_row(row: &AdminMemberRow) -> View {
     } else {
         view! { div(class="fe-help") { (email) } }
     };
+    let status = member_status(row.enabled);
     let user_id = row.user_id.as_str().to_owned();
     let href = format!("/admin/members/{user_id}");
     let hx_get = href.clone();
@@ -81,6 +90,7 @@ fn member_row(row: &AdminMemberRow) -> View {
                 (email_view)
             }
             td { (role_pill) }
+            td { (status) }
             td { (private) }
             td { (teams) }
             td { (meter) }
@@ -107,7 +117,7 @@ fn list_body(rows: &[AdminMemberRow]) -> View {
         };
         return view! {
             tr {
-                td(class="fe-table__empty", colspan="6") { (empty) }
+                td(class="fe-table__empty", colspan="7") { (empty) }
             }
         };
     }
@@ -138,6 +148,7 @@ pub(crate) fn render_list(rows: &[AdminMemberRow]) -> View {
                             tr {
                                 th { "Member" }
                                 th { "Role" }
+                                th { "Status" }
                                 th { "Private quota" }
                                 th { "Teams quota" }
                                 th { "This month" }

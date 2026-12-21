@@ -12,7 +12,7 @@ A canned stub store implementing every storage port: reads return empty results,
 
 ```rust
 use ocp_kernel_accounts::{
-    DownstreamKeyId, DownstreamToken, Member, Team, TeamId, TeamMembership, TokenHash, UserId,
+    DownstreamKeyId, DownstreamToken, Member, Role, Team, TeamId, TeamMembership, TokenHash, UserId,
 };
 use ocp_kernel_keypool::KeyId;
 use ocp_kernel_metering::UsageRecord;
@@ -62,6 +62,12 @@ impl AccountStore for StubStore {
         Ok(())
     }
     async fn set_member_trace_enabled(&self, _id: &UserId, _enabled: bool) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn set_member_role(&self, _id: &UserId, _role: Role) -> Result<(), StorageError> {
+        Ok(())
+    }
+    async fn set_member_enabled(&self, _id: &UserId, _enabled: bool) -> Result<(), StorageError> {
         Ok(())
     }
     async fn set_token_trace_enabled(

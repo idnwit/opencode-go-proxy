@@ -39,17 +39,19 @@ sequenceDiagram
 | Role | Capabilities |
 |---|---|
 | member | manage own tokens, view own usage and request history |
-| admin | all member capabilities, plus member list, quota editing, team management, fleet usage, key pool management |
+| admin | all member capabilities, plus member list, member role and enablement management, quota editing, team management, fleet usage, key pool management |
 
-1. Role assignment: one Clerk Organization with `admin`/`member` roles, surfaced as the `o.rol` session claim. `TBD: fallback when org features are unavailable on the free tier — privateMetadata?`
+1. Role sources are the static bootstrap admin email list and admin-set role changes in the console. The Clerk organization-role claim (`o.rol`) is not consulted and never grants local admin.
 2. Bootstrap: the static config lists at least one admin email; a user whose verified email matches becomes admin regardless of Clerk role state.
 3. In Clerk mode, the console refuses to start without `OCP_CLERK_SECRET_KEY`, at least one email in `OCP_BOOTSTRAP_ADMIN_EMAILS`, and either `OCP_CLERK_PUBLISHABLE_KEY` or an explicit `OCP_CLERK_FRONTEND_API` override. Publishable and secret keys must share the `test`/`live` environment. `OCP_CLERK_FRONTEND_API` defaults to `https://<host>` decoded from the publishable key. `OCP_CLERK_BACKEND_API` defaults to `https://api.clerk.com/v1`. `OCP_CLERK_SIGN_IN_URL` defaults to the Account Portal URL derived from standard `clerk.<domain>` or `<slug>.clerk.accounts.dev` hosts with `?redirect_url=<OCP_PUBLIC_BASE_URL>`. Non-standard Frontend API hosts require `OCP_CLERK_SIGN_IN_URL` explicitly.
 4. Provisioning is lazy: on first verified sign-in, the console service upserts the user through its account core keyed by Clerk `sub`. Claim-derived identity arrives first; a verified email claim is sufficient, with the email as display-name fallback. The Clerk backend profile lookup happens only when a new member's claims are insufficient. Existing members therefore do not cost a Clerk directory call on every dashboard load.
-5. Role resolution refreshes on provisioning: bootstrap admin emails and the verified organization-role claim are reapplied, and the stored role changes when those inputs now resolve differently. Other member profile fields and enablement are not mutated by provisioning.
+5. Role resolution refreshes on provisioning: a bootstrap-listed email upgrades a stored member role to admin, and provisioning never demotes a stored admin, so admin-granted roles persist until an admin revokes them in the console. Other member profile fields and enablement are not mutated by provisioning.
 6. After provisioning, every request resolves the effective role from the stored member record; a verified claim, header, or request parameter never grants local admin on its own.
 7. Disabled members are rejected before any console page or htmx action runs.
 8. Admin operations use htmx routes under `/admin/*`, guarded by the stored admin role; no machine admin API exists.
 9. No webhook is required for correctness; `user.updated` sync is optional hardening. `TBD: in scope for first milestone?`
+10. First provisioning enables the member only when the verified email is bootstrap-listed; every other new member starts disabled. A disabled member is rejected before any console page or htmx action runs (rule 7) and before any inference request (`../core/03-accounts.md` downstream keys rule 4).
+11. Admins grant or revoke the admin role and enable or disable any member from `/admin/members/{id}`. An admin cannot demote or deactivate their own account, and cannot demote or deactivate the last active admin.
 
 ## Sign-out
 
@@ -65,6 +67,8 @@ sequenceDiagram
 | Role changes take effect without console restart | role refresh test |
 | Disabled members never render a console page | auth integration test |
 | `/admin/*` requires the stored admin role | authorization integration test |
+| Admin role and enablement changes persist across sign-in | role refresh test |
+| The last active admin cannot be demoted or deactivated | guard integration test |
 
 ## Open questions
 

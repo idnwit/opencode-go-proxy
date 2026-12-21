@@ -95,8 +95,9 @@ async fn provision_resolves_stored_role_instead_of_claim_role() {
         .expect("member");
     assert_eq!(stored.role(), Role::Admin, "case=stored bootstrap admin");
 
-    // The claim says admin, but neither bootstrap email nor org role grants
-    // it, so provision returns the stored member role.
+    // The claim says admin, but neither bootstrap email nor any other input
+    // grants it; the member starts disabled so resolution rejects until an
+    // admin activates the account.
     let demoted = StubIdentity {
         user: "u2".to_owned(),
         email: Some("other@example.com".to_owned()),
@@ -105,14 +106,10 @@ async fn provision_resolves_stored_role_instead_of_claim_role() {
     };
     let demoted_request = demoted.identity();
     let demoted_claim = LocalConsole::new(Arc::clone(&core), demoted);
-    let identity = demoted_claim
-        .provision(demoted_request)
-        .await
-        .expect("provision succeeds");
-    assert_eq!(
-        identity.role(),
-        Role::Member,
-        "case=stored role wins over admin claim"
+    let result = demoted_claim.provision(demoted_request).await;
+    assert!(
+        matches!(result, Err(ConsoleError::Unauthenticated)),
+        "case=non-bootstrap member starts disabled"
     );
     let stored = storage
         .find_member(&UserId::new("u2"))
@@ -120,8 +117,10 @@ async fn provision_resolves_stored_role_instead_of_claim_role() {
         .expect("member lookup")
         .expect("member");
     assert_eq!(stored.role(), Role::Member, "case=stored member role");
+    assert!(!stored.enabled(), "case=stored member disabled");
 
-    // Verified organization-role evidence grants admin without bootstrap.
+    // The Clerk organization-role claim grants nothing: org admins are
+    // ordinary members until an admin activates and promotes them.
     let org = StubIdentity {
         user: "u3".to_owned(),
         email: Some("org@example.com".to_owned()),
@@ -130,11 +129,17 @@ async fn provision_resolves_stored_role_instead_of_claim_role() {
     };
     let org_request = org.identity();
     let org_admin = LocalConsole::new(Arc::clone(&core), org);
-    let identity = org_admin
-        .provision(org_request)
+    let result = org_admin.provision(org_request).await;
+    assert!(
+        matches!(result, Err(ConsoleError::Unauthenticated)),
+        "case=org claim ignored"
+    );
+    let stored = storage
+        .find_member(&UserId::new("u3"))
         .await
-        .expect("provision succeeds");
-    assert_eq!(identity.role(), Role::Admin, "case=org role grants admin");
+        .expect("member lookup")
+        .expect("member");
+    assert_eq!(stored.role(), Role::Member, "case=org role not admin");
 }
 
 #[tokio::test]
@@ -188,8 +193,13 @@ async fn provision_falls_back_to_directory_when_claims_have_no_email() {
     };
     let request = verifier.identity();
     let console = LocalConsole::new(core, verifier);
-    let identity = console.provision(request).await.expect("provision");
-    assert_eq!(identity.role(), Role::Member, "case=member role");
+    let result = console.provision(request).await;
+    // The directory fallback provisions the member, but a non-bootstrap
+    // email starts disabled so resolution rejects the session.
+    assert!(
+        matches!(result, Err(ConsoleError::Unauthenticated)),
+        "case=provisioned member disabled"
+    );
     let stored = storage
         .find_member(&UserId::new("u4"))
         .await
@@ -200,4 +210,5 @@ async fn provision_falls_back_to_directory_when_claims_have_no_email() {
         "fallback@example.com",
         "case=directory profile used"
     );
+    assert!(!stored.enabled(), "case=non-bootstrap disabled");
 }

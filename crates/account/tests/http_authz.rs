@@ -75,77 +75,81 @@ async fn short_service_tokens_are_rejected_by_type() {
 }
 
 #[tokio::test]
-async fn provision_org_role_and_bootstrap_email_resolve_and_refresh_roles() {
+async fn provision_bootstrap_email_resolves_and_grants_admin_only() {
     let core = core_with_bootstrap(InMemoryStorage::new(), vec!["root@example.com".to_owned()]);
 
-    // Bootstrap matching is case-insensitive server-side.
+    // Bootstrap matching is case-insensitive server-side; the member enters
+    // enabled because the verified email is bootstrap-listed.
     provision_member(
         &core,
         "bootstrap-user",
         "bootstrap-user",
         "ROOT@EXAMPLE.COM",
         "Root",
-        None,
     )
     .await
     .unwrap();
+    let bootstrap = resolve_member(&core, "bootstrap-user").await.unwrap();
+    assert_eq!(bootstrap.role(), Role::Admin, "case=bootstrap-admin");
+
+    // A non-bootstrap member starts disabled with the member role; the
+    // Clerk organization-role claim is not consulted.
+    provision_member(&core, "org-user", "org-user", "org@example.com", "Org")
+        .await
+        .unwrap();
+    let member = core
+        .storage
+        .find_member(&UserId::new("org-user"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(member.role(), Role::Member, "case=org-claim-ignored");
+    assert!(!member.enabled(), "case=non-bootstrap-disabled");
+
+    // Provisioning upgrades a stored member to admin when the verified email
+    // later matches bootstrap config, and never demotes a stored admin.
+    let upgraded = Member::new(
+        UserId::new("org-user"),
+        "org-user".to_owned(),
+        "root@example.com".to_owned(),
+        "Org".to_owned(),
+        Role::Admin,
+        true,
+        None,
+    )
+    .unwrap();
+    core.storage.upsert_member(&upgraded).await.unwrap();
+    provision_member(&core, "org-user", "org-user", "root@example.com", "Org")
+        .await
+        .unwrap();
     assert_eq!(
-        resolve_member(&core, "bootstrap-user")
+        core.storage
+            .find_member(&UserId::new("org-user"))
             .await
+            .unwrap()
             .unwrap()
             .role(),
         Role::Admin,
-        "case=bootstrap-admin"
+        "case=stored-admin-kept"
     );
-
-    // Verified org-role evidence provisions admin.
     provision_member(
         &core,
-        "org-user",
-        "org-user",
-        "org@example.com",
-        "Org",
-        Some("admin"),
+        "bootstrap-user",
+        "bootstrap-user",
+        "other@example.com",
+        "Root",
     )
     .await
     .unwrap();
     assert_eq!(
-        resolve_member(&core, "org-user").await.unwrap().role(),
+        core.storage
+            .find_member(&UserId::new("bootstrap-user"))
+            .await
+            .unwrap()
+            .unwrap()
+            .role(),
         Role::Admin,
-        "case=org-admin"
-    );
-
-    // The same provisioning path refreshes the stored role when verified
-    // inputs change.
-    provision_member(
-        &core,
-        "org-user",
-        "org-user",
-        "org@example.com",
-        "Org",
-        None,
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        resolve_member(&core, "org-user").await.unwrap().role(),
-        Role::Member,
-        "case=demote"
-    );
-    provision_member(
-        &core,
-        "org-user",
-        "org-user",
-        "org@example.com",
-        "Org",
-        Some("admin"),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        resolve_member(&core, "org-user").await.unwrap().role(),
-        Role::Admin,
-        "case=promote"
+        "case=admin-never-demoted"
     );
 }
 

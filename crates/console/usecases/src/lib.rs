@@ -211,13 +211,16 @@ pub trait SessionVerifier {
 
 /// Provisions the local member for one verified identity when missing.
 ///
-/// `docs/specs/console/01-identity.md` users-and-roles rule 4: provisioning
-/// is lazy. An already-provisioned member returns without any identity-backend
-/// call; only a first sign-in fetches the profile and upserts. Provisioning
-/// also refreshes the stored role when the freshly verified session resolves
-/// differently, so Clerk/bootstrap role changes do not require a restart.
-/// Concurrent first requests may both upsert — the write is idempotent because
-/// both derive the same role from verified identity inputs.
+/// `docs/specs/console/01-identity.md` users-and-roles rules 4, 5, and 10:
+/// provisioning is lazy. An already-provisioned member returns without any
+/// identity-backend call; only a first sign-in fetches the profile and
+/// upserts. Provisioning upgrades a stored member to admin when the verified
+/// identity resolves admin (bootstrap-listed email), but never demotes a
+/// stored admin, so admin-granted roles persist until an admin revokes them.
+/// New members start enabled only for bootstrap-resolved admins; every other
+/// member starts disabled. Concurrent first requests may both upsert — the
+/// write is idempotent because both derive the same inputs from verified
+/// identity.
 pub async fn provision_member<S, D>(
     storage: &S,
     directory: &D,
@@ -232,7 +235,7 @@ where
         .await
         .map_err(|_| ConsoleError::Backend)?
     {
-        if member.role() == identity.role() {
+        if member.role() == Role::Admin || identity.role() != Role::Admin {
             return Ok(member);
         }
         let policy = member.private_policy().map(|policy| {
@@ -248,7 +251,7 @@ where
             member.clerk_subject().to_owned(),
             member.email().to_owned(),
             member.display_name().to_owned(),
-            identity.role(),
+            Role::Admin,
             member.enabled(),
             policy,
         )
@@ -266,7 +269,7 @@ where
         profile.email().to_owned(),
         profile.display_name().to_owned(),
         identity.role(),
-        true,
+        identity.role() == Role::Admin,
         None,
     )
     .map_err(|_| ConsoleError::Backend)?;

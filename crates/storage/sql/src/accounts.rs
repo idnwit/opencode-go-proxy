@@ -284,6 +284,50 @@ impl AccountStore for SqlStorage {
         Ok(())
     }
 
+    async fn set_member_role(
+        &self,
+        id: &UserId,
+        role: ocp_kernel_accounts::Role,
+    ) -> Result<(), StorageError> {
+        let mut db = self.db();
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
+        let existing = MemberRow::filter_by_id(id.as_str())
+            .first()
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        let Some(mut row) = existing else {
+            return Err(StorageError::NotFound);
+        };
+        row.update()
+            .role(codec::encode_role(role))
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        tx.commit().await.map_err(map_error)?;
+        Ok(())
+    }
+
+    async fn set_member_enabled(&self, id: &UserId, enabled: bool) -> Result<(), StorageError> {
+        let mut db = self.db();
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
+        let existing = MemberRow::filter_by_id(id.as_str())
+            .first()
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        let Some(mut row) = existing else {
+            return Err(StorageError::NotFound);
+        };
+        row.update()
+            .enabled(enabled)
+            .exec(&mut tx)
+            .await
+            .map_err(map_error)?;
+        tx.commit().await.map_err(map_error)?;
+        Ok(())
+    }
+
     async fn set_member_trace_enabled(
         &self,
         id: &UserId,

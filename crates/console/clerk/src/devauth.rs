@@ -101,7 +101,7 @@ impl DevAuth {
 
     fn identity(&self) -> ConsoleIdentity {
         let email = self.config.email();
-        let role = resolve_role(email, None, &self.config.bootstrap_admin_emails);
+        let role = resolve_role(email, &self.config.bootstrap_admin_emails);
         ConsoleIdentity::new(Self::user_id_for(email), role, "dev-session".to_owned())
             .with_email(Some(email.to_owned()))
     }

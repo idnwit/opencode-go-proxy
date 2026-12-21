@@ -83,6 +83,89 @@ where
         admin::members_list(self.storage(), self.now_unix()).await
     }
 
+    /// Sets one member's console role; admin only.
+    ///
+    /// `docs/specs/console/01-identity.md` users-and-roles rule 11: an admin
+    /// cannot demote their own account, and the last active admin cannot be
+    /// demoted.
+    pub async fn set_member_role(
+        &self,
+        identity: &ConsoleIdentity,
+        target: &UserId,
+        role: Role,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        if target == identity.user_id() && role == Role::Member {
+            return Err(ConsoleError::Forbidden);
+        }
+        let member = self
+            .storage()
+            .find_member(target)
+            .await
+            .map_err(|_| ConsoleError::Backend)?
+            .ok_or(ConsoleError::NotFound)?;
+        if member.role() == Role::Admin
+            && role == Role::Member
+            && member.enabled()
+            && self.active_admin_count().await? <= 1
+        {
+            return Err(ConsoleError::Conflict);
+        }
+        self.storage()
+            .set_member_role(target, role)
+            .await
+            .map_err(map_not_found_or_backend)
+    }
+
+    /// Sets whether one member is enabled for console and inference; admin
+    /// only.
+    ///
+    /// `docs/specs/console/01-identity.md` users-and-roles rule 11: an admin
+    /// cannot deactivate their own account, and the last active admin cannot
+    /// be deactivated.
+    pub async fn set_member_enabled(
+        &self,
+        identity: &ConsoleIdentity,
+        target: &UserId,
+        enabled: bool,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        if target == identity.user_id() && !enabled {
+            return Err(ConsoleError::Forbidden);
+        }
+        let member = self
+            .storage()
+            .find_member(target)
+            .await
+            .map_err(|_| ConsoleError::Backend)?
+            .ok_or(ConsoleError::NotFound)?;
+        if !enabled
+            && member.enabled()
+            && member.role() == Role::Admin
+            && self.active_admin_count().await? <= 1
+        {
+            return Err(ConsoleError::Conflict);
+        }
+        self.storage()
+            .set_member_enabled(target, enabled)
+            .await
+            .map_err(map_not_found_or_backend)
+    }
+
+    /// Counts members that are both admin and enabled — the pool the
+    /// last-active-admin guard protects.
+    async fn active_admin_count(&self) -> Result<usize, ConsoleError> {
+        let members = self
+            .storage()
+            .list_members()
+            .await
+            .map_err(|_| ConsoleError::Backend)?;
+        Ok(members
+            .iter()
+            .filter(|member| member.role() == Role::Admin && member.enabled())
+            .count())
+    }
+
     /// Toggles request-body tracing for one member; admin only.
     pub async fn set_member_trace_enabled(
         &self,

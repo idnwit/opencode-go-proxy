@@ -115,6 +115,7 @@ async fn seeded_storage(with_metrics: bool) -> InMemoryStorage {
             .await
             .expect("compact");
     }
+    crate::testsupport::seed_console_members(&storage).await;
     storage
 }
 

@@ -530,15 +530,17 @@ async fn lazy_provisioning_skips_backend_once_member_exists() {
 }
 
 #[tokio::test]
-async fn existing_member_provision_refreshes_role_without_directory_call() {
+async fn existing_member_provision_upgrades_but_never_demotes_admin() {
     let service = harness();
     let calls = Arc::new(Mutex::new(0usize));
     let directory = SpyDirectory {
         calls: Arc::clone(&calls),
     };
-    crate::provision_member(service.storage(), &directory, &member_identity())
+    let member = crate::provision_member(service.storage(), &directory, &member_identity())
         .await
         .expect("first sign-in provisions");
+    assert_eq!(member.role(), Role::Member, "case=member role");
+    assert!(!member.enabled(), "case=non-admin starts disabled");
     assert_eq!(
         *calls.lock().expect("test lock"),
         1,
@@ -556,10 +558,26 @@ async fn existing_member_provision_refreshes_role_without_directory_call() {
         "case=refresh-no-directory-call"
     );
 
+    // Provisioning never demotes a stored admin: admin-set and
+    // bootstrap-granted roles persist until an admin revokes them.
     let demoted = crate::provision_member(service.storage(), &directory, &member_identity())
         .await
-        .expect("demote refresh provisions");
-    assert_eq!(demoted.role(), Role::Member, "case=demoted");
+        .expect("member refresh provisions");
+    assert_eq!(demoted.role(), Role::Admin, "case=admin never demoted");
+}
+
+#[tokio::test]
+async fn bootstrap_admin_provisions_enabled() {
+    let service = harness();
+    let directory = SpyDirectory {
+        calls: Arc::new(Mutex::new(0usize)),
+    };
+    let identity = ConsoleIdentity::new(UserId::new("root"), Role::Admin, "sess-1".to_owned());
+    let member = crate::provision_member(service.storage(), &directory, &identity)
+        .await
+        .expect("admin sign-in provisions");
+    assert_eq!(member.role(), Role::Admin, "case=admin role");
+    assert!(member.enabled(), "case=bootstrap admin enabled");
 }
 
 #[tokio::test]

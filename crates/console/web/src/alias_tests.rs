@@ -16,7 +16,7 @@ use crate::testsupport::{
 };
 
 async fn seeded() -> (axum::Router, ocp_storage_inmem::InMemoryStorage) {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     let alias = StoredAlias::new(
         "fast",
         vec![AliasTarget::new("opencode-go", "kimi-k3", 70).expect("target")],
@@ -150,7 +150,8 @@ async fn alias_shadow_confirmation_is_bound_to_the_displayed_id() {
         Box::new(CatalogShadowRuntime {
             inner: NullPoolRuntime,
         }),
-    );
+    )
+    .await;
 
     let response = router
         .clone()
@@ -254,7 +255,7 @@ async fn alias_create_draft_and_target_validation_flow() {
 
 #[tokio::test]
 async fn alias_weight_and_remove_round_trip() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     let alias = StoredAlias::new(
         "fast",
         vec![
@@ -417,7 +418,7 @@ async fn alias_enable_disable_round_trip() {
 
 #[tokio::test]
 async fn alias_ids_are_percent_encoded_as_one_path_segment() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     let ids = ["q?x", "hash#x", "pct%x", "quote\"x"];
     for id in ids {
         let alias = StoredAlias::new(
@@ -501,7 +502,7 @@ async fn alias_ids_are_percent_encoded_as_one_path_segment() {
 
 #[tokio::test]
 async fn alias_named_new_is_reachable_as_detail() {
-    let (router, storage) = harness_with_storage(VerdictKind::Admin);
+    let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     let alias = StoredAlias::new(
         "new",
         vec![AliasTarget::new("p", "m", 1).expect("target")],
@@ -553,7 +554,7 @@ async fn alias_named_new_is_reachable_as_detail() {
 
 #[tokio::test]
 async fn alias_pages_are_admin_only() {
-    let (router, _) = harness_with_storage(VerdictKind::Member);
+    let (router, _) = harness_with_storage(VerdictKind::Member).await;
     let response = router
         .oneshot(authed("/admin/aliases"))
         .await

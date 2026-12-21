@@ -298,6 +298,28 @@ where
             .await
     }
 
+    async fn set_member_role(
+        &self,
+        identity: ConsoleIdentity,
+        user: UserId,
+        role: ocp_kernel_accounts::Role,
+    ) -> Result<(), ConsoleError> {
+        self.usecases()
+            .set_member_role(&identity, &user, role)
+            .await
+    }
+
+    async fn set_member_enabled(
+        &self,
+        identity: ConsoleIdentity,
+        user: UserId,
+        enabled: bool,
+    ) -> Result<(), ConsoleError> {
+        self.usecases()
+            .set_member_enabled(&identity, &user, enabled)
+            .await
+    }
+
     async fn set_member_trace_enabled(
         &self,
         identity: ConsoleIdentity,

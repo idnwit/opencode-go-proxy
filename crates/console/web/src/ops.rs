@@ -13,7 +13,7 @@ use ocp_console_usecases::{
     HistoryPage, Period, RequestFilters, SessionToken, SessionVerdict, TokenCreation, TokenRow,
     TokenUsageView,
 };
-use ocp_kernel_accounts::{DownstreamKeyId, TeamId, TokenName, UserId};
+use ocp_kernel_accounts::{DownstreamKeyId, Role, TeamId, TokenName, UserId};
 use ocp_kernel_keypool::KeyId;
 use ocp_kernel_quota::QuotaPolicy;
 
@@ -311,6 +311,22 @@ pub trait ConsoleOperations: ConsoleAliasOperations {
         &self,
         identity: ConsoleIdentity,
         key: KeyId,
+        enabled: bool,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+
+    /// Sets one member's console role; admin only.
+    fn set_member_role(
+        &self,
+        identity: ConsoleIdentity,
+        user: UserId,
+        role: Role,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+
+    /// Sets whether one member is enabled; admin only.
+    fn set_member_enabled(
+        &self,
+        identity: ConsoleIdentity,
+        user: UserId,
         enabled: bool,
     ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
 

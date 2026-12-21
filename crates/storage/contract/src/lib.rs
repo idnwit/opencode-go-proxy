@@ -3,7 +3,7 @@
 use std::future::Future;
 
 use ocp_kernel_accounts::{
-    DownstreamKeyId, DownstreamToken, Member, Team, TeamId, TeamMembership, TokenHash, UserId,
+    DownstreamKeyId, DownstreamToken, Member, Role, Team, TeamId, TeamMembership, TokenHash, UserId,
 };
 use ocp_kernel_metering::UsageRecord;
 use ocp_kernel_quota::QuotaPolicy;
@@ -550,6 +550,24 @@ pub trait AccountStore {
         &self,
         id: &DownstreamKeyId,
         used_at_unix: u64,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+    /// Sets the console role for one member.
+    ///
+    /// The absent member fails with [`StorageError::NotFound`]. Role guard
+    /// rules (self-demotion, last active admin) belong to the use-case layer.
+    fn set_member_role(
+        &self,
+        id: &UserId,
+        role: Role,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+    /// Sets whether one member is enabled for console and inference.
+    ///
+    /// The absent member fails with [`StorageError::NotFound`]. Enablement
+    /// guard rules belong to the use-case layer.
+    fn set_member_enabled(
+        &self,
+        id: &UserId,
+        enabled: bool,
     ) -> impl Future<Output = Result<(), StorageError>> + Send;
     /// Sets whether request/response tracing is enabled for one member.
     ///

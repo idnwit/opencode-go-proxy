@@ -42,21 +42,13 @@ where
         identity: ConsoleIdentity,
     ) -> Result<ConsoleIdentity, ConsoleError> {
         let user = identity.user_id().clone();
-        let org_role = identity.org_role().map(str::to_owned);
         // Cheap path first: an existing member returns before profile shape
         // is validated, so existing members cost no directory call. A
         // verified email claim is sufficient for a new member too; display
         // name falls back to it per `01-identity.md`.
         let email = identity.email().unwrap_or("");
-        let first = provision_member(
-            &self.account,
-            user.as_str(),
-            user.as_str(),
-            email,
-            email,
-            org_role.as_deref(),
-        )
-        .await;
+        let first =
+            provision_member(&self.account, user.as_str(), user.as_str(), email, email).await;
         match first {
             Ok(()) => {}
             Err(ConsoleError::InvalidInput) => {
@@ -67,7 +59,6 @@ where
                     profile.subject(),
                     profile.email(),
                     profile.display_name(),
-                    org_role.as_deref(),
                 )
                 .await?;
             }

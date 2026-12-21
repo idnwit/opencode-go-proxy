@@ -621,3 +621,198 @@ async fn set_member_trace_enabled_requires_admin_and_surfaces_on_views() {
         .expect("members");
     assert!(rows[0].trace_enabled, "case=list shows trace_enabled");
 }
+
+async fn seed_member(
+    service: &ConsoleUseCases<InMemoryStorage, NoopUpstream>,
+    user: &str,
+    role: Role,
+    enabled: bool,
+) {
+    let member = Member::new(
+        UserId::new(user),
+        format!("sub-{user}"),
+        format!("{user}@example.com"),
+        user.to_owned(),
+        role,
+        enabled,
+        None,
+    )
+    .expect("valid member");
+    service
+        .storage()
+        .upsert_member(&member)
+        .await
+        .expect("seed member");
+}
+
+#[tokio::test]
+async fn set_member_role_grants_and_revokes_admin() {
+    let service = harness();
+    let user = UserId::new("user-1");
+    seed_member(&service, "user-1", Role::Member, true).await;
+
+    assert_eq!(
+        service
+            .set_member_role(&member_identity(), &user, Role::Admin)
+            .await,
+        Err(ConsoleError::Forbidden),
+        "case=member forbidden"
+    );
+    assert_eq!(
+        service
+            .set_member_role(&admin_identity(), &UserId::new("missing"), Role::Admin)
+            .await,
+        Err(ConsoleError::NotFound),
+        "case=missing member 404s"
+    );
+
+    service
+        .set_member_role(&admin_identity(), &user, Role::Admin)
+        .await
+        .expect("grant");
+    let stored = service
+        .storage()
+        .find_member(&user)
+        .await
+        .expect("find")
+        .expect("member");
+    assert_eq!(stored.role(), Role::Admin, "case=role stored");
+    assert!(stored.enabled(), "case=enablement untouched");
+
+    // user-1 is now the only active admin: revocation hits the last-admin
+    // guard until another active admin exists.
+    assert_eq!(
+        service
+            .set_member_role(&admin_identity(), &user, Role::Member)
+            .await,
+        Err(ConsoleError::Conflict),
+        "case=last admin revoke conflicts"
+    );
+    seed_member(&service, "backup-admin", Role::Admin, true).await;
+    service
+        .set_member_role(&admin_identity(), &user, Role::Member)
+        .await
+        .expect("revoke");
+    let stored = service
+        .storage()
+        .find_member(&user)
+        .await
+        .expect("find")
+        .expect("member");
+    assert_eq!(stored.role(), Role::Member, "case=role revoked");
+
+    let detail = service
+        .admin_member(&admin_identity(), &user, Period::MonthToDate, None)
+        .await
+        .expect("detail");
+    assert_eq!(detail.role, Role::Member, "case=detail shows role");
+    assert!(detail.enabled, "case=detail shows enabled");
+    assert!(detail.provisioned, "case=detail shows provisioned");
+}
+
+#[tokio::test]
+async fn set_member_enabled_toggles_access() {
+    let service = harness();
+    let user = UserId::new("user-1");
+    seed_member(&service, "user-1", Role::Member, false).await;
+
+    assert_eq!(
+        service
+            .set_member_enabled(&member_identity(), &user, true)
+            .await,
+        Err(ConsoleError::Forbidden),
+        "case=member forbidden"
+    );
+
+    service
+        .set_member_enabled(&admin_identity(), &user, true)
+        .await
+        .expect("enable");
+    let stored = service
+        .storage()
+        .find_member(&user)
+        .await
+        .expect("find")
+        .expect("member");
+    assert!(stored.enabled(), "case=enabled stored");
+
+    service
+        .set_member_enabled(&admin_identity(), &user, false)
+        .await
+        .expect("disable");
+    let detail = service
+        .admin_member(&admin_identity(), &user, Period::MonthToDate, None)
+        .await
+        .expect("detail");
+    assert!(!detail.enabled, "case=detail shows disabled");
+    let rows = service
+        .admin_members_list(&admin_identity())
+        .await
+        .expect("members");
+    assert!(!rows[0].enabled, "case=list shows disabled");
+}
+
+#[tokio::test]
+async fn member_flag_guards_block_self_and_last_active_admin() {
+    let service = harness();
+    let self_id = UserId::new("admin-1");
+    let sole = UserId::new("sole-admin");
+    // The caller identity is not a stored member; `sole-admin` is the only
+    // active admin in storage.
+    seed_member(&service, "sole-admin", Role::Admin, true).await;
+
+    // Self demotion and self deactivation are always forbidden.
+    assert_eq!(
+        service
+            .set_member_role(&admin_identity(), &self_id, Role::Member)
+            .await,
+        Err(ConsoleError::Forbidden),
+        "case=self demote forbidden"
+    );
+    assert_eq!(
+        service
+            .set_member_enabled(&admin_identity(), &self_id, false)
+            .await,
+        Err(ConsoleError::Forbidden),
+        "case=self deactivate forbidden"
+    );
+
+    // The last active admin cannot be demoted or deactivated by anyone.
+    assert_eq!(
+        service
+            .set_member_role(&admin_identity(), &sole, Role::Member)
+            .await,
+        Err(ConsoleError::Conflict),
+        "case=last admin demote conflicts"
+    );
+    assert_eq!(
+        service
+            .set_member_enabled(&admin_identity(), &sole, false)
+            .await,
+        Err(ConsoleError::Conflict),
+        "case=last admin deactivate conflicts"
+    );
+
+    // A second active admin lifts the guard while it lasts: deactivating it
+    // leaves `sole-admin` as the last active admin again.
+    seed_member(&service, "backup-admin", Role::Admin, true).await;
+    service
+        .set_member_enabled(&admin_identity(), &UserId::new("backup-admin"), false)
+        .await
+        .expect("deactivate backup while sole active");
+    assert_eq!(
+        service
+            .set_member_role(&admin_identity(), &sole, Role::Member)
+            .await,
+        Err(ConsoleError::Conflict),
+        "case=sole last again"
+    );
+    service
+        .set_member_enabled(&admin_identity(), &UserId::new("backup-admin"), true)
+        .await
+        .expect("reactivate backup");
+    service
+        .set_member_role(&admin_identity(), &sole, Role::Member)
+        .await
+        .expect("demote sole with backup active");
+}
