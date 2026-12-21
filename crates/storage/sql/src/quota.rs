@@ -6,6 +6,7 @@ use crate::{
     SqlStorage, codec,
     error::map_error,
     models::{MembershipRow, PrivatePolicyRow, TeamRow},
+    storage::begin_tx,
 };
 
 pub(crate) async fn upsert_policy_row(
@@ -77,7 +78,7 @@ impl QuotaStore for SqlStorage {
                 .map_err(map_error)?;
             return Ok(());
         };
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         upsert_policy_row(&mut tx, user.as_str(), codec::encode_policy(&policy)).await?;
         tx.commit().await.map_err(map_error)?;
         Ok(())
@@ -108,7 +109,7 @@ impl QuotaStore for SqlStorage {
     async fn upsert_team(&self, team: &Team) -> Result<(), StorageError> {
         let encoded = codec::encode_policy(team.policy());
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let duplicate = TeamRow::filter_by_name(team.name())
             .first()
             .exec(&mut tx)
@@ -168,7 +169,7 @@ impl QuotaStore for SqlStorage {
 
     async fn delete_team(&self, id: &TeamId) -> Result<(), StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let existing = TeamRow::filter_by_id(id.as_str())
             .first()
             .exec(&mut tx)
@@ -193,7 +194,7 @@ impl QuotaStore for SqlStorage {
 
     async fn upsert_membership(&self, membership: &TeamMembership) -> Result<(), StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let existing = MembershipRow::filter_by_team_id_and_user_id(
             membership.team_id().as_str(),
             membership.user_id().as_str(),
@@ -226,7 +227,7 @@ impl QuotaStore for SqlStorage {
 
     async fn remove_membership(&self, team: &TeamId, user: &UserId) -> Result<(), StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let existing = MembershipRow::filter_by_team_id_and_user_id(team.as_str(), user.as_str())
             .first()
             .exec(&mut tx)

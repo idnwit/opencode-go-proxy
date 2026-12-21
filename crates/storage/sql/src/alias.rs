@@ -16,6 +16,7 @@ use crate::{
     SqlStorage,
     error::map_error,
     models::{AliasAuditRow, AliasRow},
+    storage::begin_tx,
     uri::DatabaseDialect,
 };
 
@@ -207,7 +208,7 @@ impl AliasStore for SqlStorage {
         audit: AliasAuditEntry,
     ) -> Result<(), StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let current = read_alias(&mut tx, change.alias_id()).await?;
         match &change {
             AliasChange::Create(alias) => {

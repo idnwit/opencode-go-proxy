@@ -4,7 +4,7 @@ use ocp_kernel_keypool::{DisableReason, KeyId};
 use ocp_storage_contract::{KeyPoolStore, StorageError, StoredUpstreamKey, UpstreamKeySecret};
 use toasty::Transaction;
 
-use crate::{SqlStorage, codec, error::map_error, models::UpstreamKeyRow};
+use crate::{SqlStorage, codec, error::map_error, models::UpstreamKeyRow, storage::begin_tx};
 
 fn key_from_row(row: UpstreamKeyRow) -> Result<StoredUpstreamKey, StorageError> {
     let cause = codec::decode_disable_cause(row.enabled, row.disable_cause.as_deref())?;
@@ -110,7 +110,7 @@ impl KeyPoolStore for SqlStorage {
 
     async fn upsert_upstream_keys(&self, keys: &[StoredUpstreamKey]) -> Result<(), StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         validate_batch(&mut tx, keys).await?;
         for key in keys {
             write_key(&mut tx, key).await?;
@@ -126,7 +126,7 @@ impl KeyPoolStore for SqlStorage {
         now_unix: u64,
     ) -> Result<(), StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let existing = UpstreamKeyRow::filter_by_id(id.as_str())
             .first()
             .exec(&mut tx)
@@ -162,7 +162,7 @@ impl KeyPoolStore for SqlStorage {
         enabled: bool,
     ) -> Result<(), StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let existing = UpstreamKeyRow::filter_by_id(id.as_str())
             .first()
             .exec(&mut tx)
@@ -186,7 +186,7 @@ impl KeyPoolStore for SqlStorage {
         enabled: bool,
     ) -> Result<(), StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let existing = UpstreamKeyRow::filter_by_id(id.as_str())
             .first()
             .exec(&mut tx)
@@ -210,7 +210,7 @@ impl KeyPoolStore for SqlStorage {
         observed_at_unix: u64,
     ) -> Result<(), StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let existing = UpstreamKeyRow::filter_by_id(id.as_str())
             .first()
             .exec(&mut tx)
@@ -234,7 +234,7 @@ impl KeyPoolStore for SqlStorage {
 
     async fn delete_upstream_key(&self, id: &KeyId) -> Result<(), StorageError> {
         let mut db = self.db();
-        let mut tx = db.transaction().await.map_err(map_error)?;
+        let mut tx = begin_tx(&mut db, self.dialect()).await?;
         let existing = UpstreamKeyRow::filter_by_id(id.as_str())
             .first()
             .exec(&mut tx)
