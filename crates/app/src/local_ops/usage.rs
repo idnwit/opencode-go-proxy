@@ -3,7 +3,8 @@
 use super::LocalConsole;
 use ocp_console_usecases::{
     AdminFleetView, AdminMemberRow, AdminMemberView, ConsoleError, ConsoleIdentity, DashboardView,
-    HistoryPage, IdentityDirectory, Period, RequestFilters, SessionVerifier, TokenUsageView,
+    HistoryPage, IdentityDirectory, Period, RequestFilters, RequestRow, SessionVerifier,
+    TokenUsageView,
 };
 use ocp_kernel_accounts::{DownstreamKeyId, UserId};
 use ocp_kernel_quota::QuotaPolicy;
@@ -61,6 +62,14 @@ where
             .usecases
             .request_history(&identity, &filters, cursor.as_deref(), limit)
             .await
+    }
+
+    pub(super) async fn op_request_by_id(
+        &self,
+        identity: ConsoleIdentity,
+        id: String,
+    ) -> Result<Option<RequestRow>, ConsoleError> {
+        self.account.usecases.request_by_id(&identity, &id).await
     }
 
     pub(super) async fn op_fleet(

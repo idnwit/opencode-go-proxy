@@ -8,8 +8,8 @@ use super::LocalConsole;
 use ocp_console_usecases::{
     AdminFleetView, AdminMemberRow, AdminMemberView, AdminPoolView, AdminTeamRow, AdminTeamView,
     ConsoleError, ConsoleIdentity, DashboardView, HistoryPage, IdentityDirectory, Period,
-    RequestFilters, SessionToken, SessionVerdict, SessionVerifier, TokenCreation, TokenRow,
-    TokenUsageView,
+    RequestFilters, RequestRow, SessionToken, SessionVerdict, SessionVerifier, TokenCreation,
+    TokenRow, TokenUsageView,
 };
 use ocp_console_web::ConsoleOperations;
 use ocp_kernel_accounts::{DownstreamKeyId, TeamId, TokenName, UserId};
@@ -114,6 +114,14 @@ where
         limit: usize,
     ) -> Result<HistoryPage, ConsoleError> {
         self.op_history(identity, filters, cursor, limit).await
+    }
+
+    async fn request_by_id(
+        &self,
+        identity: ConsoleIdentity,
+        id: String,
+    ) -> Result<Option<RequestRow>, ConsoleError> {
+        self.op_request_by_id(identity, id).await
     }
 
     async fn fleet(

@@ -45,6 +45,37 @@ where
         })
     }
 
+    /// Reads one request by id for the read-only detail drawer.
+    ///
+    /// Members only see their own entries; admins may open any member's
+    /// entry, so the drawer works from admin drill-downs (`04-usage-views.md`
+    /// rule 3: reachable on every page that renders request history).
+    /// Returns `None` when the id is absent or owned by another member.
+    pub async fn request_by_id(
+        &self,
+        identity: &ConsoleIdentity,
+        id: &str,
+    ) -> Result<Option<RequestRow>, ConsoleError> {
+        let entry = if identity.role() == Role::Admin {
+            self.live_requests
+                .recent_all()
+                .into_iter()
+                .find(|entry| entry.id == id)
+        } else {
+            self.live_requests
+                .recent_for_user(identity.user_id(), SCAN_LIMIT)
+                .into_iter()
+                .find(|entry| entry.id == id && entry.user_id == *identity.user_id())
+        };
+        let Some(entry) = entry else {
+            return Ok(None);
+        };
+        let names = token_ops::token_name_map(self.storage(), &entry.user_id).await?;
+        Ok(Some(
+            RequestRow::from_live(&entry, None).with_token_lookup(&names),
+        ))
+    }
+
     /// Builds the admin fleet usage view for the selected period.
     pub async fn admin_fleet(
         &self,
