@@ -645,6 +645,30 @@ async fn request_drawer_escapes_model_and_strips_hydration_markers() {
 }
 
 #[tokio::test]
+async fn admin_request_drawer_opens_member_request() {
+    let (router, _storage, live) = harness_with_live(VerdictKind::Admin).await;
+    live.0
+        .lock()
+        .expect("live lock")
+        .push(live_request("req-member-1", "user-1", "kimi-k3"));
+    let response = router
+        .oneshot(authed("/requests/req-member-1"))
+        .await
+        .expect("response");
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "case=admin drawer status"
+    );
+    let body = body_string(response).await;
+    assert!(
+        body.contains("fe-drawer"),
+        "case=admin drawer markup: {body}"
+    );
+    assert!(body.contains("Request detail"), "case=admin drawer title");
+}
+
+#[tokio::test]
 async fn team_detail_and_create_form_escape_and_strip_hydration_markers() {
     let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     seed_team(&storage).await;

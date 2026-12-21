@@ -7,8 +7,8 @@
 use ocp_console_usecases::{
     AdminFleetView, AdminMemberRow, AdminMemberView, AdminPoolView, AdminTeamRow, AdminTeamView,
     ConsoleError, ConsoleIdentity, DashboardView, HistoryPage, IdentityDirectory, Period,
-    RequestFilters, SessionToken, SessionVerdict, SessionVerifier, TokenCreation, TokenRow,
-    TokenUsageView,
+    RequestFilters, RequestRow, SessionToken, SessionVerdict, SessionVerifier, TokenCreation,
+    TokenRow, TokenUsageView,
 };
 use ocp_kernel_accounts::{DownstreamKeyId, TeamId, TokenName, UserId};
 use ocp_kernel_keypool::KeyId;
@@ -138,6 +138,14 @@ where
         self.usecases()
             .request_history(&identity, &filters, cursor.as_deref(), limit)
             .await
+    }
+
+    async fn request_by_id(
+        &self,
+        identity: ConsoleIdentity,
+        id: String,
+    ) -> Result<Option<RequestRow>, ConsoleError> {
+        self.usecases().request_by_id(&identity, &id).await
     }
 
     async fn fleet(
