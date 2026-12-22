@@ -46,6 +46,7 @@ Conflict between them, or neither decides? Stop on the blocked work and propose 
 - [.rules/architecture.md](.rules/architecture.md) — module layering, forbidden edges, ownership, budgets.
 - [.rules/verification.md](.rules/verification.md) — deterministic cores, invariants, RED before GREEN.
 - [.rules/review.md](.rules/review.md) — fresh-context review gates.
+- [.rules/final-review.md](.rules/final-review.md) — final design/architecture review, layer by layer, beside browser e2e.
 
 ## Before writing code
 
