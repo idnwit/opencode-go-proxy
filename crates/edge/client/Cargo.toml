@@ -7,14 +7,13 @@ readme = "README.md"
 
 [dependencies]
 parking_lot.workspace = true
-ocp-edge-api = { path = "../../crates/edge/api" }
-ocp-edge-forward = { path = "../../crates/edge/forward" }
-ocp-internal-api = { path = "../../crates/internal-api" }
+ocp-edge-api = { path = "../../../crates/edge/api" }
+ocp-internal-api = { path = "../../../crates/internal-api" }
 serde_json = "1.0.128"
-ocp-kernel-accounts = { path = "../../crates/kernel/accounts" }
-ocp-kernel-keypool = { path = "../../crates/kernel/keypool" }
-ocp-kernel-metering = { path = "../../crates/kernel/metering" }
-ocp-pipeline-core = { path = "../../crates/pipeline/core" }
+ocp-kernel-accounts = { path = "../../../crates/kernel/accounts" }
+ocp-kernel-keypool = { path = "../../../crates/kernel/keypool" }
+ocp-kernel-metering = { path = "../../../crates/kernel/metering" }
+ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
 serde = { version = "1", features = ["derive"] }
 reqwest = { version = "0.12.12", default-features = false, features = ["rustls-tls", "json"] }
 sha2 = "0.10"

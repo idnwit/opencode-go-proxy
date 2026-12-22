@@ -32,7 +32,7 @@ flowchart LR
 | `bins/account/` removed | `crates/app/` exposes proxy and console-service compositions; `bins/console` boots UI plus account core plus SQL storage |
 | `crates/account/` becomes the account core | owns storage use cases, the pool runtime registry, and `/proxy/*` handlers; no `/internal/console/` or machine admin surface |
 | machine admin edge crate removed | `crates/edge/` serves inference only; all admin actions live in htmx `/admin/*` routes |
-| `crates/internal-api/` + `crates/internal-client/` | carry only the proxy-facing `/proxy/*` wire types and HTTP clients |
+| `crates/internal-api/` + `crates/edge/client/` | carry only the proxy-facing `/proxy/*` wire types and HTTP clients |
 | `crates/console/` | serves member and admin htmx routes, including `/admin/*`; calls account core in process |
 | `crates/storage/` | composes into the console-service binary, not the proxy |
 
@@ -53,7 +53,7 @@ flowchart LR
 ## Realized composition
 
 1. Two binaries exist: `bins/proxy` (remote-only thin edge) and `bins/console` (combined console service). Composition roots live in `crates/app/` as `compose_proxy.rs` and `compose_console.rs`; the bins are boot-only.
-2. One shared HTTP transport brick: `crates/internal-client` carries only the proxy-facing `/proxy/*` clients. The wire parse-back mirrors the console-service translation inside the same crate.
+2. One shared HTTP transport brick: `crates/edge/client` carries only the proxy-facing `/proxy/*` clients. The wire parse-back mirrors the console-service translation inside the same crate.
 3. The console service serves htmx UI routes (member pages plus `/admin/*`) and `/proxy/*` on one listener. UI routes authenticate with a verified session or dev auth; `/proxy/*` authenticates with the proxy service token.
 4. The proxy owns upstream meter polling: `OCP_METER_POLL_INTERVAL_SECS`, default 60 seconds; snapshots feed selection directly and ride the sync report.
 5. The console service renders every page with sycamore SSR (`05-console-rendering.md`). A two-process smoke test boots both real compositions on loopback and proves the loop: provision → token → remote-validated inference to a fake upstream → usage report → usage visible through the console.

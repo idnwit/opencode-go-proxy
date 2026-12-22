@@ -36,8 +36,9 @@ use ocp_upstream_contract::UpstreamClient;
 use crate::ForwardExchange;
 use crate::material::KeyMaterialPort;
 use crate::upstream_req::extract_model;
-use crate::usage::{UsageFacts, UsageSink};
-use crate::validate::ValidatePort;
+use crate::usage::UsageFacts;
+use ocp_edge_api::UsageSink;
+use ocp_edge_api::ValidatePort;
 
 /// Injected proxy clock: returns Unix time in milliseconds.
 pub type ClockFn = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -275,7 +276,7 @@ where
 
     fn facts(
         &self,
-        validated: &crate::validate::Validated,
+        validated: &ocp_edge_api::Validated,
         request: &InferenceRequest,
         session: &SessionId,
         request_model: Option<String>,

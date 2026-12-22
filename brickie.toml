@@ -9,14 +9,14 @@ independent = true
 name = "kernel"
 tags = ["kit"]
 path = "crates/kernel"
-desc = "Decides key selection, usage meaning, quota, and membership without I/O"
+desc = "Decides key selection, usage meaning, quota, membership, and time-series math without I/O"
 independent = true
 
 [[brick]]
 name = "edge"
 tags = ["feature"]
 path = "crates/edge"
-desc = "Accepts downstream inference requests and forwards them upstream"
+desc = "Accepts downstream inference requests, validates and reports them, and forwards them upstream"
 
 [[brick]]
 name = "storage"
@@ -28,7 +28,7 @@ desc = "Persists accounts, usage, quota, and upstream-key records behind ports"
 name = "upstream"
 tags = ["adapter"]
 path = "crates/upstream"
-desc = "Reaches opencode-go while hiding provider transport and credentials"
+desc = "Reaches inference providers while hiding their transport and credentials"
 
 [[brick]]
 name = "console"
@@ -55,13 +55,6 @@ tags = ["bin"]
 desc = "Boots the console service process and delegates to the application library"
 
 [[brick]]
-name = "metrics-engine"
-members = ["path:crates/metrics-engine/"]
-tags = ["kit"]
-desc = "Pure time-series merge math, rolling retention ladder, compaction scheduling, and the metrics persistence boundary"
-independent = true
-
-[[brick]]
 name = "account"
 members = ["path:crates/account/"]
 tags = ["feature"]
@@ -73,12 +66,6 @@ members = ["path:crates/internal-api/"]
 tags = ["contract"]
 desc = "Wire contracts between console and proxy services: sync, report, ops, token payloads"
 independent = true
-
-[[brick]]
-name = "internal-client"
-members = ["path:crates/internal-client/"]
-tags = ["adapter"]
-desc = "HTTP client adapter for proxy-to-console service calls"
 
 [[rule]]
 from = "tag:feature"
@@ -114,17 +101,6 @@ reason = "A binary only boots the application library"
 from = "account"
 to = "console"
 reason = "The account service composes console use cases in-process"
-
-[[rule]]
-from = "internal-client"
-to = "edge"
-reason = "The service client reuses edge wire contracts and forward-validation logic"
-
-[[rule]]
-from = "internal-client"
-to = "storage"
-scope = "test"
-reason = "Client tests exercise the in-memory adapter"
 
 [[link]]
 from = "edge"
@@ -230,7 +206,7 @@ reason = "The composition root drives console use cases and implements their ope
 
 [[link]]
 from = "app"
-to = "internal-client"
+to = "edge/client"
 kinds = ["uses"]
 reason = "The composition root wires the proxy-to-console service client"
 
@@ -286,18 +262,6 @@ to = "upstream/contract"
 kinds = ["implements"]
 scope = "test"
 reason = "Edge test fakes implement the provider port"
-
-[[link]]
-from = "internal-client"
-to = "edge/forward"
-kinds = ["uses", "implements"]
-reason = "The client reuses the forwarder's validation and report logic"
-
-[[link]]
-from = "internal-client"
-to = "edge/api"
-kinds = ["uses"]
-reason = "The client shares edge wire types for payload construction"
 
 [[link]]
 from = "account"

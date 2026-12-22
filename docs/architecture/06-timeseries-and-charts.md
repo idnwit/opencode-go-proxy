@@ -16,7 +16,7 @@ flowchart LR
     K --> WEB[ocp-console-web + uPlot]
 ```
 
-1. `crates/metrics-engine` (`ocp-metrics-engine`, `kit`, `independent = true`, zero I/O, zero async, zero external deps):
+1. `crates/kernel/metrics` (`ocp-metrics-engine`, `kit`, `independent = true`, zero I/O, zero async, zero external deps):
    - Validated `MetricName`, `LabelSet`, `SeriesKey`, `MetricKind`, `SampleValue`.
    - Rolling retention resolution ladder (`resolution.rs`): `1m`/15 buckets -> `5m`/12 -> `30m`/48 -> `1h`/720 -> `1d` accumulating, integer-aligned compaction ratios (5:1, 6:1, 2:1, 24:1), fixed-width UTC bucket alignment, `auto_resolution` span selection, `retention_cutoff` scheduling.
    - Merge math (`merge.rs`): `merge_sample` (saturating, kind-checked), `estimate_quantile`.

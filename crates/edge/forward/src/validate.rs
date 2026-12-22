@@ -1,86 +1,20 @@
-//! The validation port: start-of-request authentication plus quota verdict.
+//! Validation adapters: in-process storage checks and runtime mode selection.
 //!
 //! `docs/specs/core/06-account-service.md` splits the system so the proxy
 //! validates callers either in-process (single-process composition) or
-//! through `POST /proxy/auth/validate` (two-service composition). The forwarder
-//! consumes exactly this port and never knows which mode serves it; the
-//! composition root picks the adapter. Both adapters must implement the same
-//! fail-closed semantics: unknown or disabled keys reject `401`, exhausted
-//! quota rejects `429`, and an unverifiable validation rejects `503`.
+//! through `POST /proxy/auth/validate` (two-service composition). Both sides
+//! implement `ocp_edge_api::ValidatePort`; the composition root picks one.
 //!
-//! The port declares `+ Send` RPITIT futures, matching the workspace port
-//! style: it is consumed statically by the generic forwarder. Runtime mode
-//! selection uses the [`ValidateMode`] enum adapter rather than trait
-//! objects, so the selection stays static over concrete adapters.
+//! Runtime mode selection uses the [`ValidateMode`] enum adapter rather than
+//! trait objects, so the selection stays static over concrete adapters.
 
-use std::future::Future;
 use std::sync::Arc;
 
-use ocp_edge_api::{DownstreamCredential, ErrorCode, ProxyError};
-use ocp_kernel_accounts::{DownstreamKeyId, UserId};
+use ocp_edge_api::{DownstreamCredential, ErrorCode, ProxyError, ValidatePort, Validated};
 use ocp_kernel_quota::ModelId;
 use ocp_storage_contract::{AccountStore, QuotaStore, UsageStore};
 
 use crate::authenticate::{authenticate, enforce_member_quota};
-
-/// The validated principal of one downstream request.
-///
-/// Only identifiers cross this boundary: the forwarder needs the member id
-/// and downstream key id for session synthesis and usage attribution, never
-/// the member record itself.
-pub struct Validated {
-    user_id: UserId,
-    downstream_key_id: DownstreamKeyId,
-    trace_enabled: bool,
-}
-
-impl Validated {
-    /// Creates a validated principal from already-parsed identifiers.
-    pub fn new(user_id: UserId, downstream_key_id: DownstreamKeyId) -> Self {
-        Self {
-            user_id,
-            downstream_key_id,
-            trace_enabled: false,
-        }
-    }
-
-    /// Sets whether request tracing is enabled for this validated principal.
-    pub fn with_trace_enabled(mut self, trace_enabled: bool) -> Self {
-        self.trace_enabled = trace_enabled;
-        self
-    }
-
-    /// Returns the internal member id.
-    pub fn user_id(&self) -> &UserId {
-        &self.user_id
-    }
-
-    /// Returns the downstream key id.
-    pub fn downstream_key_id(&self) -> &DownstreamKeyId {
-        &self.downstream_key_id
-    }
-
-    /// Returns whether request tracing is enabled for this principal or key.
-    pub fn trace_enabled(&self) -> bool {
-        self.trace_enabled
-    }
-}
-
-/// Start-of-request validation port consumed by the forwarder.
-///
-/// Implementations must fail closed: any inability to reach a verdict is a
-/// rejection, never an allow. `model` is the requested model id (or the
-/// forwarder's unknown-model fallback) so per-model quota dimensions enforce
-/// synchronously per spec rule 2.
-pub trait ValidatePort {
-    /// Validates one plaintext downstream credential for one model.
-    fn validate(
-        &self,
-        credential_plaintext: &str,
-        model: &str,
-        now_unix: u64,
-    ) -> impl Future<Output = Result<Validated, ProxyError>> + Send;
-}
 
 /// In-process validation adapter: hash lookup, enablement, and virtual-quota
 /// enforcement against storage, exactly the pre-split forwarding behavior.

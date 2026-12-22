@@ -9,7 +9,7 @@
 //! only its SHA-256 hash.
 
 use ocp_edge_api::{ErrorCode, ProxyError};
-use ocp_edge_forward::{ValidatePort, Validated};
+use ocp_edge_api::{ValidatePort, Validated};
 use ocp_internal_api::{KeyHash, QuotaVerdict, ValidateRequest, ValidateResponse};
 use ocp_kernel_accounts::{DownstreamKeyId, UserId};
 use sha2::Digest;

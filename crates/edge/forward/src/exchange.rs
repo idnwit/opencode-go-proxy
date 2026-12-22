@@ -14,8 +14,9 @@ use ocp_upstream_contract::UpstreamExchange;
 
 use crate::ops::OpsCounters;
 use crate::shadow::MeterShadow;
-use crate::usage::{UsageFacts, UsageSink, finalize};
+use crate::usage::{UsageFacts, finalize};
 use crate::{ClockFn, IdGenFn};
+use ocp_edge_api::UsageSink;
 
 /// One live forwarding exchange.
 ///

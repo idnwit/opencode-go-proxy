@@ -1,9 +1,9 @@
-exports = ["forward", "http", "api"]
+exports = ["forward", "http", "api", "client"]
 [[brick]]
 name = "api"
 members = ["path:api/"]
 tags = ["contract"]
-desc = "Downstream endpoint, streaming-handler, and error contracts"
+desc = "Downstream endpoint, streaming, caller-validation, usage-report, and error contracts"
 independent = true
 
 [[brick]]
@@ -18,6 +18,12 @@ members = ["path:http/"]
 tags = ["transport"]
 desc = "HTTP transport adapter for inference endpoints"
 
+[[brick]]
+name = "client"
+members = ["path:client/"]
+tags = ["adapter"]
+desc = "HTTP client adapter that validates callers and reports usage through the console service"
+
 [[link]]
 from = "http"
 to = "forward"
@@ -30,3 +36,8 @@ from = "http"
 to = "forward"
 scope = "test"
 reason = "HTTP edge tests exercise the real forwarding service"
+
+[[complexity]]
+bricks = "tag:adapter"
+cognitive = 8
+nesting = 3

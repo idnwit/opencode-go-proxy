@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use ocp_edge_api::{TracePayload, UsageSink};
 use ocp_storage_contract::UsageStore;
 
 use ocp_kernel_accounts::{DownstreamKeyId, UserId};
@@ -22,22 +23,6 @@ use ocp_pipeline_core::{ObservedCost, ObservedTokens, ProtocolFamily, UsageObser
 use ocp_pipeline_transforms::SharedUsageExtension;
 
 use crate::{ClockFn, IdGenFn};
-
-/// Optional traced request and response bodies captured in memory when trace
-/// mode is enabled.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct TracePayload {
-    /// Captured request body when tracing is enabled.
-    pub request_body: Option<String>,
-    /// Captured response body when tracing is enabled.
-    pub response_body: Option<String>,
-}
-
-/// Fire-and-forget usage-record sink injected by the composition root.
-///
-/// [`spawn_usage_sink`] covers the standard spawn-onto-the-current-runtime
-/// implementation over any storage adapter.
-pub type UsageSink = Arc<dyn Fn(UsageRecord, TracePayload) + Send + Sync>;
 
 /// Builds the standard usage sink that spawns each append on the current
 /// tokio runtime. The storage handle is borrowed and cloned per record.

@@ -1,10 +1,12 @@
 # Edge API
 
-Downstream endpoint, streaming-handler, and error contracts.
+Downstream endpoint, streaming, caller-validation, usage-report, and error contracts.
 
 ## Quick start
 
 Implement [`InferenceHandler`] at a service boundary. Besides opening exchanges, implementations explicitly validate catalog access so strict alias-only discovery never becomes an unauthenticated side channel.
+
+[`ValidatePort`] authenticates one caller and checks quota; every adapter fails closed. [`UsageSink`] receives one record per terminated exchange and never blocks forwarding.
 
 ## Mock implementation
 

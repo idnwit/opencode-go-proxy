@@ -12,11 +12,12 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use fakes::{FakeUpstream, Script, TEST_TOKEN, fixed_clock, id_gen, seed_storage};
+use ocp_edge_api::UsageSink;
 use ocp_edge_api::{
     DownstreamCredential, ErrorCode, InferenceExchange, InferenceHandler, InferenceRequest,
 };
 use ocp_edge_forward::{
-    Forwarder, LocalValidate, ProviderRouter, SharedAliases, StorageKeyMaterial, UsageSink,
+    Forwarder, LocalValidate, ProviderRouter, SharedAliases, StorageKeyMaterial,
 };
 use ocp_internal_api::{AliasTargetWire, AliasWire};
 use ocp_kernel_accounts::UserId;
