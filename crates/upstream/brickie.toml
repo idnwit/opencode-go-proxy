@@ -27,6 +27,18 @@ desc = "Unauthenticated local OpenAI-compatible adapter with protocol translatio
 [[brick]]
 name = "mocks"
 members = ["path:mocks/opencode-go/", "path:mocks/deepseek/", "path:mocks/local-openai/"]
-tags = ["kit"]
+tags = ["fake"]
 desc = "Reusable mock provider servers for end-to-end tests and dev containers"
-independent = true
+
+[[rule]]
+from = "local-openai"
+to = "mocks"
+scope = "test"
+reason = "Adapter tests run against the mock provider"
+
+[[link]]
+from = "local-openai"
+to = "mocks"
+kinds = ["uses"]
+scope = "test"
+reason = "Adapter tests run against the mock provider"
