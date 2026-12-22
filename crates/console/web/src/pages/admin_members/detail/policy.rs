@@ -6,7 +6,7 @@ use sycamore::prelude::*;
 
 use crate::components::{EmptyState, StatCard};
 use crate::fmt;
-use crate::pages::admin_teams::{cost_cap_input, tokens_cap_input};
+use crate::pages::admin_teams::cost_cap_input;
 use crate::pages::dashboard::dimension_label;
 
 fn dimension_entries<'a>(
@@ -14,7 +14,7 @@ fn dimension_entries<'a>(
 ) -> Vec<String> {
     let mut parts = Vec::new();
     for (dimension, bound) in entries {
-        let amount = fmt::quota_bound(dimension, bound);
+        let amount = fmt::quota_bound(bound);
         parts.push(format!("{} {}", dimension_label(dimension), amount));
     }
     parts
@@ -62,32 +62,14 @@ fn source_rows(view: &AdminMemberView) -> View {
 }
 
 pub(super) fn summary_section(view: &AdminMemberView) -> View {
-    let cost_primary = view.cost.limit.is_some();
-    let percent = if cost_primary {
-        view.cost.percent
-    } else {
-        view.total.percent
-    };
+    let percent = view.cost.percent;
     let percent_text = format!("{percent}%");
-    let limit = if cost_primary {
-        view.cost
-            .limit
-            .map(fmt::quota_cost)
-            .unwrap_or_else(|| "unlimited".to_owned())
-    } else {
-        view.total
-            .limit
-            .map(fmt::tokens)
-            .unwrap_or_else(|| "unlimited".to_owned())
-    };
-    let (used_value, used_sub) = if cost_primary {
-        (
-            fmt::quota_cost(view.cost.used),
-            format!("est. cost · {} tokens", fmt::tokens(view.total.used)),
-        )
-    } else {
-        (fmt::tokens(view.total.used), "tokens".to_owned())
-    };
+    let limit = view
+        .cost
+        .limit
+        .map_or_else(|| "unlimited".to_owned(), fmt::quota_cost);
+    let used_value = fmt::quota_cost(view.cost.used);
+    let used_sub = format!("est. cost · {} tokens", fmt::tokens(view.month_tokens));
     let summary = policy_summary(view);
     view! {
         section(
@@ -158,8 +140,6 @@ pub(crate) struct MemberDetailState {
     pub error: Option<String>,
     /// Submitted cost cap text when re-rendering an invalid form.
     pub cost_dollars: Option<String>,
-    /// Submitted token cap text when re-rendering an invalid form.
-    pub tokens: Option<String>,
 }
 
 pub(super) fn policy_editor_section(
@@ -173,10 +153,6 @@ pub(super) fn policy_editor_section(
         .cost_dollars
         .clone()
         .unwrap_or_else(|| cost_cap_input(private));
-    let tokens_value = state
-        .tokens
-        .clone()
-        .unwrap_or_else(|| tokens_cap_input(private));
     let banner: View = if let Some(error) = &state.error {
         let text = error.clone();
         view! {
@@ -215,7 +191,7 @@ pub(super) fn policy_editor_section(
                                 "Monthly cost cap"
                             }
                             div(class="fe-help", id="cost-total-help") {
-                                "Preferred primary quota: weights input, output, and cached tokens by price."
+                                "Weights input, output, and cached tokens by price. Leave blank to remove the private policy."
                             }
                         }
                         div(class="fe-form-row__control") {
@@ -227,33 +203,9 @@ pub(super) fn policy_editor_section(
                                     name="cost_total_dollars",
                                     inputmode="decimal",
                                     value=cost_value,
-                                    placeholder="e.g. 50 — blank leaves the cost dimension unset",
+                                    placeholder="e.g. 50",
                                     "aria-describedby"="cost-total-help"
                                 )
-                            }
-                        }
-                    }
-                    div(class="fe-form-row") {
-                        div(class="fe-form-row__label") {
-                            label("for"="tokens-total") {
-                                "Monthly token cap (optional)"
-                            }
-                            div(class="fe-help", id="tokens-total-help") {
-                                "Hard ceiling on total tokens. Leave both blank to remove the private policy."
-                            }
-                        }
-                        div(class="fe-form-row__control") {
-                            div(class="fe-input-group") {
-                                input(
-                                    class="fe-input fe-input--mono",
-                                    id="tokens-total",
-                                    name="tokens_total",
-                                    inputmode="numeric",
-                                    value=tokens_value,
-                                    placeholder="e.g. 2000000 — blank leaves the token dimension unset",
-                                    "aria-describedby"="tokens-total-help"
-                                )
-                                span(class="fe-addon fe-addon--suffix") { "tokens" }
                             }
                         }
                     }

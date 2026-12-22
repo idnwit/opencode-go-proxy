@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ocp_kernel_accounts::{Role, TokenHash, TokenStatus};
 use ocp_kernel_keypool::DisableReason;
@@ -110,8 +110,6 @@ pub(crate) fn encode_policy(policy: &QuotaPolicy) -> String {
         .iter()
         .map(|(dimension, bound)| {
             let (kind, model) = match dimension {
-                Dimension::TokensTotal => ("tokens_total", ""),
-                Dimension::TokensModel(model) => ("tokens_model", model.as_str()),
                 Dimension::CostTotal => ("cost_total", ""),
                 Dimension::CostModel(model) => ("cost_model", model.as_str()),
             };
@@ -125,38 +123,46 @@ pub(crate) fn encode_policy(policy: &QuotaPolicy) -> String {
         .join("\n")
 }
 
+/// Decodes a stored policy.
+///
+/// Token dimensions written before quota became cost-only are checked for
+/// shape and then ignored (`docs/specs/console/02-quota.md`); the next policy
+/// write drops them.
 pub(crate) fn decode_policy(encoded: &str) -> Result<QuotaPolicy, StorageError> {
     if encoded.is_empty() {
         return Ok(QuotaPolicy::empty());
     }
+    let mut seen = BTreeSet::new();
     let mut dimensions = BTreeMap::new();
     for line in encoded.split('\n') {
-        let mut fields = line.split('\t');
-        let kind = fields.next().ok_or(StorageError::Unavailable)?;
-        let model = fields.next().ok_or(StorageError::Unavailable)?;
-        let bound = fields.next().ok_or(StorageError::Unavailable)?;
-        if fields.next().is_some() {
+        let (kind, model, bound) = split_policy_line(line)?;
+        let bound = decode_bound(bound)?;
+        if !seen.insert((kind, model)) {
             return Err(StorageError::Unavailable);
         }
-        let dimension = decode_dimension(kind, model)?;
-        let bound = decode_bound(bound)?;
-        if dimensions.insert(dimension, bound).is_some() {
-            return Err(StorageError::Unavailable);
+        if let Some(dimension) = decode_dimension(kind, model)? {
+            dimensions.insert(dimension, bound);
         }
     }
     Ok(QuotaPolicy::from_dimensions(dimensions))
 }
 
-fn decode_dimension(kind: &str, model: &str) -> Result<Dimension, StorageError> {
+fn split_policy_line(line: &str) -> Result<(&str, &str, &str), StorageError> {
+    let mut fields = line.split('\t');
+    match (fields.next(), fields.next(), fields.next(), fields.next()) {
+        (Some(kind), Some(model), Some(bound), None) => Ok((kind, model, bound)),
+        _ => Err(StorageError::Unavailable),
+    }
+}
+
+/// Decodes one dimension; `None` is a well-formed legacy token dimension.
+fn decode_dimension(kind: &str, model: &str) -> Result<Option<Dimension>, StorageError> {
+    let exact_model = || ModelId::new(model).map_err(|_| StorageError::Unavailable);
     match kind {
-        "tokens_total" if model.is_empty() => Ok(Dimension::TokensTotal),
-        "cost_total" if model.is_empty() => Ok(Dimension::CostTotal),
-        "tokens_model" => ModelId::new(model)
-            .map(Dimension::TokensModel)
-            .map_err(|_| StorageError::Unavailable),
-        "cost_model" => ModelId::new(model)
-            .map(Dimension::CostModel)
-            .map_err(|_| StorageError::Unavailable),
+        "cost_total" if model.is_empty() => Ok(Some(Dimension::CostTotal)),
+        "cost_model" => exact_model().map(|id| Some(Dimension::CostModel(id))),
+        "tokens_total" if model.is_empty() => Ok(None),
+        "tokens_model" => exact_model().map(|_| None),
         _ => Err(StorageError::Unavailable),
     }
 }
@@ -193,5 +199,48 @@ pub(crate) fn decode_disable_cause(
         (false, Some("manual")) => Ok(Some(DisableReason::Manual)),
         (false, Some("invalid_credential")) => Ok(Some(DisableReason::InvalidCredential)),
         (false, Some(_)) => Err(StorageError::Unavailable),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_token_dimensions_are_ignored_on_read() {
+        let kept = "cost_total\t\tfinite:50\ncost_model\tkimi-k3\tunlimited";
+        let cases = [
+            (
+                "mixed",
+                "tokens_total\t\tfinite:9\ntokens_model\tkimi-k3\tunlimited\ncost_total\t\tfinite:50\ncost_model\tkimi-k3\tunlimited",
+                kept,
+            ),
+            ("token-only", "tokens_total\t\tfinite:9", ""),
+            ("cost-only", kept, kept),
+        ];
+        for (case, stored, want) in cases {
+            let policy = decode_policy(stored).expect("legacy policy opens");
+            assert_eq!(encode_policy(&policy), want, "case={case}");
+        }
+    }
+
+    #[test]
+    fn malformed_legacy_token_dimensions_fail_closed() {
+        for stored in [
+            "tokens_total\tkimi-k3\tfinite:9",
+            "tokens_model\t\tfinite:9",
+            "tokens_total\t\tfinite:x",
+            "tokens_total\t\t9",
+            "tokens_total\t",
+            "tokens_total\t\tfinite:9\textra",
+            "tokens_total\t\tfinite:9\ntokens_total\t\tfinite:9",
+            "tokens_other\t\tfinite:9",
+        ] {
+            assert_eq!(
+                decode_policy(stored).err(),
+                Some(StorageError::Unavailable),
+                "case={stored:?}"
+            );
+        }
     }
 }

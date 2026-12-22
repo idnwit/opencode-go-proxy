@@ -233,27 +233,9 @@ where
         if existing.role() == Role::Admin || role == Role::Member {
             return Ok(());
         }
-        let policy = existing.private_policy().map(|policy| {
-            ocp_kernel_quota::QuotaPolicy::from_dimensions(
-                policy
-                    .iter()
-                    .map(|(dimension, bound)| (dimension.clone(), *bound))
-                    .collect(),
-            )
-        });
-        let refreshed = Member::new(
-            existing.id().clone(),
-            existing.clerk_subject().to_owned(),
-            existing.email().to_owned(),
-            existing.display_name().to_owned(),
-            Role::Admin,
-            existing.enabled(),
-            policy,
-        )
-        .map_err(|_| ConsoleError::Backend)?;
         return core
             .storage
-            .upsert_member(&refreshed)
+            .set_member_role(&user_id, Role::Admin)
             .await
             .map_err(|_| ConsoleError::Backend);
     }

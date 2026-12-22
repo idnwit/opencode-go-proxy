@@ -219,7 +219,7 @@ fn downstream_token_metadata_stores_hash_never_plaintext() {
 #[test]
 fn team_name_validates_one_to_sixty_four_characters() {
     let mut entries = std::collections::BTreeMap::new();
-    entries.insert(Dimension::TokensTotal, QuotaBound::Finite(100));
+    entries.insert(Dimension::CostTotal, QuotaBound::Finite(100));
     let policy = QuotaPolicy::from_dimensions(entries);
 
     assert!(
@@ -245,7 +245,7 @@ fn team_name_validates_one_to_sixty_four_characters() {
     assert_eq!(team.name(), "core");
     assert_eq!(team.created_at_unix(), 42);
     assert_eq!(
-        team.policy().get(&Dimension::TokensTotal),
+        team.policy().get(&Dimension::CostTotal),
         Some(QuotaBound::Finite(100))
     );
 }

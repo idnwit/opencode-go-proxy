@@ -11,7 +11,7 @@ use ocp_storage_contract::{AccountStore, QuotaStore};
 
 fn policy(amount: u64) -> QuotaPolicy {
     let mut dimensions = std::collections::BTreeMap::new();
-    dimensions.insert(Dimension::TokensTotal, QuotaBound::Finite(amount));
+    dimensions.insert(Dimension::CostTotal, QuotaBound::Finite(amount));
     QuotaPolicy::from_dimensions(dimensions)
 }
 
@@ -30,7 +30,7 @@ fn member_with_policy(id: &str, policy: Option<QuotaPolicy>) -> Member {
 }
 
 fn finite_total(policy: &QuotaPolicy) -> u64 {
-    match policy.get(&Dimension::TokensTotal) {
+    match policy.get(&Dimension::CostTotal) {
         Some(QuotaBound::Finite(value)) => value,
         other => panic!("expected finite token bound, got {other:?}"),
     }

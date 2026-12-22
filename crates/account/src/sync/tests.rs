@@ -16,9 +16,9 @@ use crate::registry_pool::RegistryPoolInspector;
 
 use super::{RuntimeRegistry, sync};
 
-const NOW: u64 = 300;
+pub(super) const NOW: u64 = 300;
 
-async fn seed_key(storage: &InMemoryStorage, id: &str, secret: &str, enabled: bool) {
+pub(super) async fn seed_key(storage: &InMemoryStorage, id: &str, secret: &str, enabled: bool) {
     let record = StoredUpstreamKey::new(
         KeyId::new(id),
         UpstreamKeySecret::new(secret.to_owned()),
@@ -28,7 +28,7 @@ async fn seed_key(storage: &InMemoryStorage, id: &str, secret: &str, enabled: bo
     storage.upsert_upstream_key(&record).await.unwrap();
 }
 
-async fn seed_alias(storage: &InMemoryStorage, alias: StoredAlias) {
+pub(super) async fn seed_alias(storage: &InMemoryStorage, alias: StoredAlias) {
     let audit = AliasAuditEntry::new(
         format!("seed-{}", alias.id()),
         alias.id(),
@@ -449,7 +449,7 @@ async fn sync_propagates_trace_enabled_on_authoritative_keys() {
 
 // --- pool-key ops ingestion through the sync round ---
 
-fn ops_request(boot: &str, key_id: &str, served: u64) -> PoolSyncRequest {
+pub(super) fn ops_request(boot: &str, key_id: &str, served: u64) -> PoolSyncRequest {
     use ocp_internal_api::{KeyOpsWire, OpsReportWire, ServedCountWire, ServedStatusWire};
     let ops = OpsReportWire::new(
         boot.to_owned(),
@@ -471,7 +471,7 @@ fn ops_request(boot: &str, key_id: &str, served: u64) -> PoolSyncRequest {
     PoolSyncRequest::new(vec![report_for(key_id, None)]).with_ops(Some(ops))
 }
 
-async fn ops_metric_sum(storage: &InMemoryStorage, metric: &str) -> f64 {
+pub(super) async fn ops_metric_sum(storage: &InMemoryStorage, metric: &str) -> f64 {
     use ocp_metrics_engine::{Aggregation, MetricName, RangeQuery, Resolution};
     use ocp_storage_contract::TimeSeriesStore;
     let query = RangeQuery::new(

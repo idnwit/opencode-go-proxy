@@ -107,7 +107,7 @@ impl UpstreamClient for FakeUpstream {
     }
 }
 
-async fn seeded_storage(token_quota: Option<u64>) -> Arc<InMemoryStorage> {
+async fn seeded_storage(cost_quota: Option<u64>) -> Arc<InMemoryStorage> {
     let storage = Arc::new(InMemoryStorage::new());
     let user = UserId::new("user-1");
     let member = Member::new(
@@ -139,9 +139,9 @@ async fn seeded_storage(token_quota: Option<u64>) -> Arc<InMemoryStorage> {
         1,
     );
     storage.upsert_upstream_key(&key).await.expect("key");
-    if let Some(limit) = token_quota {
+    if let Some(limit) = cost_quota {
         let mut dimensions = std::collections::BTreeMap::new();
-        dimensions.insert(Dimension::TokensTotal, QuotaBound::Finite(limit));
+        dimensions.insert(Dimension::CostTotal, QuotaBound::Finite(limit));
         storage
             .set_private_policy(&user, Some(QuotaPolicy::from_dimensions(dimensions)))
             .await

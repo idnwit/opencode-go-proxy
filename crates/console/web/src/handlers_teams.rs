@@ -17,26 +17,14 @@ use crate::shell;
 
 use super::handlers::identity_clone;
 
-/// Parses the shared dollar/token cap form fields into a quota policy.
+/// Parses the dollar cap form field into a quota policy.
 ///
-/// Both fields are optional: blank leaves that dimension absent from the
-/// policy, and both blank yields an empty policy. Non-empty invalid values are
-/// rejected with a user-facing message rather than silently creating an
-/// unlimited or partial policy.
-pub(crate) fn policy_from_fields(
-    tokens_total: Option<&str>,
+/// Blank yields an empty policy. Non-empty invalid values are rejected with a
+/// user-facing message rather than silently creating an unlimited policy.
+pub(crate) fn policy_from_field(
     cost_total_dollars: Option<&str>,
 ) -> Result<QuotaPolicy, &'static str> {
     let mut dimensions = std::collections::BTreeMap::new();
-    if let Some(tokens) = tokens_total
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        let amount: u64 = tokens
-            .parse()
-            .map_err(|_| "Token cap must be a whole number, for example 12000000.")?;
-        dimensions.insert(Dimension::TokensTotal, QuotaBound::Finite(amount));
-    }
     if let Some(dollars) = cost_total_dollars
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -55,7 +43,10 @@ pub(crate) fn policy_from_fields(
             clippy::cast_possible_truncation,
             reason = "sign and magnitude validated above; micro-USD fits u64 for any sane budget"
         )]
-        let micro = (parsed * 1_000_000.0).round() as u64;
+        let rounded = (parsed * 1_000_000.0).round() as u64;
+        // Plain decimals convert exactly; exponents and sub-micro digits keep
+        // the rounded float value.
+        let micro = pages::admin_teams::exact_micro_usd(dollars).unwrap_or(rounded);
         dimensions.insert(Dimension::CostTotal, QuotaBound::Finite(micro));
     }
     Ok(QuotaPolicy::from_dimensions(dimensions))
@@ -95,7 +86,6 @@ pub(crate) async fn team_form<B: ConsoleOperations>(
 #[derive(serde::Deserialize)]
 pub(crate) struct TeamForm {
     name: String,
-    tokens_total: Option<String>,
     cost_total_dollars: Option<String>,
 }
 
@@ -109,12 +99,10 @@ pub(crate) async fn create_team<B: ConsoleOperations>(
     require_admin(&identity)?;
     let name = form.name.trim().to_owned();
     let cost = form.cost_total_dollars.unwrap_or_default();
-    let tokens = form.tokens_total.unwrap_or_default();
-    let policy = match policy_from_fields(Some(&tokens), Some(&cost)) {
+    let policy = match policy_from_field(Some(&cost)) {
         Ok(policy) => policy,
         Err(message) => {
-            let fragment =
-                pages::admin_teams::create_form_with_error(Some(message), &name, &cost, &tokens);
+            let fragment = pages::admin_teams::create_form_with_error(Some(message), &name, &cost);
             return Ok(fragment_or_error(
                 &headers,
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -132,8 +120,7 @@ pub(crate) async fn create_team<B: ConsoleOperations>(
         Ok(_) => Ok(redirect_or_hx(&headers, "/admin/teams")),
         Err(ocp_console_usecases::ConsoleError::Conflict) => {
             const MESSAGE: &str = "A team with this name already exists. Choose a different name.";
-            let fragment =
-                pages::admin_teams::create_form_with_error(Some(MESSAGE), &name, &cost, &tokens);
+            let fragment = pages::admin_teams::create_form_with_error(Some(MESSAGE), &name, &cost);
             Ok(fragment_or_error(
                 &headers,
                 StatusCode::CONFLICT,
@@ -144,8 +131,7 @@ pub(crate) async fn create_team<B: ConsoleOperations>(
         }
         Err(ocp_console_usecases::ConsoleError::InvalidInput) => {
             const MESSAGE: &str = "Team names are 1–64 characters.";
-            let fragment =
-                pages::admin_teams::create_form_with_error(Some(MESSAGE), &name, &cost, &tokens);
+            let fragment = pages::admin_teams::create_form_with_error(Some(MESSAGE), &name, &cost);
             Ok(fragment_or_error(
                 &headers,
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -212,14 +198,12 @@ pub(crate) async fn update_team<B: ConsoleOperations>(
     let team_id = TeamId::new(id);
     let name = form.name.trim().to_owned();
     let cost = form.cost_total_dollars.unwrap_or_default();
-    let tokens = form.tokens_total.unwrap_or_default();
     let mut detail_state = pages::admin_teams::TeamDetailState {
         name: Some(name.clone()),
         cost_dollars: Some(cost.clone()),
-        tokens: Some(tokens.clone()),
         ..Default::default()
     };
-    let policy = match policy_from_fields(Some(&tokens), Some(&cost)) {
+    let policy = match policy_from_field(Some(&cost)) {
         Ok(policy) => policy,
         Err(message) => {
             detail_state.error = Some(message.to_owned());
@@ -235,7 +219,6 @@ pub(crate) async fn update_team<B: ConsoleOperations>(
             detail_state.notice = Some("Team quota saved.".to_owned());
             detail_state.name = None;
             detail_state.cost_dollars = None;
-            detail_state.tokens = None;
             render_team_detail(&state, &headers, &identity, team_id, detail_state).await
         }
         Err(ocp_console_usecases::ConsoleError::Conflict) => {

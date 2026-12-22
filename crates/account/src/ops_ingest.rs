@@ -21,9 +21,9 @@ use std::collections::HashMap;
 
 use ocp_internal_api::{KeyOpsWire, OpsReportWire, PoolSyncRequest};
 use ocp_metrics_engine::{HistogramValue, IngestPoint, SampleValue};
-use ocp_storage_contract::{DEFAULT_PROVIDER, OpsCheckpoint, OpsCheckpointStore};
+use ocp_storage_contract::{OpsCheckpoint, OpsCheckpointStore, StoredUpstreamKey};
 
-use crate::emit::{push_counter_point, push_point};
+use crate::emit::{KeyProviders, push_counter_point, push_point};
 use crate::error::AccountError;
 
 /// The histogram boundaries the edge reports, mirrored from
@@ -34,25 +34,24 @@ const EXPECTED_BOUNDS_MS: [u64; 9] = [100, 250, 500, 1000, 2500, 5000, 10000, 30
 
 /// Applies ops-metric ingestion for one sync round.
 ///
-/// Storage errors propagate: they share the durable backend the sync round
-/// itself depends on. Malformed payload content (mismatched histogram
+/// `stored` is the round's key listing; it supplies each key's provider label.
+/// Storage errors propagate to the caller, which logs them and keeps the sync
+/// round alive. Malformed payload content (mismatched histogram
 /// bounds, unparsable checkpoints) degrades to log-plus-skip, never error.
 pub(crate) async fn ingest_ops<S>(
     storage: &S,
     now_unix_s: u64,
+    stored: &[StoredUpstreamKey],
     request: &PoolSyncRequest,
 ) -> Result<(), AccountError>
 where
     S: OpsCheckpointStore,
 {
-    let stored = storage.load_ops_checkpoints().await?;
-    let checkpoints: HashMap<String, OpsCheckpoint> = stored
-        .into_iter()
-        .map(|checkpoint| (checkpoint.key_id().to_owned(), checkpoint))
-        .collect();
+    let providers = KeyProviders::new(stored);
+    let checkpoints = checkpoints_by_key(storage.load_ops_checkpoints().await?);
 
     let mut points = Vec::new();
-    crate::ops_gauge::emit_gauges(&mut points, now_unix_s, request);
+    crate::ops_gauge::emit_gauges(&mut points, now_unix_s, &providers, request);
 
     let mut next_checkpoints = Vec::new();
     if let Some(ops) = request.ops() {
@@ -71,6 +70,7 @@ where
                 now_unix_s,
                 ops,
                 key_ops,
+                providers.of(key_ops.key_id()),
                 prior.and_then(|checkpoint| decode_checkpoint(checkpoint, key_ops.key_id())),
                 prior.is_some_and(|checkpoint| checkpoint.boot_id() == ops.boot_id()),
                 bounds_ok,
@@ -96,6 +96,14 @@ where
         .ingest_ops_batch(&batch_id, now_unix_s, &points, &next_checkpoints)
         .await?;
     Ok(())
+}
+
+/// Indexes stored checkpoints by upstream key id.
+fn checkpoints_by_key(stored: Vec<OpsCheckpoint>) -> HashMap<String, OpsCheckpoint> {
+    stored
+        .into_iter()
+        .map(|checkpoint| (checkpoint.key_id().to_owned(), checkpoint))
+        .collect()
 }
 
 /// Decodes one checkpoint payload; corruption downgrades to a fresh
@@ -183,12 +191,12 @@ fn emit_key_deltas(
     now_unix_s: u64,
     report: &OpsReportWire,
     key_ops: &KeyOpsWire,
+    provider: &str,
     prior: Option<KeyOpsWire>,
     same_boot: bool,
     bounds_ok: bool,
 ) {
     let key_id = key_ops.key_id();
-    let provider = DEFAULT_PROVIDER;
     for served in key_ops.served() {
         let previous = prior_count(prior.as_ref(), |wire| {
             wire.served()
@@ -297,6 +305,7 @@ fn emit_key_deltas(
                 out,
                 metric,
                 key_id,
+                provider,
                 report,
                 histogram.model(),
                 histogram.counts(),
@@ -320,6 +329,7 @@ fn emit_histogram_delta(
     out: &mut Vec<IngestPoint>,
     metric: &str,
     key_id: &str,
+    provider: &str,
     report: &OpsReportWire,
     model: &str,
     reported: &[u64],
@@ -366,7 +376,7 @@ fn emit_histogram_delta(
         out,
         metric,
         &[
-            ("provider", DEFAULT_PROVIDER),
+            ("provider", provider),
             ("model", model),
             ("upstream_key_id", key_id),
         ],

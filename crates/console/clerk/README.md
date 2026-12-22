@@ -15,11 +15,13 @@ session revocation.
 - expired tokens classify as expired for the handshake path, inside and outside the 30-second leeway
 - unknown key ids, tampered signatures, and garbage input fail closed as invalid
 - the verifier port maps detailed outcomes to `SessionVerdict` correctly
-- bootstrap admin emails resolve admin regardless of org role, case-insensitively; org `admin` role also resolves admin
+- bootstrap admin emails resolve admin case-insensitively; the organization-role claim is carried but never grants admin
 - tokens without `exp`, without `iss`, or with an issuer other than the configured frontend API origin fail closed; a trailing-slash issuer normalizes
-- config refuses missing bootstrap admins, invalid URLs, and non-loopback plaintext HTTP
+- config refuses missing bootstrap admins and invalid URLs; plaintext HTTP is accepted because transport protection is the deployer's responsibility (`docs/specs/core/06-account-service.md`)
 - handshake decisions: expired/absent sessions with Clerk cookies redirect, fresh visitors go to sign-in
 - dev-mode: every request verifies as the configured dev member regardless of token content, with bootstrap-email admin resolution
 - dev-mode: config rejects empty or malformed emails and missing bootstrap admins; the directory serves only the dev member
 - verified organization-role claims survive into console identity so the split provision path can forward verified evidence
 - publishable key decoding (`pk_test_`/`pk_live_` base64 `<host>$`), secret key environment matching, and Account Portal sign-in URL derivation from standard Frontend API hosts
+- directory profiles accept only a verified primary email
+- a JWKS outage costs one fetch per failure cooldown

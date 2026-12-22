@@ -565,3 +565,38 @@ async fn alias_pages_are_admin_only() {
         "case=member denied"
     );
 }
+
+#[tokio::test]
+async fn enabled_flip_from_an_absolute_detail_url_rerenders_the_detail() {
+    // Browsers always send `HX-Current-URL` as an absolute URL.
+    let (router, _storage) = seeded().await;
+    let post_from = |url: &'static str| {
+        axum::http::Request::builder()
+            .method("POST")
+            .uri("/admin/aliases/fast/enabled")
+            .header("cookie", "__session=fake-test-token")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .header("hx-request", "true")
+            .header("hx-current-url", url)
+            .body(axum::body::Body::from("enabled=false"))
+            .expect("request")
+    };
+    for (url, detail) in [
+        ("https://console.example.com/admin/aliases/fast", true),
+        ("http://localhost:3000/admin/aliases/fast?x=1#top", true),
+        ("https://console.example.com/admin/aliases", false),
+        ("https://console.example.com", false),
+        (
+            "https://console.example.com/?next=/admin/aliases/fast",
+            false,
+        ),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(post_from(url))
+            .await
+            .expect("response");
+        let body = body_string(response).await;
+        assert_eq!(body.contains("Add target"), detail, "case={url}");
+    }
+}

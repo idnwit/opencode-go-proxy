@@ -215,7 +215,7 @@ async fn admin_members_list_composes_quota_and_identity() {
         .set_private_policy(
             &admin_identity(),
             &UserId::new("user-1"),
-            Some(policy(&[(Dimension::TokensTotal, finite(1_000))])),
+            Some(policy(&[(Dimension::CostTotal, finite(1_000))])),
         )
         .await
         .expect("policy");
@@ -229,7 +229,7 @@ async fn admin_members_list_composes_quota_and_identity() {
             NOW * 1_000 - 60_000,
             400,
             100,
-            0,
+            500,
         ))
         .await
         .expect("append");
@@ -242,7 +242,7 @@ async fn admin_members_list_composes_quota_and_identity() {
     assert_eq!(row.display_name, "An Nguyen", "case=name");
     assert_eq!(row.email, "an@example.com", "case=email");
     assert_eq!(row.month_tokens, 500, "case=month tokens");
-    assert_eq!(row.progress.percent, 50, "case=progress percent");
+    assert_eq!(row.cost_progress.percent, 50, "case=progress percent");
     assert!(row.private_policy.is_some(), "case=private policy present");
 }
 
@@ -268,7 +268,7 @@ async fn admin_teams_list_and_detail_use_real_roster() {
         .create_team(
             &admin_identity(),
             "eng".to_owned(),
-            policy(&[(Dimension::TokensTotal, finite(10_000))]),
+            policy(&[(Dimension::CostTotal, finite(10_000))]),
         )
         .await
         .expect("team");
@@ -338,7 +338,7 @@ async fn quota_sources_label_teams_by_real_name() {
         .create_team(
             &admin_identity(),
             "engineering".to_owned(),
-            policy(&[(Dimension::TokensTotal, finite(5_000))]),
+            policy(&[(Dimension::CostTotal, finite(5_000))]),
         )
         .await
         .expect("team");
@@ -356,6 +356,7 @@ async fn quota_sources_label_teams_by_real_name() {
 
 #[tokio::test]
 async fn team_update_and_delete_lifecycle_preserves_id_and_cascades_memberships() {
+    let kimi = ocp_kernel_quota::ModelId::new("kimi-k3").expect("model id");
     let service = harness();
     provision(service.storage(), "user-1").await;
     let team_id = service
@@ -364,7 +365,7 @@ async fn team_update_and_delete_lifecycle_preserves_id_and_cascades_memberships(
             "engineering".to_owned(),
             policy(&[
                 (Dimension::CostTotal, finite(50_000_000)),
-                (Dimension::TokensTotal, finite(2_000_000)),
+                (Dimension::CostModel(kimi.clone()), finite(2_000_000)),
             ]),
         )
         .await
@@ -396,9 +397,9 @@ async fn team_update_and_delete_lifecycle_preserves_id_and_cascades_memberships(
         "case=cost policy updated"
     );
     assert_eq!(
-        detail.policy.get(&Dimension::TokensTotal),
+        detail.policy.get(&Dimension::CostModel(kimi)),
         None,
-        "case=omitted token dimension removed"
+        "case=omitted model dimension removed"
     );
 
     let other = service

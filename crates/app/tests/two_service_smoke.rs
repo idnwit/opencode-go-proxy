@@ -195,7 +195,7 @@ async fn two_service_split_proves_the_full_loop() {
     // admin API exists.
     let quota = client
         .post(format!("{console}/admin/members/{dev_user}/quota"))
-        .form(&[("tokens_total", "1000000000")])
+        .form(&[("cost_total_dollars", "1000")])
         .send()
         .await
         .expect("quota response");
@@ -287,11 +287,11 @@ async fn two_service_split_proves_the_full_loop() {
         "case=dashboard-shows-usage"
     );
 
-    // 8. A 1-token private policy makes inference 429; restoring a large
+    // 8. A one micro-USD private policy makes inference 429; restoring a large
     // policy through the same console form makes it serve again.
     let denied = client
         .post(format!("{console}/admin/members/{dev_user}/quota"))
-        .form(&[("tokens_total", "1")])
+        .form(&[("cost_total_dollars", "0.000001")])
         .send()
         .await
         .expect("quota form response");
@@ -313,7 +313,7 @@ async fn two_service_split_proves_the_full_loop() {
     );
     let restored = client
         .post(format!("{console}/admin/members/{dev_user}/quota"))
-        .form(&[("tokens_total", "1000000000")])
+        .form(&[("cost_total_dollars", "1000")])
         .send()
         .await
         .expect("quota restore response");

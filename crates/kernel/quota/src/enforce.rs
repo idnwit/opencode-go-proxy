@@ -20,6 +20,25 @@ impl UsageTotals {
         Self { dimensions }
     }
 
+    /// Sums per-model micro-USD costs into the total and per-model dimensions.
+    ///
+    /// A group that is not a valid model id (usage without a model) counts
+    /// toward the total only. Sums saturate.
+    pub fn from_model_costs<'a>(rows: impl IntoIterator<Item = (&'a str, u64)>) -> Self {
+        let mut dimensions = BTreeMap::<Dimension, u64>::new();
+        let mut add = |dimension, amount| {
+            let total = dimensions.entry(dimension).or_insert(0u64);
+            *total = total.saturating_add(amount);
+        };
+        for (model, micro_usd) in rows {
+            add(Dimension::CostTotal, micro_usd);
+            if let Ok(model) = ModelId::new(model) {
+                add(Dimension::CostModel(model), micro_usd);
+            }
+        }
+        Self { dimensions }
+    }
+
     /// Returns observed usage for one dimension.
     pub fn get(&self, dimension: &Dimension) -> u64 {
         self.dimensions.get(dimension).copied().unwrap_or(0)

@@ -8,7 +8,7 @@ use ocp_console_usecases::{ConsoleIdentity, RequestFilters, RequestRow};
 use ocp_kernel_accounts::{DownstreamKeyId, Role, UserId};
 
 use crate::handlers::identity_clone;
-use crate::handlers_teams::policy_from_fields;
+use crate::handlers_teams::policy_from_field;
 use crate::ops::ConsoleOperations;
 use crate::pages;
 use crate::pages::admin_members::MemberDetailState;
@@ -59,19 +59,24 @@ pub(crate) async fn admin_member_detail<B: ConsoleOperations>(
     .await
 }
 
+/// Reads the member's newest requests; `None` when the read failed, so the
+/// page shows an error state instead of claiming an empty history.
 async fn recent_history<B: ConsoleOperations>(
     state: &Shared<B>,
     identity: &ConsoleIdentity,
     user: &UserId,
-) -> Vec<RequestRow> {
+) -> Option<Vec<RequestRow>> {
     let as_member =
         ConsoleIdentity::new(user.clone(), Role::Member, identity.session_id().to_owned());
     state
         .ops
         .history(as_member, RequestFilters::default(), None, 10)
         .await
+        .inspect_err(|error| {
+            tracing::warn!(code = error.code(), "console: member history read failed");
+        })
+        .ok()
         .map(|page| page.rows)
-        .unwrap_or_default()
 }
 
 async fn render_member_detail<B: ConsoleOperations>(
@@ -94,7 +99,14 @@ async fn render_member_detail<B: ConsoleOperations>(
         identity,
         "Member",
         shell::Nav::AdminMembers,
-        || pages::admin_members::render_detail(&view, &recent, state.ops.now_unix(), &detail_state),
+        || {
+            pages::admin_members::render_detail(
+                &view,
+                recent.as_deref(),
+                state.ops.now_unix(),
+                &detail_state,
+            )
+        },
     );
     let base = format!("/admin/members/{}", user.as_str());
     crate::handlers::push_canonical_usage_url(
@@ -144,7 +156,6 @@ pub(crate) async fn admin_revoke_token<B: ConsoleOperations>(
 
 #[derive(serde::Deserialize)]
 pub(crate) struct QuotaForm {
-    tokens_total: Option<String>,
     cost_total_dollars: Option<String>,
 }
 
@@ -158,18 +169,15 @@ pub(crate) async fn edit_quota<B: ConsoleOperations>(
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
     let user = UserId::new(id);
-    let tokens_raw = form.tokens_total.unwrap_or_default();
     let cost_raw = form.cost_total_dollars.unwrap_or_default();
     let mut detail_state = MemberDetailState {
-        tokens: Some(tokens_raw.clone()),
         cost_dollars: Some(cost_raw.clone()),
         ..Default::default()
     };
-    let both_blank = tokens_raw.trim().is_empty() && cost_raw.trim().is_empty();
-    let policy = if both_blank {
+    let policy = if cost_raw.trim().is_empty() {
         None
     } else {
-        match policy_from_fields(Some(&tokens_raw), Some(&cost_raw)) {
+        match policy_from_field(Some(&cost_raw)) {
             Ok(policy) => Some(policy),
             Err(message) => {
                 if !is_htmx(&headers) {
@@ -199,7 +207,6 @@ pub(crate) async fn edit_quota<B: ConsoleOperations>(
         .await
         .map_err(|_| internal_error())?;
     detail_state.notice = Some("Private quota saved.".to_owned());
-    detail_state.tokens = None;
     detail_state.cost_dollars = None;
     render_member_detail(
         &state,

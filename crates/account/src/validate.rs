@@ -7,15 +7,14 @@
 //! The wire request carries the model id, so total and per-model dimensions
 //! both enforce at validate time. Active-token validation also touches the
 //! token's `last_used_at_unix` metadata; revoked-token lookups never count as
-//! use. The metadata write is synchronous because token observability is part
-//! of the console-service contract, not a best-effort side effect.
+//! use. The metadata write is awaited but best-effort: its failure is logged
+//! and never rejects inference (`P1`), while authentication and quota reads
+//! stay fail-closed.
 
 use ocp_internal_api::{QuotaVerdict, ValidateRequest, ValidateResponse};
 use ocp_kernel_accounts::TokenStatus;
-use ocp_kernel_quota::{Dimension, QuotaBound, QuotaPeriod, virtual_quota};
-use ocp_storage_contract::{
-    AccountStore, QuotaStore, UsageAggregate, UsageGroup, UsageQuery, UsageStore,
-};
+use ocp_kernel_quota::{Dimension, QuotaBound, QuotaPeriod, UsageTotals, virtual_quota};
+use ocp_storage_contract::{AccountStore, QuotaStore, UsageGroup, UsageQuery, UsageStore};
 
 use crate::error::AccountError;
 
@@ -40,7 +39,14 @@ where
     };
     let enabled = member.enabled() && token.status() == TokenStatus::Active;
     if enabled {
-        storage.touch_token(token.id(), now_unix).await?;
+        // `P1`: a failed metadata write never rejects inference.
+        if let Err(error) = storage.touch_token(token.id(), now_unix).await {
+            tracing::warn!(
+                key_id = token.id().as_str(),
+                code = error.code(),
+                "token last-used update failed; continuing"
+            );
+        }
     }
     let trace_enabled = member.trace_enabled() || token.trace_enabled();
     let quota = quota_verdict(storage, &member, request.model(), now_unix).await?;
@@ -57,8 +63,8 @@ where
 ///
 /// Composition recomputes from live sources on every call — private policy
 /// plus the face value of every team membership — so policy edits propagate
-/// within one request, never requiring a restart. Cache-read tokens count
-/// toward token dimensions at face value (`console/02-quota.md` rule 4).
+/// within one request, never requiring a restart. Only cost is limited
+/// (`console/02-quota.md`).
 async fn quota_verdict<S>(
     storage: &S,
     member: &ocp_kernel_accounts::Member,
@@ -75,10 +81,10 @@ where
         // A member with zero quota sources is fully blocked
         // (`console/02-quota.md` composition rule). The wire verdict shape
         // carries an exhausted dimension, so the block reports as
-        // `tokens.total` resetting at the month boundary.
+        // `cost.total` resetting at the month boundary.
         let period = QuotaPeriod::containing(now_unix);
         return Ok(QuotaVerdict::Deny {
-            dimension: Dimension::TokensTotal.wire_key(),
+            dimension: Dimension::CostTotal.wire_key(),
             resets_at_unix: period.resets_at_unix(),
         });
     }
@@ -93,12 +99,19 @@ where
         UsageGroup::Model,
     )?;
     let aggregates = storage.query_usage(&query).await?;
+    let totals = UsageTotals::from_model_costs(
+        aggregates
+            .iter()
+            .map(|row| (row.group(), row.cost_micro_usd())),
+    );
     for (dimension, bound) in quota.iter() {
+        if matches!(dimension, Dimension::CostModel(id) if id.as_str() != model) {
+            continue;
+        }
         let QuotaBound::Finite(limit) = bound else {
             continue;
         };
-        let used = month_usage_for_dimension(&aggregates, dimension, model);
-        if used >= *limit {
+        if totals.get(dimension) >= *limit {
             return Ok(QuotaVerdict::Deny {
                 dimension: dimension.wire_key(),
                 resets_at_unix: period.resets_at_unix(),
@@ -108,42 +121,7 @@ where
     Ok(QuotaVerdict::Allow)
 }
 
-/// Sums month-to-date usage for one dimension from pre-aggregated model rows.
-///
-/// Token dimensions sum input plus output plus cache-read tokens at face
-/// value; cost dimensions sum normalized integer micro-USD. Per-model
-/// dimensions only count aggregates of the requested model.
-fn month_usage_for_dimension(
-    aggregates: &[UsageAggregate],
-    dimension: &Dimension,
-    model: &str,
-) -> u64 {
-    let mut total = 0u64;
-    for agg in aggregates {
-        let applies = match dimension {
-            Dimension::TokensTotal | Dimension::CostTotal => true,
-            Dimension::TokensModel(id) | Dimension::CostModel(id) => {
-                agg.group() == id.as_str() && id.as_str() == model
-            }
-        };
-        if !applies {
-            continue;
-        }
-        match dimension {
-            Dimension::TokensTotal | Dimension::TokensModel(_) => {
-                total = total.saturating_add(
-                    agg.input_tokens()
-                        .saturating_add(agg.output_tokens())
-                        .saturating_add(agg.cache_read_tokens()),
-                );
-            }
-            Dimension::CostTotal | Dimension::CostModel(_) => {
-                total = total.saturating_add(agg.cost_micro_usd());
-            }
-        }
-    }
-    total
-}
-
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod touch_failure_tests;

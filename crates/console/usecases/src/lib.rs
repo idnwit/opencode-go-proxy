@@ -238,29 +238,17 @@ where
         if member.role() == Role::Admin || identity.role() != Role::Admin {
             return Ok(member);
         }
-        let policy = member.private_policy().map(|policy| {
-            ocp_kernel_quota::QuotaPolicy::from_dimensions(
-                policy
-                    .iter()
-                    .map(|(dimension, bound)| (dimension.clone(), *bound))
-                    .collect(),
-            )
-        });
-        let refreshed = ocp_kernel_accounts::Member::new(
-            member.id().clone(),
-            member.clerk_subject().to_owned(),
-            member.email().to_owned(),
-            member.display_name().to_owned(),
-            Role::Admin,
-            member.enabled(),
-            policy,
-        )
-        .map_err(|_| ConsoleError::Backend)?;
+        // A role-only write: rebuilding the row would reset flags such as
+        // tracing and could restore stale enablement (rule 5).
         storage
-            .upsert_member(&refreshed)
+            .set_member_role(member.id(), Role::Admin)
             .await
             .map_err(|_| ConsoleError::Backend)?;
-        return Ok(refreshed);
+        return storage
+            .find_member(member.id())
+            .await
+            .map_err(|_| ConsoleError::Backend)?
+            .ok_or(ConsoleError::Backend);
     }
     let profile = directory.profile(identity.user_id().as_str()).await?;
     let member = ocp_kernel_accounts::Member::new(

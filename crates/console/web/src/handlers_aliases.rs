@@ -366,15 +366,24 @@ async fn list_response<B: ConsoleOperations>(
     ))
 }
 
+/// Extracts the path of an absolute or origin-relative URL.
+fn url_path(url: &str) -> &str {
+    let base = url.split(['?', '#']).next().unwrap_or(url);
+    if base.starts_with('/') {
+        return base;
+    }
+    base.split_once("://")
+        .and_then(|(_, rest)| rest.find('/').map(|start| &rest[start..]))
+        .unwrap_or("/")
+}
+
 /// Returns whether an htmx request originated on an alias detail page.
+/// Browsers send `HX-Current-URL` as an absolute URL.
 fn on_alias_detail(headers: &HeaderMap) -> bool {
     headers
         .get("hx-current-url")
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|url| {
-            let path = url.split(['?', '#']).next().unwrap_or(url);
-            path.starts_with("/admin/aliases/")
-        })
+        .is_some_and(|url| url_path(url).starts_with("/admin/aliases/"))
 }
 
 #[derive(serde::Deserialize)]

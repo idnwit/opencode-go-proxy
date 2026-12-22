@@ -189,10 +189,10 @@ async fn report_populates_ring_buffer_and_deduplicates() {
 async fn rollup_then_validate_enforces_month_usage() {
     let storage = InMemoryStorage::new();
     seed_member(&storage, "user-1", Role::Member).await;
-    // Private policy: 100 tokens total.
+    // Private policy: 100 micro-USD total.
     let mut dimensions = std::collections::BTreeMap::new();
     dimensions.insert(
-        ocp_kernel_quota::Dimension::TokensTotal,
+        ocp_kernel_quota::Dimension::CostTotal,
         ocp_kernel_quota::QuotaBound::Finite(100),
     );
     use ocp_storage_contract::QuotaStore;
@@ -222,7 +222,7 @@ async fn rollup_then_validate_enforces_month_usage() {
 
     let router = test_router(storage);
 
-    // Rollup 60 tokens of usage; then another 60 — the second crosses the limit.
+    // Rollup 60 micro-USD of usage; then another 60 — the second crosses the limit.
     // NOW = 1_700_100_000 -> 2023-11-16 UTC.
     for index in [1u8, 2] {
         let rollup_req = json!({
@@ -241,7 +241,7 @@ async fn rollup_then_validate_enforces_month_usage() {
                 "reasoning_tokens": 0,
                 "cache_read_tokens": 0,
                 "cache_write_tokens": 0,
-                "cost_micro_usd": 0,
+                "cost_micro_usd": 60,
                 "allowance": 0
             }]
         });
@@ -266,7 +266,7 @@ async fn rollup_then_validate_enforces_month_usage() {
             "reasoning_tokens": 0,
             "cache_read_tokens": 0,
             "cache_write_tokens": 0,
-            "cost_micro_usd": 0,
+            "cost_micro_usd": 60,
             "allowance": 0
         }]
     });
@@ -286,10 +286,7 @@ async fn rollup_then_validate_enforces_month_usage() {
         parsed["quota"]["verdict"], "deny",
         "case=deny-at-120-of-100"
     );
-    assert_eq!(
-        parsed["quota"]["dimension"], "tokens.total",
-        "case=dimension"
-    );
+    assert_eq!(parsed["quota"]["dimension"], "cost.total", "case=dimension");
 }
 
 // --- pool sync ---

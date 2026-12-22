@@ -352,7 +352,6 @@ where
         .iter()
         .map(|row| crate::team_usage::MemberBurn {
             user_id: row.user_id.clone(),
-            month_tokens: row.month_tokens,
             month_cost_micro_usd: row.month_cost_micro_usd,
         })
         .collect();

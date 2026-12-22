@@ -15,13 +15,13 @@ use crate::ops::ConsoleOperations;
 use crate::routes_aliases::alias_routes;
 use crate::routes_static::static_routes;
 use crate::{
-    WebConfig, handlers, handlers_admin, handlers_pool, handlers_pool_key, handlers_teams,
-    handlers_token,
+    WebConfig, handlers, handlers_admin, handlers_pool, handlers_pool_key, handlers_session,
+    handlers_teams, handlers_token,
 };
 
 pub(crate) use respond::{
-    error_document, fragment_or_error, internal_error, is_htmx, redirect_or_hx, require_admin,
-    respond,
+    error_document, fragment_or_error, internal_error, is_htmx, no_store, redirect_or_hx,
+    require_admin, respond,
 };
 pub(crate) use session::authenticate;
 
@@ -75,8 +75,8 @@ fn member_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
         .route("/how-to-use", get(handlers::how_to_use_page::<B>))
         .route("/requests/{id}", get(handlers::request_drawer::<B>))
         .route("/admin/usage", get(handlers::admin_usage::<B>))
-        .route("/sign-in", get(handlers::sign_in_page::<B>))
-        .route("/logout", post(handlers::logout::<B>))
+        .route("/sign-in", get(handlers_session::sign_in_page::<B>))
+        .route("/logout", post(handlers_session::logout::<B>))
         .merge(static_routes())
 }
 
