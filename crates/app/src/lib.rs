@@ -6,14 +6,17 @@ mod compose;
 mod compose_console;
 mod compose_proxy;
 mod config;
+#[cfg(test)]
+mod console_tests;
 mod env;
 mod error;
-mod local_ops;
 mod meter_poll;
 mod meter_refresh;
+mod null_upstream;
 mod pool;
 mod pool_sync;
 mod provider_registry;
+mod registry_pool;
 mod seeding;
 mod serve;
 mod shared_storage;

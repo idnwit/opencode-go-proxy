@@ -4,7 +4,6 @@
 mod core;
 mod emit;
 mod error;
-mod null_upstream;
 mod ops;
 mod ops_core;
 mod ops_gauge;
@@ -17,9 +16,8 @@ mod sync;
 mod token;
 mod validate;
 
-pub use core::{AccountCore, SharedRandomness, provision_member, resolve_member};
+pub use core::AccountCore;
 pub use error::AccountError;
-pub use null_upstream::NullUpstream;
 pub use ocp_internal_api::{ServiceToken, ServiceTokenError};
 pub use ops::AccountOperations;
 pub use proxy::{ClockSource, proxy_router};

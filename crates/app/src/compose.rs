@@ -250,6 +250,7 @@ fn build_console(
                 Box::new(now_unix_seconds),
                 Box::new(ForwardPoolInspector::new(forwarder, aliases)),
             )
+            .with_bootstrap_admins(config.auth().bootstrap_admin_emails().to_vec())
             .with_provider_catalog(Arc::new(WiredProviderCatalog::single(PROVIDER_OPENCODE_GO)));
             Ok(build_console_router(web, web_config))
         }
@@ -270,6 +271,7 @@ fn build_console(
                 Box::new(now_unix_seconds),
                 Box::new(ForwardPoolInspector::new(forwarder, aliases)),
             )
+            .with_bootstrap_admins(config.auth().bootstrap_admin_emails().to_vec())
             .with_provider_catalog(Arc::new(WiredProviderCatalog::single(PROVIDER_OPENCODE_GO)));
             Ok(build_console_router(web, web_config))
         }

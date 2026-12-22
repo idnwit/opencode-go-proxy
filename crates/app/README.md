@@ -14,7 +14,7 @@ The composition root selects these v1 adapters:
 - `ClerkClient` or `DevAuth` for console identity.
 
 `build_console` serves the htmx UI, account core, and `/proxy/*` API on one
-`OCP_CONSOLE_BIND` listener through `LocalConsole`, provisioning members in
+`OCP_CONSOLE_BIND` listener through `ConsoleWeb`, provisioning members in
 process and resolving roles from stored records. `build_proxy` serves the
 inference edge only, consumes the console service `/proxy/*` API, and polls
 upstream meters. Both shut down on ctrl-c or SIGTERM after
@@ -103,7 +103,7 @@ the wired services without serving them.
 - Removed `/internal/console/*`, machine-admin routes, and proxy admin/proxy-API paths answer 404.
 - Console persistence survives restart of the real combined composition: members, admin-added keys, disabled key state, and disable causes remain; re-seeding preserves disabled boot keys.
 - The combined console composition rejects disabled stored members with 401 on page loads and mutations without changing enablement.
-- The in-process console adapter returns the stored role, rejects disabled members, and falls back to the identity directory when claims carry no email.
+- The composed console returns the stored role, rejects disabled members, falls back to the identity directory when claims carry no email, shows reported requests live, and renders last-known pool state whose mutations wait for the next sync.
 - Boot key seeding is positional: removed env keys stay stored, duplicate or reordered entries fail seeding closed without mutating records, and insertion plus removal plans validate atomically.
 - E2E: the dev member renders the console without cookies, creates a token, and sees it masked in the listing.
 - E2E: a console-created token streams Anthropic SSE byte-shape correct and meters model, tokens, and cost into admin usage rows.

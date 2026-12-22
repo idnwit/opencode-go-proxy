@@ -10,10 +10,6 @@ use ocp_storage_contract::{
 };
 use ocp_storage_inmem::InMemoryStorage;
 
-use ocp_console_usecases::PoolRuntime;
-
-use crate::registry_pool::RegistryPoolInspector;
-
 use super::{RuntimeRegistry, sync};
 
 pub(super) const NOW: u64 = 300;
@@ -274,7 +270,7 @@ async fn disable_cause_and_latch_survive_restart() {
         Some(DisableCauseWire::InvalidCredential),
         "case=cause-survives-restart"
     );
-    let statuses = RegistryPoolInspector::new(restarted.clone()).statuses(NOW + 100);
+    let statuses = restarted.key_statuses(NOW + 100);
     assert_eq!(
         statuses[0].disabled_reason(),
         Some(DisableReason::InvalidCredential),
@@ -365,7 +361,7 @@ async fn continuing_invalid_report_never_restores_invalid_cause_over_manual_disa
         1,
         "case=last-enabled-kept"
     );
-    let statuses = RegistryPoolInspector::new(registry).statuses(NOW + 100);
+    let statuses = registry.key_statuses(NOW + 100);
     assert_eq!(
         statuses[0].disabled_reason(),
         Some(DisableReason::Manual),
@@ -422,7 +418,7 @@ async fn manual_disable_of_unlatched_key_reports_manual_cause_after_restart() {
         Some(DisableCauseWire::Manual),
         "case=manual-cause"
     );
-    let statuses = RegistryPoolInspector::new(restarted).statuses(NOW);
+    let statuses = restarted.key_statuses(NOW);
     assert_eq!(
         statuses[0].disabled_reason(),
         Some(DisableReason::Manual),

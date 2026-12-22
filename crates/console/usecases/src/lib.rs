@@ -22,6 +22,9 @@ mod pool_meters;
 mod pool_tests;
 #[cfg(test)]
 mod pool_wiring_tests;
+mod provision;
+#[cfg(test)]
+mod provision_tests;
 mod quota_view;
 mod requests;
 mod service;
@@ -54,6 +57,7 @@ pub use live_requests::{LiveRequest, LiveRequestLog, NullLiveRequestLog};
 pub use period::Period;
 pub use pool::{AdminPoolView, NullPoolRuntime, PoolKeyRow, PoolRuntime, mask_upstream_key};
 pub use pool_key_usage::{KeyModelRow, PoolKeyKpis, PoolKeyUsageView, SeriesChart};
+pub use provision::provision_member;
 pub use quota_view::{DimensionProgress, build_usage_totals, compose_virtual_quota};
 pub use requests::{HistoryPage, RequestFilters, RequestRow};
 pub use service::{ClockSource, ConsoleUseCases, RandomnessSource};
@@ -165,7 +169,7 @@ impl IdentityProfile {
     }
 
     /// Returns the provider subject.
-    pub fn subject(&self) -> &str {
+    pub(crate) fn subject(&self) -> &str {
         &self.subject
     }
     /// Returns the verified email.
@@ -173,7 +177,7 @@ impl IdentityProfile {
         &self.email
     }
     /// Returns the display name.
-    pub fn display_name(&self) -> &str {
+    pub(crate) fn display_name(&self) -> &str {
         &self.display_name
     }
 }
@@ -207,65 +211,6 @@ pub trait SessionVerifier {
     ) -> impl Future<Output = Result<Vec<String>, ConsoleError>> + Send {
         async { Err(ConsoleError::Unauthenticated) }
     }
-}
-
-/// Provisions the local member for one verified identity when missing.
-///
-/// `docs/specs/console/01-identity.md` users-and-roles rules 4, 5, and 10:
-/// provisioning is lazy. An already-provisioned member returns without any
-/// identity-backend call; only a first sign-in fetches the profile and
-/// upserts. Provisioning upgrades a stored member to admin when the verified
-/// identity resolves admin (bootstrap-listed email), but never demotes a
-/// stored admin, so admin-granted roles persist until an admin revokes them.
-/// New members start enabled only for bootstrap-resolved admins; every other
-/// member starts disabled. Concurrent first requests may both upsert — the
-/// write is idempotent because both derive the same inputs from verified
-/// identity.
-pub async fn provision_member<S, D>(
-    storage: &S,
-    directory: &D,
-    identity: &ConsoleIdentity,
-) -> Result<ocp_kernel_accounts::Member, ConsoleError>
-where
-    S: ocp_storage_contract::AccountStore,
-    D: IdentityDirectory,
-{
-    if let Some(member) = storage
-        .find_member(identity.user_id())
-        .await
-        .map_err(|_| ConsoleError::Backend)?
-    {
-        if member.role() == Role::Admin || identity.role() != Role::Admin {
-            return Ok(member);
-        }
-        // A role-only write: rebuilding the row would reset flags such as
-        // tracing and could restore stale enablement (rule 5).
-        storage
-            .set_member_role(member.id(), Role::Admin)
-            .await
-            .map_err(|_| ConsoleError::Backend)?;
-        return storage
-            .find_member(member.id())
-            .await
-            .map_err(|_| ConsoleError::Backend)?
-            .ok_or(ConsoleError::Backend);
-    }
-    let profile = directory.profile(identity.user_id().as_str()).await?;
-    let member = ocp_kernel_accounts::Member::new(
-        identity.user_id().clone(),
-        profile.subject().to_owned(),
-        profile.email().to_owned(),
-        profile.display_name().to_owned(),
-        identity.role(),
-        identity.role() == Role::Admin,
-        None,
-    )
-    .map_err(|_| ConsoleError::Backend)?;
-    storage
-        .upsert_member(&member)
-        .await
-        .map_err(|_| ConsoleError::Backend)?;
-    Ok(member)
 }
 
 /// Identity-provider directory port used for lazy provisioning and sign-out.

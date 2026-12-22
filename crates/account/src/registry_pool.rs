@@ -1,27 +1,25 @@
-//! Registry-backed console pool inspection over last-known sync state.
+//! Operator view of the last-known sync state.
 //!
 //! The console service owns no live forwarding pool. Its operator-visible
 //! runtime state is the last-known state reported through pool sync
 //! (`docs/specs/core/06-account-service.md` pool-sync rules 5 and 6), joined
 //! with the authoritative enablement observed while building the sync
-//! response. Mutations persist to storage; propagation to the proxy happens
-//! on the next sync round, so runtime mutation methods are deliberate no-ops
-//! here rather than pretending a live pool exists in this process.
+//! response. The registry is read-only here: mutations persist to storage and
+//! reach the proxy on the next sync round.
 
 use std::collections::HashSet;
 
-use ocp_console_usecases::PoolRuntime;
 use ocp_internal_api::{MeterStatusWire, MetersWire, PriceRateWire};
 use ocp_kernel_keypool::{
-    DisableReason, KeyId, KeyLifecycle, KeyPoolError, KeyStatus, MeterSnapshot, MeterStatus,
-    UnixSeconds, UpstreamMeters,
+    DisableReason, KeyId, KeyLifecycle, KeyStatus, MeterSnapshot, MeterStatus, UnixSeconds,
+    UpstreamMeters,
 };
 use ocp_upstream_contract::{ModelPricing, PriceRate, PricedModel};
 
 use crate::sync::RuntimeRegistry;
 
 /// Last-known operator statuses: authoritative enablement joined with the
-/// runtime report of each key. The console pool assembly renders this truth.
+/// runtime report of each key.
 fn statuses_of(registry: &RuntimeRegistry, now: UnixSeconds) -> Vec<KeyStatus> {
     registry
         .authoritative_entries()
@@ -58,38 +56,19 @@ fn statuses_of(registry: &RuntimeRegistry, now: UnixSeconds) -> Vec<KeyStatus> {
         .collect()
 }
 
-/// Console `PoolRuntime` backed by the sync runtime registry.
-///
-/// The console pool page renders the last-known sync state; the live pool
-/// belongs to the proxy.
-#[derive(Clone)]
-pub(crate) struct RegistryPoolInspector {
-    registry: RuntimeRegistry,
-}
-
-impl RegistryPoolInspector {
-    /// Creates an inspector over the shared sync registry.
-    pub(crate) fn new(registry: RuntimeRegistry) -> Self {
-        Self { registry }
-    }
-}
-
-impl PoolRuntime for RegistryPoolInspector {
-    fn statuses(&self, now: UnixSeconds) -> Vec<KeyStatus> {
-        statuses_of(&self.registry, now)
+impl RuntimeRegistry {
+    /// Returns the last-known operator status of every authoritative key.
+    pub fn key_statuses(&self, now: UnixSeconds) -> Vec<KeyStatus> {
+        statuses_of(self, now)
     }
 
-    fn request_meter_refresh(&self, key: &KeyId) {
-        self.registry.request_meter_refresh(key.as_str());
-    }
-
-    fn priced_models(&self, key: &KeyId) -> Vec<PricedModel> {
+    /// Returns the priced catalog entries last reported for one key.
+    pub fn priced_models(&self, key: &KeyId) -> Vec<PricedModel> {
         let split = |rate: &PriceRateWire| match &rate.offpeak {
             Some(offpeak) => PriceRate::split(rate.peak.clone(), offpeak.clone()),
             None => PriceRate::flat(rate.peak.clone()),
         };
-        self.registry
-            .status(key.as_str())
+        self.status(key.as_str())
             .map(|status| {
                 status
                     .models()
@@ -110,41 +89,13 @@ impl PoolRuntime for RegistryPoolInspector {
             .unwrap_or_default()
     }
 
-    fn set_enabled(&self, _key: &KeyId, _enabled: bool) -> Result<(), KeyPoolError> {
-        // The console use case already persisted the enablement change;
-        // the next sync round applies it to the proxy's runtime pool.
-        Ok(())
-    }
-
-    fn set_free_models_enabled(&self, _key: &KeyId, _enabled: bool) -> Result<(), KeyPoolError> {
-        // Persisted by the console use case; next sync round applies it.
-        Ok(())
-    }
-
-    fn add_key(&self, _key: &KeyId) -> Result<(), KeyPoolError> {
-        Ok(())
-    }
-
-    fn remove_key(&self, _key: &KeyId) -> Result<(), KeyPoolError> {
-        Ok(())
-    }
-
-    fn update_meters(&self, _key: &KeyId, _meters: UpstreamMeters) {
-        // The console service never polls upstream; meters arrive through
-        // sync reports, so polled-meter pushes have no live pool to reach.
-    }
-
-    fn last_known(&self) -> bool {
-        true
-    }
-
     /// Derives free-model ids from last-known catalog pricing for one
     /// provider. The upstream free-model call is provider behavior the console
     /// cannot make, so this uses only synced display data; entries without
     /// complete zero input/output pricing stay unknown and are not claimed free.
-    fn free_models(&self, provider: &str) -> HashSet<String> {
+    pub fn free_models(&self, provider: &str) -> HashSet<String> {
         let mut free = HashSet::new();
-        for key_id in self.registry.key_ids_for_provider(provider) {
+        for key_id in self.key_ids_for_provider(provider) {
             free.extend(free_models_for(&self.priced_models(&KeyId::new(key_id))));
         }
         free
@@ -362,13 +313,12 @@ mod tests {
             .await
             .expect("sync");
 
-        let inspector = RegistryPoolInspector::new(registry);
         assert!(
-            inspector.free_models("p1").contains("same-id"),
+            registry.free_models("p1").contains("same-id"),
             "case=zero-priced provider catalog is free"
         );
         assert!(
-            !inspector.free_models("p2").contains("same-id"),
+            !registry.free_models("p2").contains("same-id"),
             "case=same id in paid provider catalog is not free"
         );
     }

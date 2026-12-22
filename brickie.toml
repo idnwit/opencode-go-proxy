@@ -97,11 +97,6 @@ from = "tag:bin"
 to = "tag:app"
 reason = "A binary only boots the application library"
 
-[[rule]]
-from = "account"
-to = "console"
-reason = "The account service composes console use cases in-process"
-
 [[link]]
 from = "edge"
 to = "storage/contract"
@@ -219,8 +214,15 @@ reason = "The composition root boots the account service core"
 [[link]]
 from = "account"
 to = "storage/contract"
-kinds = ["uses", "implements"]
-reason = "The account service reads and writes through storage ports and implements test fakes"
+kinds = ["uses"]
+reason = "The account service reads and writes through storage ports"
+
+[[link]]
+from = "account"
+to = "storage/contract"
+kinds = ["implements"]
+scope = "test"
+reason = "Account tests fake failing storage"
 
 [[link]]
 from = "account"
@@ -232,8 +234,8 @@ reason = "Account tests exercise the in-memory adapter"
 [[link]]
 from = "account"
 to = "upstream/contract"
-kinds = ["uses", "implements"]
-reason = "The account service calls upstream meters and validates through the provider port"
+kinds = ["uses"]
+reason = "The account service maps reported catalogs onto the provider port's pricing vocabulary"
 
 [[link]]
 from = "console"
@@ -262,12 +264,6 @@ to = "upstream/contract"
 kinds = ["implements"]
 scope = "test"
 reason = "Edge test fakes implement the provider port"
-
-[[link]]
-from = "account"
-to = "console/usecases"
-kinds = ["uses", "implements"]
-reason = "The account service hosts console use cases in-process and implements their pool port"
 
 [[link]]
 from = "app"

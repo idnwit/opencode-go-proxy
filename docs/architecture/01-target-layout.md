@@ -71,7 +71,7 @@ The normative graph, exports, links, and complexity budgets live in `brickie.tom
 
 1. Dependencies point inward: features and adapters may use independent kits; kits never name HTTP frameworks, runtimes, sockets, or concrete adapters.
 2. `pipeline` and `kernel` are synchronous pure territory. Their public decision functions take time and external facts as inputs.
-3. `edge` coordinates behavior through storage, upstream, and identity ports. `console` calls account core use cases in process. Neither constructs concrete adapters.
+3. `edge` coordinates behavior through storage, upstream, and identity ports. `console` use cases run in process over the same storage as the account core. Neither constructs concrete adapters.
 4. `app` selects `storage/sql` for the console-service binary and `storage/inmem` for single-process dev/test. It also selects `console/clerk` and owns the static provider registry (`07-provider-plugging.md`): one factory per `upstream/<provider>` crate, keyed by provider id.
 5. Binaries contain process boot only. Reusable wiring never lives in `main`; each binary delegates to its `crates/app` composition root.
 6. Composite exports are deliberate. In particular, storage and upstream expose both a contract and their adapters because the composition root must name the adapter while features must name only the contract.

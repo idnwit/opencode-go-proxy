@@ -254,7 +254,8 @@ async fn harness_mode_storage_with_runtime(
         randomness,
         clock,
         pool_runtime,
-    );
+    )
+    .with_bootstrap_admins(vec!["admin@example.com".to_owned()]);
     if let Some(log) = live_requests {
         web = web.with_live_requests(log);
     }

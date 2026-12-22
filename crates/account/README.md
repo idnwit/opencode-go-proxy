@@ -9,8 +9,8 @@ behind the storage port, per `docs/specs/core/06-account-service.md`.
 | Surface | Purpose |
 |---|---|
 | `proxy_router` | `/proxy/*` axum router guarded by the static proxy service token |
-| `AccountCore` | storage-backed core over one storage port; owns use cases, report dedupe, runtime registry, and clock |
-| `provision_member` / `resolve_member` | in-process lazy member provisioning/refresh and stored-role resolution used by the console UI |
+| `AccountCore` | storage-backed core over one storage port; owns report dedupe, live requests, runtime registry, and clock |
+| `RuntimeRegistry` | last-known key statuses, priced models, and free-model ids for the console pool runtime |
 | `AccountOperations` | static generic port implemented by `AccountCore` for the `/proxy/*` handlers |
 
 `/proxy/*` endpoints:
@@ -25,7 +25,7 @@ behind the storage port, per `docs/specs/core/06-account-service.md`.
 - The account core is provider-neutral: no provider adapter is wired here.
 - Every `/proxy/` route requires the static bearer proxy service token (constant-time comparison, at least 32 characters); only matched `/proxy/` routes are guarded, so removed or unknown paths answer 404.
 - There is no `/internal/*` surface, no console JSON API, and no machine admin API in this crate.
-- Console UI handlers call core use cases in process; there is no trusted member header between UI and core.
+- The crate does not know the console: the composition root builds console use cases over the same storage and registry.
 - Key material crosses only the pool-sync response; it is never logged. This crate does not enforce TLS: transport protection is the deployer's responsibility (`docs/specs/core/06-account-service.md`).
 
 ## Tested behaviors
@@ -35,7 +35,6 @@ behind the storage port, per `docs/specs/core/06-account-service.md`.
 - Usage-report ingestion pushes each record id into the ring buffer once; duplicates inside the bounded RAM window are success no-ops.
 - Validation touches `last_used_at_unix` for active tokens and never for revoked tokens.
 - `/proxy/` rejects missing or wrong bearer tokens, accepts the bearer scheme case-insensitively, and removed `/internal/*` and `/admin/*` paths return 404.
-- Provisioning resolves the admin role from the bootstrap email list only, case-insensitively, and never demotes a stored admin; the organization-role claim is not consulted. Disabled members fail stored-role resolution.
 - The runtime registry records proxy sync reports as last-known pool status and renders console pool state without polling upstream.
 - Pool sync returns the authoritative alias set, skips empty drafts, and carries the empty set after removals so the proxy stops serving deleted aliases.
 - Only cost consumes quota: token usage without cost never denies.
