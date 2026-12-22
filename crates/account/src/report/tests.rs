@@ -177,6 +177,11 @@ async fn rollup_persists_deltas_and_dedupes_by_batch_id() {
     assert_eq!(row.cost_known_requests(), 3, "case=cost-known");
 }
 
+/// `group_by` keys: a range query returns only the labels it groups by.
+fn labels(keys: &[&str]) -> Vec<String> {
+    keys.iter().map(|key| (*key).to_owned()).collect()
+}
+
 #[tokio::test]
 async fn rollup_dual_writes_timeseries_metrics_and_is_idempotent() {
     let storage = InMemoryStorage::new();
@@ -217,7 +222,14 @@ async fn rollup_dual_writes_timeseries_metrics_and_is_idempotent() {
         from_s,
         to_s,
         Some(Resolution::Minute),
-        Vec::new(),
+        labels(&[
+            "user_id",
+            "downstream_key_id",
+            "provider",
+            "model",
+            "protocol",
+            "status",
+        ]),
         Aggregation::Sum,
     )
     .unwrap();
@@ -244,7 +256,7 @@ async fn rollup_dual_writes_timeseries_metrics_and_is_idempotent() {
         from_s,
         to_s,
         Some(Resolution::Minute),
-        Vec::new(),
+        labels(&["user_id", "provider", "model", "token_kind"]),
         Aggregation::Sum,
     )
     .unwrap();
@@ -274,7 +286,7 @@ async fn rollup_dual_writes_timeseries_metrics_and_is_idempotent() {
         from_s,
         to_s,
         Some(Resolution::Minute),
-        Vec::new(),
+        labels(&["user_id", "provider", "model"]),
         Aggregation::Sum,
     )
     .unwrap();
@@ -332,7 +344,7 @@ async fn rollup_timeseries_skips_zeroes_and_sanitizes_labels() {
         expected_bucket_s,
         expected_bucket_s + 60,
         Some(Resolution::Minute),
-        Vec::new(),
+        labels(&["user_id", "provider", "model", "status"]),
         Aggregation::Sum,
     )
     .unwrap();

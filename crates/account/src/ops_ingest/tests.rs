@@ -62,11 +62,12 @@ fn request_with_ops(ops: OpsReportWire) -> PoolSyncRequest {
     .with_ops(Some(ops))
 }
 
-async fn metric_sum(
+async fn metric_total(
     storage: &InMemoryStorage,
     metric: &str,
     label_key: &str,
     label_value: &str,
+    aggregation: Aggregation,
 ) -> f64 {
     let query = RangeQuery::new(
         MetricName::new(metric).unwrap(),
@@ -78,7 +79,7 @@ async fn metric_sum(
         NOW + 60,
         Some(Resolution::Minute),
         Vec::new(),
-        Aggregation::Sum,
+        aggregation,
     )
     .unwrap();
     storage
@@ -89,6 +90,22 @@ async fn metric_sum(
         .flat_map(|stream| stream.points.iter())
         .map(|point| point.value)
         .sum()
+}
+
+async fn metric_sum(
+    storage: &InMemoryStorage,
+    metric: &str,
+    label_key: &str,
+    label_value: &str,
+) -> f64 {
+    metric_total(storage, metric, label_key, label_value, Aggregation::Sum).await
+}
+
+/// Observations of a histogram: `Rate` counts them per second of the minute
+/// bucket, while `Sum` would add up the observed values.
+async fn histogram_count(storage: &InMemoryStorage, metric: &str, model: &str) -> f64 {
+    let per_second = metric_total(storage, metric, "model", model, Aggregation::Rate).await;
+    (per_second * Resolution::Minute.duration_secs() as f64).round()
 }
 
 async fn sync_round(storage: &InMemoryStorage, boot: &str, served: u64, errors: u64, ttft: u64) {
@@ -141,7 +158,7 @@ async fn steady_state_deltas_emit_once() {
         "case=5xx-per-model"
     );
     assert_eq!(
-        metric_sum(&storage, "ocp_ttft_ms", "model", "muse-large").await,
+        histogram_count(&storage, "ocp_ttft_ms", "muse-large").await,
         12.0,
         "case=ttft-histogram-count"
     );
@@ -335,7 +352,7 @@ async fn mismatched_histogram_bounds_fail_closed() {
         .await
         .unwrap();
     assert_eq!(
-        metric_sum(&storage, "ocp_ttft_ms", "model", "muse-large").await,
+        histogram_count(&storage, "ocp_ttft_ms", "muse-large").await,
         0.0,
         "case=histogram-skipped"
     );

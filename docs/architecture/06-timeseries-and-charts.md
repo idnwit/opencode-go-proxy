@@ -17,11 +17,12 @@ flowchart LR
 ```
 
 1. `crates/kernel/metrics` (`ocp-metrics-engine`, `kit`, `independent = true`, zero I/O, zero async, zero external deps):
-   - Validated `MetricName`, `LabelSet`, `SeriesKey`, `MetricKind`, `SampleValue`.
+   - Validated `MetricName`, `LabelSet`, `SeriesKey`, `SampleValue`.
    - Rolling retention resolution ladder (`resolution.rs`): `1m`/15 buckets -> `5m`/12 -> `30m`/48 -> `1h`/720 -> `1d` accumulating, integer-aligned compaction ratios (5:1, 6:1, 2:1, 24:1), fixed-width UTC bucket alignment, `auto_resolution` span selection, `retention_cutoff` scheduling.
    - Merge math (`merge.rs`): `merge_sample` (saturating, kind-checked), `estimate_quantile`.
    - Compaction scheduling (`compaction.rs`): `plan_compaction(now)` yields the ordered `1m -> 5m -> 30m -> 1h -> 1d` steps with per-tier cutoffs as a pure function of time.
    - Query contract (`query.rs`): `RangeQuery`, `TimeSeriesStream`, `IngestPoint`, `CompactionReport`, `plan_range_query`, and `to_columnar` alignment for charting.
+   - Range reduction (`reduce.rs`): `RangeFold` owns label matching, `group_by` projection, and per-kind bucket reduction. Storage adapters only select samples, so every backend answers a query identically.
    - Persistence boundary (`storage.rs`): the `MetricsStorage` trait (batch dedupe, series catalog, merge-upsert, compaction scan/delete, window scan) that future toasty ORM persistence implements; the engine owns all merge/alignment/scheduling decisions so implementations only store and retrieve rows.
 2. `crates/storage/contract` (`TimeSeriesStore` trait — current hexagonal port, to be adapted onto `MetricsStorage`):
    - `ingest_batch(batch_id, now_unix_s, points) -> Result<bool, StorageError>` (idempotent by `batch_id`).

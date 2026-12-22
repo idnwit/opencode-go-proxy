@@ -6,11 +6,8 @@
 //! `upstream_key_id`, so tokens, cache share, and cost do not exist here and
 //! the view honestly omits them.
 //!
-//! Backend-normalization note: the SQL time-series backend collapses
-//! `group_by = []` into a single stream while the in-memory backend keeps
-//! per-series streams. Every query below therefore carries an explicit
-//! non-empty `group_by`, where both backends agree, and cross-series
-//! normalization happens here rather than in either backend.
+//! A range query returns only the labels it groups by, so every query below
+//! names the labels this view reads and normalizes across series here.
 
 use std::collections::BTreeMap;
 
@@ -321,7 +318,7 @@ where
         .collect();
 
     // TTFT quantiles. The key's provider is discovered from its own ttft
-    // series (group_by projects the label on both backends); the pool
+    // series (group_by keeps the label); the pool
     // reference then matches on that provider only. The backend merges all
     // histograms of the group into one per bucket before estimating, so the
     // pool reference is the proper pooled quantile — not a median of

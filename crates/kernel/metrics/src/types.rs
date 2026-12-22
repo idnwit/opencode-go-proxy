@@ -212,7 +212,7 @@ impl SeriesKey {
 
 /// Closed set of Prometheus-style metric kinds.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum MetricKind {
+pub(crate) enum MetricKind {
     /// Monotonic saturating integer counter.
     Counter,
     /// Point-in-time gauge summarized across a bucket.
@@ -311,7 +311,7 @@ pub enum SampleValue {
 
 impl SampleValue {
     /// Returns the metric kind corresponding to this sample value.
-    pub fn kind(&self) -> MetricKind {
+    pub(crate) fn kind(&self) -> MetricKind {
         match self {
             Self::Counter(_) => MetricKind::Counter,
             Self::Gauge(_) => MetricKind::Gauge,
