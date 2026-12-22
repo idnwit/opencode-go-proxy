@@ -33,7 +33,7 @@ flowchart LR
 | `crates/account/` becomes the account core | owns validation, usage ingestion, the pool runtime registry, and `/proxy/*` handlers; no `/internal/console/` or machine admin surface |
 | machine admin edge crate removed | `crates/edge/` serves inference only; all admin actions live in htmx `/admin/*` routes |
 | `crates/internal-api/` + `crates/edge/client/` | carry only the proxy-facing `/proxy/*` wire types and HTTP clients |
-| `crates/console/` | serves member and admin htmx routes, including `/admin/*`; calls account core in process |
+| `crates/console/` | serves member and admin htmx routes, including `/admin/*`; runs its use cases in process |
 | `crates/storage/` | composes into the console-service binary, not the proxy |
 
 ## Runtime loops in the proxy
