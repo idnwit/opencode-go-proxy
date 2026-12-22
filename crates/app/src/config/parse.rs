@@ -116,7 +116,7 @@ pub(crate) fn copy_web_config(source: &WebConfig) -> Result<WebConfig, AppError>
     )
     .map_err(|_| AppError::Config("invalid console configuration"))
     .map(|config| {
-        let config = config.with_clerk(source.clerk_frontend_api(), source.sign_in_url());
+        let config = config.with_sign_in_url(source.sign_in_url());
         let config = match source.edge_public_url() {
             Some(url) => config.with_edge_public_url(url),
             None => config,

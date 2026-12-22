@@ -23,11 +23,6 @@ to = "usecases"
 reason = "Console transport renders use-case view models"
 
 [[rule]]
-from = "web"
-to = "clerk"
-reason = "The console transport builds Clerk handshake redirects from the adapter's verified logic"
-
-[[rule]]
 from = "clerk"
 to = "usecases"
 reason = "Clerk implements the console identity port"
@@ -43,12 +38,6 @@ from = "clerk"
 to = "usecases"
 kinds = ["uses", "implements"]
 reason = "Clerk implements and uses the console identity port"
-
-[[link]]
-from = "web"
-to = "clerk"
-kinds = ["uses"]
-reason = "Handshake redirect construction reuses the Clerk adapter instead of duplicating it"
 
 [[link]]
 from = "web"

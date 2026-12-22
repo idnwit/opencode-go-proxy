@@ -8,7 +8,10 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use ocp_console_usecases::{SessionToken, SessionVerdict, SessionVerifier};
 use serde::Serialize;
 
-use crate::{ClerkClient, ClerkConfig, ClerkSecret, VerifyOutcome, resolve_role};
+mod sign_in;
+
+use crate::verify::VerifyOutcome;
+use crate::{ClerkClient, ClerkConfig, ClerkSecret, resolve_role};
 
 /// Test-only RSA private key (PKCS8 PEM), generated for this suite.
 const TEST_PRIVATE_KEY: &str = r#"-----BEGIN PRIVATE KEY-----

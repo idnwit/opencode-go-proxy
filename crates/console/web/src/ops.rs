@@ -8,9 +8,9 @@ use std::future::Future;
 
 use ocp_console_usecases::{
     AdminAliasView, AdminAliasesView, AdminFleetView, AdminMemberRow, AdminMemberView,
-    AdminPoolView, AdminTeamRow, AdminTeamView, ConsoleError, ConsoleIdentity, DashboardView,
-    HistoryPage, Period, RequestFilters, RequestRow, SessionToken, SessionVerdict, TokenCreation,
-    TokenRow, TokenUsageView,
+    AdminPoolView, AdminTeamRow, AdminTeamView, BrowserRequest, CompletedSignIn, ConsoleError,
+    ConsoleIdentity, DashboardView, HistoryPage, Period, RejectedSession, RequestFilters,
+    RequestRow, SessionToken, SessionVerdict, SignInStep, TokenCreation, TokenRow, TokenUsageView,
 };
 use ocp_kernel_accounts::{DownstreamKeyId, Role, TeamId, TokenName, UserId};
 use ocp_kernel_keypool::KeyId;
@@ -102,13 +102,24 @@ pub trait ConsoleOperations: ConsoleAliasOperations {
         token: SessionToken,
     ) -> impl Future<Output = Result<SessionVerdict, ConsoleError>> + Send;
 
-    /// Verifies a Clerk handshake token and returns sanitized `Set-Cookie` directives.
-    fn resolve_handshake(
+    /// Returns the session the browser presents.
+    fn session_token(&self, request: &BrowserRequest) -> Option<SessionToken>;
+
+    /// Verifies a returning sign-in callback; `None` when there is none.
+    fn complete_sign_in(
         &self,
-        _token: String,
-    ) -> impl Future<Output = Result<Vec<String>, ConsoleError>> + Send {
-        async { Err(ConsoleError::Unauthenticated) }
-    }
+        request: &BrowserRequest,
+    ) -> impl Future<Output = Option<Result<CompletedSignIn, ConsoleError>>> + Send;
+
+    /// Decides where an unauthenticated browser goes next.
+    fn next_sign_in_step(
+        &self,
+        request: &BrowserRequest,
+        rejected: Option<RejectedSession>,
+    ) -> SignInStep;
+
+    /// Returns the names of every browser cookie sign-out must clear.
+    fn session_cookie_names(&self) -> &'static [&'static str];
 
     /// Provisions or refreshes the local member for one verified identity and
     /// returns the effective identity with the role resolved from storage.
@@ -117,7 +128,7 @@ pub trait ConsoleOperations: ConsoleAliasOperations {
         identity: ConsoleIdentity,
     ) -> impl Future<Output = Result<ConsoleIdentity, ConsoleError>> + Send;
 
-    /// Revokes one Clerk session during sign-out.
+    /// Revokes one provider session during sign-out.
     fn revoke_session(
         &self,
         session_id: String,

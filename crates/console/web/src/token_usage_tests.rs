@@ -35,10 +35,7 @@ type TestState = Arc<AppState<TestWeb>>;
 fn test_config() -> WebConfig {
     WebConfig::new("127.0.0.1:0".to_owned(), "http://localhost:3000".to_owned())
         .expect("valid config")
-        .with_clerk(
-            "https://clerk.example.com",
-            "https://accounts.example.com/sign-in",
-        )
+        .with_sign_in_url("https://accounts.example.com/sign-in")
 }
 
 async fn build_state(
@@ -79,7 +76,7 @@ fn headers_with_session() -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(
         "cookie",
-        axum::http::HeaderValue::from_static("__session=fake-test-token"),
+        axum::http::HeaderValue::from_static("session=fake-test-token"),
     );
     headers
 }
@@ -500,7 +497,7 @@ async fn wired_route_serves_token_page_and_unknown_id_is_404() {
             axum::http::Request::builder()
                 .method("DELETE")
                 .uri("/tokens/ocpkey_wiredtest")
-                .header("cookie", "__session=fake-test-token")
+                .header("cookie", "session=fake-test-token")
                 .header("hx-request", "true")
                 .body(axum::body::Body::empty())
                 .expect("request"),

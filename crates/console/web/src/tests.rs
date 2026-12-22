@@ -1,5 +1,5 @@
 //! Auth middleware tests: missing, expired, invalid, and valid sessions, the
-//! handshake redirect condition, and the admin guard.
+//! provider redirect condition, and the admin guard.
 
 use axum::http::{Request, StatusCode};
 use ocp_kernel_accounts::{Member, Role, UserId};
@@ -27,7 +27,7 @@ async fn missing_session_redirects_to_sign_in() {
 #[tokio::test]
 async fn dev_auth_mode_verifies_requests_without_cookie() {
     // `docs/specs/console/01-identity.md` dev-mode rule 1: with dev auth the
-    // console treats every request as verified even when no `__session`
+    // console treats every request as verified even when no session
     // cookie exists at all.
     let router = harness_dev(VerdictKind::Member).await;
     let response = router.oneshot(get("/")).await.expect("response");
@@ -46,23 +46,23 @@ async fn non_dev_mode_still_redirects_without_cookie() {
     assert_eq!(
         response.status(),
         StatusCode::SEE_OTHER,
-        "case=clerk mode unchanged"
+        "case=session required"
     );
 }
 
 #[tokio::test]
-async fn absent_session_with_clerk_cookies_handshakes_307() {
+async fn absent_session_with_provider_state_redirects_307() {
     let router = harness(VerdictKind::Member).await;
     let request = Request::builder()
         .uri("/")
-        .header("cookie", "__client_uat=12345")
+        .header("cookie", "returning=1")
         .body(axum::body::Body::empty())
         .expect("request");
     let response = router.oneshot(request).await.expect("response");
     assert_eq!(
         response.status(),
         StatusCode::TEMPORARY_REDIRECT,
-        "case=307 handshake"
+        "case=307 provider"
     );
     let location = response
         .headers()
@@ -71,23 +71,23 @@ async fn absent_session_with_clerk_cookies_handshakes_307() {
         .unwrap_or_default()
         .to_owned();
     assert!(
-        location.starts_with("https://clerk.example.com/v1/client/handshake?redirect_url="),
-        "case=handshake url"
+        location.starts_with("https://identity.example.com/refresh?return_to="),
+        "case=provider url"
     );
     assert!(
         location.contains("http%3A%2F%2Flocalhost%3A3000%2F"),
-        "case=redirect_url encoded"
+        "case=absolute return url"
     );
 }
 
 #[tokio::test]
-async fn expired_session_handshakes_307() {
+async fn expired_session_redirects_307() {
     let router = harness(VerdictKind::Expired).await;
     let response = router.oneshot(authed("/")).await.expect("response");
     assert_eq!(
         response.status(),
         StatusCode::TEMPORARY_REDIRECT,
-        "case=expired handshake"
+        "case=expired redirect"
     );
 }
 
@@ -272,7 +272,7 @@ async fn hx_request_returns_fragment_without_shell() {
     let router = harness(VerdictKind::Member).await;
     let request = Request::builder()
         .uri("/")
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .header("hx-request", "true")
         .body(axum::body::Body::empty())
         .expect("request");
@@ -293,18 +293,18 @@ async fn hx_request_returns_fragment_without_shell() {
 }
 
 #[tokio::test]
-async fn handshake_redirect_preserves_query_string() {
+async fn provider_redirect_preserves_query_string() {
     let router = harness(VerdictKind::Member).await;
     let request = Request::builder()
         .uri("/?period=7d")
-        .header("cookie", "__client_uat=12345")
+        .header("cookie", "returning=1")
         .body(axum::body::Body::empty())
         .expect("request");
     let response = router.oneshot(request).await.expect("response");
     assert_eq!(
         response.status(),
         StatusCode::TEMPORARY_REDIRECT,
-        "case=307 handshake"
+        "case=307 provider"
     );
     let location = response
         .headers()
@@ -314,7 +314,7 @@ async fn handshake_redirect_preserves_query_string() {
         .to_owned();
     assert!(
         location.contains("%3Fperiod%3D7d"),
-        "case=query string survives in redirect_url, got {location}"
+        "case=query string survives in the return url, got {location}"
     );
 }
 
@@ -334,12 +334,12 @@ async fn sidebar_shows_verified_email_not_user_id() {
 }
 
 #[tokio::test]
-async fn logout_clears_all_clerk_cookies_with_attributes() {
+async fn logout_clears_every_provider_cookie_with_attributes() {
     let router = harness(VerdictKind::Member).await;
     let request = Request::builder()
         .method("POST")
         .uri("/logout")
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .body(axum::body::Body::empty())
         .expect("request");
     let response = router.oneshot(request).await.expect("response");
@@ -350,7 +350,7 @@ async fn logout_clears_all_clerk_cookies_with_attributes() {
         .iter()
         .filter_map(|v| v.to_str().ok())
         .collect();
-    for name in ["__session", "__client_uat", "__clerk_db_jwt"] {
+    for name in ["session", "returning"] {
         assert!(
             cookies.iter().any(|c| c.starts_with(&format!("{name}="))),
             "case={name} cleared"
@@ -389,72 +389,28 @@ async fn admin_trace_routes_require_admin() {
 }
 
 #[tokio::test]
-async fn dev_browser_query_triggers_handshake_redirect() {
+async fn sign_in_callback_emits_cookies_and_returns_to_the_cleaned_url() {
     let router = harness(VerdictKind::Member).await;
-    let response = router
-        .oneshot(get("/?__clerk_db_jwt=tok"))
-        .await
-        .expect("response");
-    assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
-    assert_eq!(
-        response
-            .headers()
-            .get("cache-control")
-            .and_then(|v| v.to_str().ok()),
-        Some("no-store")
-    );
-    let location = response
-        .headers()
-        .get("location")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
-    assert!(location.contains("__clerk_db_jwt=tok"));
-    assert!(location.contains("suffixed_cookies=false"));
-    assert!(
-        location.contains("redirect_url=http%3A%2F%2Flocalhost%3A3000%2F&"),
-        "case=dev browser stripped from redirect_url"
-    );
-}
-
-#[tokio::test]
-async fn signed_out_client_uat_zero_does_not_handshake_loop() {
-    let router = harness(VerdictKind::Member).await;
-    let request = Request::builder()
-        .uri("/")
-        .header("cookie", "__client_uat=0; __clerk_db_jwt=tok")
-        .body(axum::body::Body::empty())
-        .expect("request");
-    let response = router.oneshot(request).await.expect("response");
-    assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    assert_eq!(
-        response
-            .headers()
-            .get("location")
-            .and_then(|v| v.to_str().ok()),
-        Some("/sign-in")
-    );
-}
-
-#[tokio::test]
-async fn handshake_callback_sets_session_cookie_and_cleans_url() {
-    let router = harness(VerdictKind::Member).await;
-    let response = router
-        .oneshot(get("/?__clerk_handshake=valid"))
-        .await
-        .expect("response");
-    assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    assert_eq!(
-        response
-            .headers()
-            .get("location")
-            .and_then(|v| v.to_str().ok()),
-        Some("http://localhost:3000/")
-    );
-    assert_eq!(
-        response
-            .headers()
-            .get("set-cookie")
-            .and_then(|v| v.to_str().ok()),
-        Some("__session=abc; Path=/")
-    );
+    let cases: [(&str, &str, &[&str]); 3] = [
+        (
+            "valid",
+            "http://localhost:3000/",
+            &["session=abc; Path=/", "extra=1"],
+        ),
+        ("sessionless", "/sign-in", &[]),
+        ("forged", "/sign-in", &[]),
+    ];
+    for (callback, target, cookies) in cases {
+        let response = router
+            .clone()
+            .oneshot(get(&format!("/?callback={callback}")))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::SEE_OTHER, "case={callback}");
+        let headers = response.headers();
+        assert_eq!(headers["location"], target, "case={callback}");
+        assert_eq!(headers["cache-control"], "no-store", "case={callback}");
+        let set: Vec<_> = headers.get_all("set-cookie").iter().collect();
+        assert_eq!(set, cookies, "case={callback}");
+    }
 }

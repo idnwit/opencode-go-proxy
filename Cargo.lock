@@ -1411,7 +1411,6 @@ name = "ocp-console-web"
 version = "0.2.0"
 dependencies = [
  "axum",
- "ocp-console-clerk",
  "ocp-console-usecases",
  "ocp-kernel-accounts",
  "ocp-kernel-keypool",

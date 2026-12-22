@@ -19,8 +19,8 @@ fragments depending on the `HX-Request` header.
 
 Auth wiring:
 
-- missing or invalid sessions redirect to `/sign-in`; expired or absent sessions with Clerk cookies handshake `307` with an encoded redirect preserving the query string
-- no page renders unverified; `/admin` routes 403 members and render admins; sidebar shows verified email; sign-out clears every Clerk cookie with attributes
+- missing or invalid sessions redirect to `/sign-in`; sessions the identity adapter can refresh redirect `307` with a return URL preserving the query string; a returning callback sets the provider's cookies and lands on its cleaned URL
+- no page renders unverified; `/admin` routes 403 members and render admins; sidebar shows verified email; sign-out clears every provider cookie with attributes
 - htmx requests receive bare main fragments carrying `HX-Reswap: outerHTML`; plain navigation receives the full shell; form success returns `HX-Redirect` for htmx and `303` for plain posts; validation errors keep htmx inline with a `200` fragment and entered values while plain posts get a styled error document; dev-auth verifies missing cookies as the dev member
 
 Page structure:

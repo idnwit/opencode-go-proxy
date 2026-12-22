@@ -116,7 +116,7 @@ fn parse_clerk_auth(
     let sign_in_url = resolve_sign_in_url(vars, &frontend_api, &base_web)?;
     let clerk = build_clerk_config(vars, &frontend_api, backend_api, clerk_secret)?;
     Ok((
-        base_web.with_clerk(&frontend_api, &sign_in_url),
+        base_web.with_sign_in_url(&sign_in_url),
         ConsoleAuth::Clerk(clerk),
     ))
 }

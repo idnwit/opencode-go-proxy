@@ -305,10 +305,6 @@ fn minimal_clerk_prod_config_derives_urls_and_defaults() {
         ConsoleAuth::Dev(_) => panic!("expected clerk mode"),
     }
     assert_eq!(
-        config.console_web().clerk_frontend_api(),
-        "https://clerk.example.test"
-    );
-    assert_eq!(
         config.console_web().sign_in_url(),
         "https://accounts.example.test/sign-in?redirect_url=https%3A%2F%2Fconsole.example.test"
     );

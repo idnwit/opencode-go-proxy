@@ -28,6 +28,7 @@ mod provision_tests;
 mod quota_view;
 mod requests;
 mod service;
+mod sign_in;
 mod team_usage;
 #[cfg(test)]
 mod team_usage_tests;
@@ -61,11 +62,12 @@ pub use provision::provision_member;
 pub use quota_view::{DimensionProgress, build_usage_totals, compose_virtual_quota};
 pub use requests::{HistoryPage, RequestFilters, RequestRow};
 pub use service::{ClockSource, ConsoleUseCases, RandomnessSource};
+pub use sign_in::{BrowserRequest, CompletedSignIn, RejectedSession, SignInStep};
 pub use team_usage::{TeamMemberUsageRow, TeamUsage};
 pub use token_usage::{TokenModelRow, TokenUsageView, TrafficSeries};
 pub use tokens::TokenRow;
 
-/// A verified console session identity derived only from Clerk claims.
+/// A verified console session identity derived only from verified claims.
 pub struct ConsoleIdentity {
     user_id: UserId,
     role: Role,
@@ -96,7 +98,7 @@ impl ConsoleIdentity {
         self
     }
 
-    /// Attaches the verified Clerk organization-role claim when present.
+    /// Attaches the verified organization-role claim when present.
     ///
     /// Like the email, this value is never request input: it is copied only
     /// from a signature-verified JWT so the in-process provisioning path can
@@ -114,7 +116,7 @@ impl ConsoleIdentity {
     pub fn role(&self) -> Role {
         self.role
     }
-    /// Returns the Clerk session id.
+    /// Returns the provider session id.
     pub fn session_id(&self) -> &str {
         &self.session_id
     }
@@ -122,13 +124,13 @@ impl ConsoleIdentity {
     pub fn email(&self) -> Option<&str> {
         self.email.as_deref()
     }
-    /// Returns the verified Clerk organization-role claim when present.
+    /// Returns the verified organization-role claim when present.
     pub fn org_role(&self) -> Option<&str> {
         self.org_role.as_deref()
     }
 }
 
-/// A Clerk session cookie or bearer value carried only for verification.
+/// A session cookie or bearer value carried only for verification.
 pub struct SessionToken {
     value: String,
 }
@@ -185,7 +187,7 @@ impl IdentityProfile {
 /// The outcome of verifying one presented session token.
 ///
 /// Expiry is distinct from invalidity because `docs/specs/console/01-identity.md`
-/// rule 3 sends expired sessions through the Clerk handshake for a silent
+/// rule 3 sends expired sessions through the provider for a silent
 /// refresh, while invalid tokens must fail closed.
 pub enum SessionVerdict {
     /// The token verified against JWKS and carries required claims.
@@ -196,7 +198,10 @@ pub enum SessionVerdict {
     Invalid,
 }
 
-/// Clerk session verification port.
+/// Session verification and browser sign-in port.
+///
+/// The sign-in defaults fail closed: an adapter that does not override them
+/// presents no session, completes no callback, and shows the sign-in page.
 pub trait SessionVerifier {
     /// Verifies one session token and classifies the outcome.
     fn verify(
@@ -204,12 +209,33 @@ pub trait SessionVerifier {
         token: &SessionToken,
     ) -> impl Future<Output = Result<SessionVerdict, ConsoleError>> + Send;
 
-    /// Verifies a Clerk handshake token and returns sanitized `Set-Cookie` directives.
-    fn resolve_handshake(
+    /// Returns the session the browser presents, or `None` when it has none.
+    fn session_token(&self, _request: &BrowserRequest) -> Option<SessionToken> {
+        None
+    }
+
+    /// Verifies a returning provider callback; `None` when the request
+    /// carries no callback.
+    fn complete_sign_in(
         &self,
-        _token: &str,
-    ) -> impl Future<Output = Result<Vec<String>, ConsoleError>> + Send {
-        async { Err(ConsoleError::Unauthenticated) }
+        _request: &BrowserRequest,
+    ) -> impl Future<Output = Option<Result<CompletedSignIn, ConsoleError>>> + Send {
+        async { None }
+    }
+
+    /// Decides where a browser goes whose session is absent (`None`) or was
+    /// rejected.
+    fn next_sign_in_step(
+        &self,
+        _request: &BrowserRequest,
+        _rejected: Option<RejectedSession>,
+    ) -> SignInStep {
+        SignInStep::SignIn
+    }
+
+    /// Returns the names of every browser cookie sign-out must clear.
+    fn session_cookie_names(&self) -> &'static [&'static str] {
+        &[]
     }
 }
 

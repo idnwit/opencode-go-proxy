@@ -7,7 +7,8 @@
 //! bootstrap-email rules as Clerk sessions.
 
 use ocp_console_usecases::{
-    ConsoleError, ConsoleIdentity, IdentityDirectory, IdentityProfile, SessionToken, SessionVerdict,
+    BrowserRequest, ConsoleError, ConsoleIdentity, IdentityDirectory, IdentityProfile,
+    SessionToken, SessionVerdict,
 };
 use ocp_kernel_accounts::UserId;
 
@@ -111,6 +112,15 @@ impl ocp_console_usecases::SessionVerifier for DevAuth {
     async fn verify(&self, _token: &SessionToken) -> Result<SessionVerdict, ConsoleError> {
         Ok(SessionVerdict::Valid(self.identity()))
     }
+
+    /// Every request presents the dev session, with or without cookies.
+    fn session_token(&self, _request: &BrowserRequest) -> Option<SessionToken> {
+        Some(SessionToken::new(String::new()))
+    }
+
+    fn session_cookie_names(&self) -> &'static [&'static str] {
+        crate::browser::COOKIES
+    }
 }
 
 impl IdentityDirectory for DevAuth {
@@ -185,6 +195,12 @@ mod tests {
                 "case={case}"
             );
         }
+    }
+
+    #[test]
+    fn requests_without_cookies_present_the_dev_session() {
+        let request = BrowserRequest::new(Vec::new(), None, "http://localhost/".to_owned());
+        assert!(DevAuth::new(config()).session_token(&request).is_some());
     }
 
     #[tokio::test]
