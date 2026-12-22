@@ -416,7 +416,7 @@ async fn pool_routes_require_admin() {
     let delete_req = axum::http::Request::builder()
         .method("DELETE")
         .uri("/admin/pool/keys/k1")
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .body(axum::body::Body::empty())
         .expect("request");
     let deleted = router.oneshot(delete_req).await.expect("response");
@@ -433,7 +433,7 @@ async fn delete_key_removes_row_and_returns_refreshed_live_fragment() {
     let delete_req = axum::http::Request::builder()
         .method("DELETE")
         .uri("/admin/pool/keys/k1")
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .body(axum::body::Body::empty())
         .expect("request");
     let response = router.clone().oneshot(delete_req).await.expect("response");
@@ -460,7 +460,7 @@ async fn delete_key_removes_row_and_returns_refreshed_live_fragment() {
     let missing_req = axum::http::Request::builder()
         .method("DELETE")
         .uri("/admin/pool/keys/unknown")
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .body(axum::body::Body::empty())
         .expect("request");
     let missing = router.oneshot(missing_req).await.expect("response");

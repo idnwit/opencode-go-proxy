@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod browser;
 mod devauth;
 mod directory;
 mod handshake;
@@ -12,17 +13,15 @@ mod verify;
 use std::fmt;
 
 pub use devauth::{DevAuth, DevAuthConfig, DevAuthConfigError};
-pub use handshake::{
-    HandshakeDecision, decide_handshake, decide_handshake_with_dev_browser, handshake_url,
-    handshake_url_with_dev_browser, strip_clerk_query_params,
-};
 pub(crate) use jwks::JwksCache;
 pub use key::{
     ClerkKeyEnv, PublishableKey, PublishableKeyError, derive_sign_in_url, parse_secret_key_env,
 };
-pub use verify::VerifyOutcome;
 
-use ocp_console_usecases::{ConsoleIdentity, SessionVerdict};
+use ocp_console_usecases::{
+    BrowserRequest, CompletedSignIn, ConsoleError, ConsoleIdentity, RejectedSession, SessionToken,
+    SessionVerdict, SignInStep,
+};
 
 /// Clock leeway in seconds accepted on `nbf` and `exp`.
 ///
@@ -175,22 +174,22 @@ impl ClerkClient {
     }
 
     /// Verifies one session token with expiry classification.
-    ///
-    /// Richer than the port verdict: the handshake decision in the web
-    /// adapter needs expiry distinguished from absence and invalidity.
-    pub async fn verify_detailed(
+    pub(crate) async fn verify_detailed(
         &self,
-        token: &ocp_console_usecases::SessionToken,
-    ) -> Result<verify::VerifyOutcome, ocp_console_usecases::ConsoleError> {
+        token: &SessionToken,
+    ) -> Result<verify::VerifyOutcome, ConsoleError> {
         verify::verify_token(&self.jwks, token.expose(), &self.config).await
+    }
+
+    /// Verifies a Clerk handshake token and returns sanitized `Set-Cookie`
+    /// directives.
+    pub(crate) async fn resolve_handshake(&self, token: &str) -> Result<Vec<String>, ConsoleError> {
+        verify::verify_handshake_token(&self.jwks, token).await
     }
 }
 
 impl ocp_console_usecases::SessionVerifier for ClerkClient {
-    async fn verify(
-        &self,
-        token: &ocp_console_usecases::SessionToken,
-    ) -> Result<SessionVerdict, ocp_console_usecases::ConsoleError> {
+    async fn verify(&self, token: &SessionToken) -> Result<SessionVerdict, ConsoleError> {
         match self.verify_detailed(token).await? {
             verify::VerifyOutcome::Valid(identity) => Ok(SessionVerdict::Valid(identity)),
             verify::VerifyOutcome::Expired => Ok(SessionVerdict::Expired),
@@ -198,11 +197,33 @@ impl ocp_console_usecases::SessionVerifier for ClerkClient {
         }
     }
 
-    async fn resolve_handshake(
+    fn session_token(&self, request: &BrowserRequest) -> Option<SessionToken> {
+        browser::session_token(request)
+    }
+
+    async fn complete_sign_in(
         &self,
-        token: &str,
-    ) -> Result<Vec<String>, ocp_console_usecases::ConsoleError> {
-        verify::verify_handshake_token(&self.jwks, token).await
+        request: &BrowserRequest,
+    ) -> Option<Result<CompletedSignIn, ConsoleError>> {
+        let callback = browser::handshake_callback(request)?;
+        let directives = self.resolve_handshake(callback.token).await;
+        Some(
+            directives.map(|directives| {
+                browser::complete_handshake(&callback, request.url(), directives)
+            }),
+        )
+    }
+
+    fn next_sign_in_step(
+        &self,
+        request: &BrowserRequest,
+        rejected: Option<RejectedSession>,
+    ) -> SignInStep {
+        browser::next_sign_in_step(request, rejected, self.config.frontend_api())
+    }
+
+    fn session_cookie_names(&self) -> &'static [&'static str] {
+        browser::COOKIES
     }
 }
 

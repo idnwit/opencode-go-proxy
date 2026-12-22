@@ -5,16 +5,7 @@
 //! `307` to `<fapi>/v1/client/handshake` with the current URL as
 //! `redirect_url`; the handshake sets a fresh cookie and redirects back.
 
-use crate::verify::VerifyOutcome;
-
-/// The middleware decision for one unauthenticated request.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum HandshakeDecision {
-    /// Redirect to the Clerk handshake endpoint with this URL.
-    Redirect(String),
-    /// No session of any kind: send the user to sign-in instead.
-    SignIn,
-}
+use ocp_console_usecases::{RejectedSession, SignInStep};
 
 /// Percent-encodes one query component, escaping characters outside the
 /// unreserved set (`A-Z`, `a-z`, `0-9`, `-`, `_`, `.`, `~`).
@@ -32,7 +23,7 @@ pub(crate) fn encode_query_component(input: &str) -> String {
 }
 
 /// Strips transient Clerk handshake query parameters from a return URL.
-pub fn strip_clerk_query_params(url: &str) -> String {
+pub(crate) fn strip_clerk_query_params(url: &str) -> String {
     let Some((base, query)) = url.split_once('?') else {
         return url.to_owned();
     };
@@ -57,17 +48,12 @@ pub fn strip_clerk_query_params(url: &str) -> String {
     }
 }
 
-/// Builds the Clerk handshake URL for one return destination.
+/// Builds the Clerk handshake URL for one return destination, with optional
+/// development-browser token and handshake reason.
 ///
 /// The `redirect_url` is percent-encoded minimally: query characters that
 /// would break embedding are escaped, everything else passes through.
-pub fn handshake_url(frontend_api: &str, redirect_url: &str) -> String {
-    handshake_url_with_dev_browser(frontend_api, redirect_url, None, "session-token-missing")
-}
-
-/// Builds the Clerk handshake URL with optional development-browser token and
-/// handshake reason parameter.
-pub fn handshake_url_with_dev_browser(
+pub(crate) fn handshake_url_with_dev_browser(
     frontend_api: &str,
     redirect_url: &str,
     dev_browser: Option<&str>,
@@ -87,32 +73,21 @@ pub fn handshake_url_with_dev_browser(
     url
 }
 
-/// Decides whether a request without a valid session goes to the handshake.
-///
-/// The handshake only helps when Clerk client cookies exist — a fresh
-/// visitor with no Clerk state must sign in instead. `has_clerk_cookies`
-/// reports whether the request carried any `__clerk`/`__session`-adjacent
-/// cookie state at all.
-pub fn decide_handshake(
-    outcome: Option<&VerifyOutcome>,
-    has_clerk_cookies: bool,
-    frontend_api: &str,
-    current_url: &str,
-) -> HandshakeDecision {
-    decide_handshake_with_dev_browser(outcome, has_clerk_cookies, None, frontend_api, current_url)
-}
-
 /// Decides whether an unauthenticated request goes to the Clerk handshake,
 /// forwarding the development-browser token when present.
-pub fn decide_handshake_with_dev_browser(
-    outcome: Option<&VerifyOutcome>,
+///
+/// The handshake only helps when Clerk client cookies exist: a fresh visitor
+/// with no Clerk state must sign in instead. `has_clerk_cookies` reports
+/// whether the request carried any `__clerk`/`__session`-adjacent state.
+pub(crate) fn decide_handshake_with_dev_browser(
+    rejected: Option<RejectedSession>,
     has_clerk_cookies: bool,
     dev_browser: Option<&str>,
     frontend_api: &str,
     current_url: &str,
-) -> HandshakeDecision {
-    let expired = matches!(outcome, Some(VerifyOutcome::Expired));
-    let absent = outcome.is_none();
+) -> SignInStep {
+    let expired = rejected == Some(RejectedSession::Expired);
+    let absent = rejected.is_none();
     let has_dev_browser = dev_browser.is_some_and(|value| !value.is_empty());
     if (expired || absent) && (has_clerk_cookies || has_dev_browser) {
         let reason = if expired {
@@ -122,20 +97,39 @@ pub fn decide_handshake_with_dev_browser(
         } else {
             "session-token-missing"
         };
-        HandshakeDecision::Redirect(handshake_url_with_dev_browser(
+        SignInStep::Redirect(handshake_url_with_dev_browser(
             frontend_api,
             current_url,
             dev_browser,
             reason,
         ))
     } else {
-        HandshakeDecision::SignIn
+        SignInStep::SignIn
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn handshake_url(frontend_api: &str, redirect_url: &str) -> String {
+        handshake_url_with_dev_browser(frontend_api, redirect_url, None, "session-token-missing")
+    }
+
+    fn decide_handshake(
+        rejected: Option<RejectedSession>,
+        has_clerk_cookies: bool,
+        frontend_api: &str,
+        current_url: &str,
+    ) -> SignInStep {
+        decide_handshake_with_dev_browser(
+            rejected,
+            has_clerk_cookies,
+            None,
+            frontend_api,
+            current_url,
+        )
+    }
 
     #[test]
     fn handshake_url_encodes_redirect_target() {
@@ -192,17 +186,17 @@ mod tests {
         for (expired_flag, cookies, expect_redirect, case) in cases {
             let _ = expired_flag;
             let decision = decide_handshake(None, cookies, fapi, current);
-            let redirected = matches!(decision, HandshakeDecision::Redirect(_));
+            let redirected = matches!(decision, SignInStep::Redirect(_));
             assert_eq!(redirected, expect_redirect, "case={case}");
         }
         assert_eq!(
             decide_handshake(None, false, fapi, current),
-            HandshakeDecision::SignIn,
+            SignInStep::SignIn,
             "case=no cookies means sign-in"
         );
         assert!(matches!(
             decide_handshake_with_dev_browser(None, false, Some("db_jwt"), fapi, current),
-            HandshakeDecision::Redirect(url) if url.contains("__clerk_db_jwt=db_jwt")
+            SignInStep::Redirect(url) if url.contains("__clerk_db_jwt=db_jwt")
         ));
     }
 }

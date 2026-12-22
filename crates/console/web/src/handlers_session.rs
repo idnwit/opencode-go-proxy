@@ -17,13 +17,6 @@ pub(crate) async fn sign_in_page<B: ConsoleOperations>(
     ))
 }
 
-/// Clerk cookie names the console clears on sign-out.
-///
-/// `docs/specs/console/01-identity.md` sign-out rule 1 names `__session`;
-/// the client-state cookies are cleared alongside it so a later handshake
-/// cannot resurrect stale Clerk state.
-const CLERK_COOKIES: [&str; 3] = ["__session", "__client_uat", "__clerk_db_jwt"];
-
 pub(crate) async fn logout<B: ConsoleOperations>(
     State(state): State<Shared<B>>,
     headers: HeaderMap,
@@ -44,7 +37,7 @@ pub(crate) async fn logout<B: ConsoleOperations>(
         }
     }
     let mut response = redirect_or_hx(&headers, "/sign-in");
-    for name in CLERK_COOKIES {
+    for name in state.ops.session_cookie_names() {
         let value = format!("{name}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
         if let Ok(value) = axum::http::HeaderValue::from_str(&value) {
             response

@@ -56,7 +56,6 @@ use ocp_upstream_contract::UpstreamClient;
 pub struct WebConfig {
     bind: String,
     public_base_url: String,
-    clerk_frontend_api: String,
     sign_in_url: String,
     dev_auth: bool,
     edge_public_url: Option<String>,
@@ -74,16 +73,14 @@ impl WebConfig {
         Ok(Self {
             bind,
             public_base_url: public_base_url.trim_end_matches('/').to_owned(),
-            clerk_frontend_api: String::new(),
             sign_in_url: "/sign-in".to_owned(),
             dev_auth: false,
             edge_public_url: None,
         })
     }
 
-    /// Sets Clerk endpoints used by the handshake flow.
-    pub fn with_clerk(mut self, frontend_api: &str, sign_in_url: &str) -> Self {
-        self.clerk_frontend_api = frontend_api.trim_end_matches('/').to_owned();
+    /// Sets the provider-hosted page the sign-in page links to.
+    pub fn with_sign_in_url(mut self, sign_in_url: &str) -> Self {
         self.sign_in_url = sign_in_url.to_owned();
         self
     }
@@ -96,9 +93,8 @@ impl WebConfig {
         self
     }
 
-    /// Marks the console as dev-mode: requests without a session cookie are
-    /// still passed to the identity adapter, which in dev mode verifies every
-    /// request as the configured dev member
+    /// Marks the console as dev-mode for the sign-in page; the dev identity
+    /// adapter itself accepts every request
     /// (`docs/specs/console/01-identity.md` dev-mode rule 1).
     pub fn with_dev_auth(mut self) -> Self {
         self.dev_auth = true;
@@ -118,11 +114,7 @@ impl WebConfig {
     pub fn public_base_url(&self) -> &str {
         &self.public_base_url
     }
-    /// Returns the Clerk frontend API used in handshake redirects.
-    pub fn clerk_frontend_api(&self) -> &str {
-        &self.clerk_frontend_api
-    }
-    /// Returns the Clerk-hosted sign-in URL.
+    /// Returns the provider-hosted sign-in URL.
     pub fn sign_in_url(&self) -> &str {
         &self.sign_in_url
     }

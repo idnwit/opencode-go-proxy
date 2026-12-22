@@ -3,8 +3,7 @@
 use axum::body::Body;
 use axum::http::Request;
 use ocp_console_usecases::{
-    ClockSource, ConsoleError, ConsoleIdentity, IdentityDirectory, IdentityProfile, LiveRequest,
-    LiveRequestLog, PoolRuntime, RandomnessSource, SessionToken, SessionVerdict, SessionVerifier,
+    ClockSource, LiveRequest, LiveRequestLog, PoolRuntime, RandomnessSource,
 };
 use ocp_kernel_accounts::{Member, Role, UserId};
 use ocp_kernel_keypool::{
@@ -17,6 +16,9 @@ use ocp_upstream_contract::{
 };
 
 use crate::{ConsoleWeb, WebConfig, console_router};
+
+mod identity;
+pub(crate) use identity::{ProgrammableVerifier, VerdictKind};
 
 /// Fixed test time: 2024-02-15T12:00:00Z.
 pub(crate) const NOW: u64 = 1_708_099_200;
@@ -46,63 +48,6 @@ impl UpstreamClient for NoopUpstream {
     }
     async fn usage(&self, _c: &UpstreamCredential) -> Result<UpstreamUsage, UpstreamError> {
         Ok(UpstreamUsage::new(None, None, None))
-    }
-}
-
-/// A verifier whose verdict is programmed per test.
-pub(crate) struct ProgrammableVerifier {
-    kind: VerdictKind,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum VerdictKind {
-    Member,
-    Admin,
-    Expired,
-    Invalid,
-}
-
-impl ProgrammableVerifier {
-    pub(crate) fn new(kind: VerdictKind) -> Self {
-        Self { kind }
-    }
-}
-
-impl SessionVerifier for ProgrammableVerifier {
-    async fn verify(&self, _token: &SessionToken) -> Result<SessionVerdict, ConsoleError> {
-        Ok(match self.kind {
-            VerdictKind::Member => SessionVerdict::Valid(
-                ConsoleIdentity::new(UserId::new("user-1"), Role::Member, "sess-1".to_owned())
-                    .with_email(Some("an@example.com".to_owned())),
-            ),
-            VerdictKind::Admin => SessionVerdict::Valid(
-                ConsoleIdentity::new(UserId::new("admin-1"), Role::Admin, "sess-2".to_owned())
-                    .with_email(Some("admin@example.com".to_owned())),
-            ),
-            VerdictKind::Expired => SessionVerdict::Expired,
-            VerdictKind::Invalid => SessionVerdict::Invalid,
-        })
-    }
-
-    async fn resolve_handshake(&self, token: &str) -> Result<Vec<String>, ConsoleError> {
-        if token == "valid" {
-            Ok(vec!["__session=abc; Path=/".to_owned()])
-        } else {
-            Err(ConsoleError::Unauthenticated)
-        }
-    }
-}
-
-impl IdentityDirectory for ProgrammableVerifier {
-    async fn profile(&self, subject: &str) -> Result<IdentityProfile, ConsoleError> {
-        Ok(IdentityProfile::new(
-            subject.to_owned(),
-            "an@example.com".to_owned(),
-            "An Nguyen".to_owned(),
-        ))
-    }
-    async fn revoke_session(&self, _session_id: &str) -> Result<(), ConsoleError> {
-        Ok(())
     }
 }
 
@@ -240,16 +185,13 @@ async fn harness_mode_storage_with_runtime(
     let config = || {
         let base = WebConfig::new("127.0.0.1:0".to_owned(), "http://localhost:3000".to_owned())
             .expect("valid config")
-            .with_clerk(
-                "https://clerk.example.com",
-                "https://accounts.example.com/sign-in",
-            );
+            .with_sign_in_url("https://accounts.example.com/sign-in");
         if dev_auth { base.with_dev_auth() } else { base }
     };
     let mut web = ConsoleWeb::new(
         storage,
         NoopUpstream,
-        ProgrammableVerifier::new(kind),
+        ProgrammableVerifier::new(kind).with_dev_auth(dev_auth),
         config(),
         randomness,
         clock,
@@ -279,7 +221,7 @@ pub(crate) fn get(path: &str) -> Request<Body> {
 pub(crate) fn authed(path: &str) -> Request<Body> {
     Request::builder()
         .uri(path)
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .body(Body::empty())
         .expect("request")
 }
@@ -289,7 +231,7 @@ pub(crate) fn authed_post(path: &str, form: &str) -> Request<Body> {
     Request::builder()
         .method("POST")
         .uri(path)
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .header("content-type", "application/x-www-form-urlencoded")
         .body(Body::from(form.to_owned()))
         .expect("request")

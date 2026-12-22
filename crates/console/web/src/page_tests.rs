@@ -23,7 +23,7 @@ fn htmx_post(path: &str, form: &str) -> Request<axum::body::Body> {
     Request::builder()
         .method("POST")
         .uri(path)
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .header("hx-request", "true")
         .header("content-type", "application/x-www-form-urlencoded")
         .body(axum::body::Body::from(form.to_owned()))
@@ -33,7 +33,7 @@ fn htmx_post(path: &str, form: &str) -> Request<axum::body::Body> {
 fn htmx_get(path: &str) -> Request<axum::body::Body> {
     Request::builder()
         .uri(path)
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .header("hx-request", "true")
         .body(axum::body::Body::empty())
         .expect("request")
@@ -43,7 +43,7 @@ fn htmx_delete(path: &str) -> Request<axum::body::Body> {
     Request::builder()
         .method("DELETE")
         .uri(path)
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .header("hx-request", "true")
         .body(axum::body::Body::empty())
         .expect("request")
@@ -221,7 +221,7 @@ async fn token_revocation_roundtrip() {
     let revoke = Request::builder()
         .method("DELETE")
         .uri(format!("/tokens/{id}"))
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .body(axum::body::Body::empty())
         .expect("request");
     let response = router.clone().oneshot(revoke).await.expect("response");
@@ -461,7 +461,7 @@ async fn admin_token_revocation_roundtrip() {
     let revoke = Request::builder()
         .method("DELETE")
         .uri(format!("/admin/members/admin-1/tokens/{token_id}"))
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .body(axum::body::Body::empty())
         .expect("request");
     let response = router.clone().oneshot(revoke).await.expect("response");
@@ -476,7 +476,7 @@ async fn member_cannot_reach_admin_token_revocation() {
     let request = Request::builder()
         .method("DELETE")
         .uri("/admin/members/user-1/tokens/ocpkey_fake")
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .body(axum::body::Body::empty())
         .expect("request");
     let response = router.oneshot(request).await.expect("response");
@@ -770,7 +770,7 @@ async fn admin_quota_edit_renders_bare_main_fragment() {
     let quota_edit = Request::builder()
         .method("POST")
         .uri("/admin/members/user-2/quota")
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .header("content-type", "application/x-www-form-urlencoded")
         .header("hx-request", "true")
         .body(axum::body::Body::from("cost_total_dollars=50"))
@@ -802,7 +802,7 @@ async fn admin_token_revoke_renders_escaped_fragment() {
     let revoke = Request::builder()
         .method("DELETE")
         .uri(format!("/admin/members/admin-1/tokens/{token_id}"))
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .header("hx-request", "true")
         .body(axum::body::Body::empty())
         .expect("request");
@@ -863,7 +863,7 @@ async fn rendered_pages_and_fragments_carry_no_hydration_markers() {
     assert_no_hydration_artifacts(&body_string(forbidden).await, "forbidden");
     let fragment = Request::builder()
         .uri("/")
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .header("hx-request", "true")
         .body(axum::body::Body::empty())
         .expect("request");

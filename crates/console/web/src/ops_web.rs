@@ -6,9 +6,9 @@
 
 use ocp_console_usecases::{
     AdminFleetView, AdminMemberRow, AdminMemberView, AdminPoolView, AdminTeamRow, AdminTeamView,
-    ConsoleError, ConsoleIdentity, DashboardView, HistoryPage, IdentityDirectory, Period,
-    RequestFilters, RequestRow, SessionToken, SessionVerdict, SessionVerifier, TokenCreation,
-    TokenRow, TokenUsageView,
+    BrowserRequest, CompletedSignIn, ConsoleError, ConsoleIdentity, DashboardView, HistoryPage,
+    IdentityDirectory, Period, RejectedSession, RequestFilters, RequestRow, SessionToken,
+    SessionVerdict, SessionVerifier, SignInStep, TokenCreation, TokenRow, TokenUsageView,
 };
 use ocp_kernel_accounts::{DownstreamKeyId, TeamId, TokenName, UserId};
 use ocp_kernel_keypool::KeyId;
@@ -39,8 +39,27 @@ where
         SessionVerifier::verify(self.identity(), &token).await
     }
 
-    async fn resolve_handshake(&self, token: String) -> Result<Vec<String>, ConsoleError> {
-        SessionVerifier::resolve_handshake(self.identity(), &token).await
+    fn session_token(&self, request: &BrowserRequest) -> Option<SessionToken> {
+        self.identity().session_token(request)
+    }
+
+    async fn complete_sign_in(
+        &self,
+        request: &BrowserRequest,
+    ) -> Option<Result<CompletedSignIn, ConsoleError>> {
+        self.identity().complete_sign_in(request).await
+    }
+
+    fn next_sign_in_step(
+        &self,
+        request: &BrowserRequest,
+        rejected: Option<RejectedSession>,
+    ) -> SignInStep {
+        self.identity().next_sign_in_step(request, rejected)
+    }
+
+    fn session_cookie_names(&self) -> &'static [&'static str] {
+        self.identity().session_cookie_names()
     }
 
     async fn provision(&self, identity: ConsoleIdentity) -> Result<ConsoleIdentity, ConsoleError> {

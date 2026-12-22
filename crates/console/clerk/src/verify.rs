@@ -30,7 +30,7 @@ pub struct Claims {
 }
 
 /// The detailed verification outcome for handshake decisions.
-pub enum VerifyOutcome {
+pub(crate) enum VerifyOutcome {
     /// Signature and claims verified; carries console identity.
     Valid(ConsoleIdentity),
     /// The token is signed correctly but outside its validity window.

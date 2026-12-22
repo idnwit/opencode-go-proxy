@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex};
 use axum::http::{Request, StatusCode};
 use ocp_console_usecases::{
     AdminAliasView, AdminAliasesView, AdminFleetView, AdminMemberRow, AdminMemberView,
-    AdminPoolView, AdminTeamRow, AdminTeamView, ConsoleError, ConsoleIdentity, DashboardView,
-    HistoryPage, NullPoolRuntime, Period, RequestFilters, RequestRow, SessionToken, SessionVerdict,
-    TokenCreation, TokenRow, TokenUsageView,
+    AdminPoolView, AdminTeamRow, AdminTeamView, BrowserRequest, CompletedSignIn, ConsoleError,
+    ConsoleIdentity, DashboardView, HistoryPage, NullPoolRuntime, Period, RejectedSession,
+    RequestFilters, RequestRow, SessionToken, SessionVerdict, SignInStep, TokenCreation, TokenRow,
+    TokenUsageView,
 };
 use ocp_kernel_accounts::{
     DownstreamKeyId, DownstreamToken, PlaintextToken, Role, TeamId, TokenName, TokenStatus, UserId,
@@ -68,6 +69,25 @@ impl ConsoleAliasOperations for FaultyOps {
 impl ConsoleOperations for FaultyOps {
     async fn verify(&self, token: SessionToken) -> Result<SessionVerdict, ConsoleError> {
         ConsoleOperations::verify(&self.inner, token).await
+    }
+    fn session_token(&self, request: &BrowserRequest) -> Option<SessionToken> {
+        ConsoleOperations::session_token(&self.inner, request)
+    }
+    async fn complete_sign_in(
+        &self,
+        request: &BrowserRequest,
+    ) -> Option<Result<CompletedSignIn, ConsoleError>> {
+        ConsoleOperations::complete_sign_in(&self.inner, request).await
+    }
+    fn next_sign_in_step(
+        &self,
+        request: &BrowserRequest,
+        rejected: Option<RejectedSession>,
+    ) -> SignInStep {
+        ConsoleOperations::next_sign_in_step(&self.inner, request, rejected)
+    }
+    fn session_cookie_names(&self) -> &'static [&'static str] {
+        ConsoleOperations::session_cookie_names(&self.inner)
     }
     async fn provision(&self, identity: ConsoleIdentity) -> Result<ConsoleIdentity, ConsoleError> {
         ConsoleOperations::provision(&self.inner, identity).await
@@ -240,7 +260,7 @@ fn delete(path: &str) -> Request<axum::body::Body> {
     Request::builder()
         .method("DELETE")
         .uri(path)
-        .header("cookie", "__session=fake-test-token")
+        .header("cookie", "session=fake-test-token")
         .header("hx-request", "true")
         .body(axum::body::Body::empty())
         .expect("request")

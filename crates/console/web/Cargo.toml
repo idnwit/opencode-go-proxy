@@ -6,7 +6,6 @@ edition.workspace = true
 
 [dependencies]
 ocp-console-usecases = { path = "../../../crates/console/usecases" }
-ocp-console-clerk = { path = "../../../crates/console/clerk" }
 ocp-kernel-accounts = { path = "../../../crates/kernel/accounts" }
 ocp-kernel-keypool = { path = "../../../crates/kernel/keypool" }
 ocp-kernel-metering = { path = "../../../crates/kernel/metering" }
