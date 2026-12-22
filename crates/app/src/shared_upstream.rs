@@ -56,12 +56,17 @@ impl SharedUpstream {
         );
     }
 
+    /// Resolves the client bound to one credential.
+    ///
+    /// A miss means pool sync swapped the key material mid-request. No
+    /// provider rejected the credential, so the miss must stay retryable:
+    /// `InvalidCredential` would disable a good key until an admin steps in.
     fn client_for(&self, credential: &UpstreamCredential) -> Result<ProviderClient, UpstreamError> {
         match &*self.clients.read() {
             Some(clients) => clients
                 .get(credential.expose())
                 .cloned()
-                .ok_or(UpstreamError::InvalidCredential),
+                .ok_or(UpstreamError::Unreachable),
             None => Ok(self.inner.clone()),
         }
     }
@@ -188,5 +193,39 @@ impl UpstreamClient for SharedUpstream {
             ProviderClient::DeepSeek(client) => client.free_models(credential).await,
             ProviderClient::LocalOpenAi(client) => client.free_models(credential).await,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use ocp_upstream_opencode_go::OpenCodeGoConfig;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn swapped_out_material_is_not_a_credential_rejection() {
+        let config = OpenCodeGoConfig::new("http://127.0.0.1:1".to_owned(), "test".to_owned())
+            .expect("config");
+        let upstream =
+            SharedUpstream::from_opencode_go(OpenCodeGoClient::new(config).expect("client"));
+        // Pool sync swapped the key material while a request still holds the
+        // old one: no upstream ever judged that credential.
+        upstream.replace_clients(HashMap::new());
+        let old = UpstreamCredential::new("oc_sk_swapped_out_material".to_owned());
+        let request = UpstreamRequest::new(
+            "/openai/v1/responses".to_owned(),
+            vec![],
+            vec![],
+            "session".to_owned(),
+            "agent".to_owned(),
+        )
+        .expect("request");
+        assert_eq!(
+            upstream.open_exchange(request, &old).await.err(),
+            Some(UpstreamError::Unreachable),
+            "case=retryable-not-invalid-credential"
+        );
     }
 }

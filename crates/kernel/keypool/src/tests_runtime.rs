@@ -98,3 +98,81 @@ fn statuses_cover_every_key_with_reason_and_cooldown() {
     assert_eq!(status.lifecycle(), KeyLifecycle::Active, "case=expired");
     assert_eq!(status.cooldown_until_unix(), None, "case=no stale until");
 }
+
+// ---- Late failures of in-flight requests ----
+
+fn fail(pool: &mut KeyPool, failure: FailureKind, now: u64) {
+    pool.failover(&session("late"), &KeyId::new("a"), failure, now)
+        .expect("another key stays eligible");
+}
+
+#[test]
+fn late_failure_never_shortens_a_cooldown() {
+    // (first failure, second failure, second instant, wanted expiry)
+    let cases = [
+        (FailureKind::RateLimited, FailureKind::ServerError, 10, 300),
+        (FailureKind::RateLimited, FailureKind::Network, 10, 300),
+        (FailureKind::ServerError, FailureKind::RateLimited, 10, 310),
+        (FailureKind::RateLimited, FailureKind::ServerError, 250, 310),
+        (FailureKind::RateLimited, FailureKind::ServerError, 400, 460),
+    ];
+    for (first, second, at, want) in cases {
+        let mut pool = pool3();
+        fail(&mut pool, first, 0);
+        fail(&mut pool, second, at);
+        let status = pool.status(&KeyId::new("a"), at).expect("status");
+        assert_eq!(
+            status.cooldown_until_unix(),
+            Some(want),
+            "case={first:?}->{second:?}@{at}"
+        );
+    }
+}
+
+#[test]
+fn late_failure_never_revives_or_relabels_a_disabled_key() {
+    let failures = [
+        FailureKind::RateLimited,
+        FailureKind::ServerError,
+        FailureKind::Network,
+        FailureKind::InvalidCredential,
+    ];
+    for reason in [DisableReason::Manual, DisableReason::InvalidCredential] {
+        for failure in failures {
+            let mut pool = pool3();
+            let key = KeyId::new("a");
+            match reason {
+                DisableReason::Manual => pool.set_enabled(&key, false).expect("disable"),
+                DisableReason::InvalidCredential => {
+                    fail(&mut pool, FailureKind::InvalidCredential, 0);
+                }
+            }
+            fail(&mut pool, failure, 10);
+            // Past every cooldown: a disable never expires with time.
+            let status = pool.status(&key, 10_000).expect("status");
+            assert_eq!(
+                status.lifecycle(),
+                KeyLifecycle::Disabled,
+                "case={reason:?}+{failure:?}"
+            );
+            assert_eq!(
+                status.disabled_reason(),
+                Some(reason),
+                "case={reason:?}+{failure:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_credential_still_disables_a_cooling_key() {
+    let mut pool = pool3();
+    fail(&mut pool, FailureKind::RateLimited, 0);
+    fail(&mut pool, FailureKind::InvalidCredential, 10);
+    let status = pool.status(&KeyId::new("a"), 10).expect("status");
+    assert_eq!(
+        status.disabled_reason(),
+        Some(DisableReason::InvalidCredential)
+    );
+    assert_eq!(status.invalid_credential_observed_at_unix(), Some(10));
+}

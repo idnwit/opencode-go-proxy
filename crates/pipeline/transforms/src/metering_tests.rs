@@ -17,6 +17,7 @@ use ocp_pipeline_core::{
 use serde_json::Value;
 
 use crate::EgressMetering;
+use crate::metering::MAX_REASSEMBLED_BODY_BYTES;
 use crate::usage::{CostFields, TokenFills, UsageExtension};
 
 fn downstream_context(protocol: ProtocolFamily) -> TransformContext {
@@ -504,4 +505,73 @@ fn no_extension_means_no_cost_fields() {
         None,
         "provider token blocks stay invisible without the extension"
     );
+}
+
+/// Model, input tokens, and output tokens of one observation.
+type ObservedBody = (Option<String>, Option<u64>, Option<u64>);
+
+/// Feeds body chunks, checking forwarding, and collects observations.
+fn feed_body(metering: &mut EgressMetering, chunks: &[&[u8]]) -> Vec<ObservedBody> {
+    let context = downstream_context(ProtocolFamily::OpenAiChatCompletions);
+    let mut observed = Vec::new();
+    for chunk in chunks {
+        let frame = Frame::BodyChunk(BodyChunk::from_bytes(chunk.to_vec()));
+        let (forwarded, emitted) = split_actions(metering.transform(frame, &context));
+        assert_eq!(forwarded, vec![chunk.to_vec()], "byte-identical");
+        observed.extend(emitted.iter().map(|usage| {
+            let model = usage.model().map(str::to_owned);
+            (model, usage.input_tokens(), usage.output_tokens())
+        }));
+    }
+    observed
+}
+
+#[test]
+fn body_observation_is_identical_at_every_split_point() {
+    // Nested objects, braces inside strings, escapes, and trailing whitespace
+    // all put `}` or non-`}` bytes at chunk ends that do not end the document.
+    let body: &[u8] = b" {\"object\":\"chat.completion\",\"model\":\"m\",\"choices\":[{\"text\":\"a}\\\"}\"}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":7}} \r\n\t";
+    let whole = feed_body(&mut EgressMetering::new(), &[body]);
+    assert_eq!(whole.len(), 1, "case=whole");
+    for first in 0..=body.len() {
+        for second in first..=body.len() {
+            let chunks = [&body[..first], &body[first..second], &body[second..]];
+            let split = feed_body(&mut EgressMetering::new(), &chunks);
+            assert_eq!(split, whole, "case={first},{second}");
+        }
+    }
+    let bytes: Vec<&[u8]> = body.chunks(1).collect();
+    assert_eq!(
+        feed_body(&mut EgressMetering::new(), &bytes),
+        whole,
+        "case=bytewise"
+    );
+}
+
+#[test]
+fn only_chunks_ending_in_a_closing_brace_are_worth_parsing() {
+    let mut metering = EgressMetering::new();
+    let chunks: [(&[u8], bool); 7] = [
+        (b"{\"a\":", false),
+        (b"{\"b\":1}", true),
+        (b",\"c\":2", false),
+        (b"  \n", false),
+        (b"", false),
+        (b",\"d\":[3]", false),
+        (b"} \r\n", true),
+    ];
+    for (chunk, want) in chunks {
+        assert_eq!(metering.accumulate(chunk), want, "case={chunk:?}");
+    }
+}
+
+#[test]
+fn full_reassembly_buffer_is_freed_and_never_parsed_again() {
+    let mut metering = EgressMetering::new();
+    let half = vec![b'}'; MAX_REASSEMBLED_BODY_BYTES / 2 + 1];
+    assert!(metering.accumulate(&half), "case=buffering");
+    for chunk in [&half[..], b"}"] {
+        assert!(!metering.accumulate(chunk), "case=no-parse-once-full");
+        assert_eq!(metering.body_buffer.capacity(), 0, "case=freed");
+    }
 }

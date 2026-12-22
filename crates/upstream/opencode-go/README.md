@@ -14,7 +14,7 @@ body bytes untouched, classifies errors for key-pool failover, and reads the
 ## Tested behaviors
 
 Configuration and time:
-- HTTPS base URLs validate; cleartext HTTP is accepted only for exact loopback IP literals — hostnames, including `localhost`, never qualify.
+- Base URLs validate structurally: `http` and `https` are both accepted, because transport protection is the deployer's responsibility (`docs/specs/core/06-account-service.md`).
 - Base URLs carrying userinfo, query, or fragment components reject.
 - Trailing slashes normalize out of configured base URLs; empty user agents reject.
 - RFC3339 `...Z` meter timestamps convert exactly and reject malformed dates, offsets, invalid leap days, pre-epoch years, and non-ASCII input without panicking.
@@ -36,3 +36,5 @@ Catalog and usage:
 - Successful catalog and usage bodies are byte-bounded; oversized payloads reject as malformed.
 - Usage fixtures parse rolling/weekly/monthly status, percent, and reset times; malformed meters reject.
 - Usage endpoint error statuses classify, while ordinary pass-through statuses are not errors.
+- The usage extension fills token gaps from `usage.opencode.tokens`, sums cache writes, and records `list_cost` when subscription billing reports zero cost.
+- Requests always ask for `identity` encoding, so metering reads plain bytes.

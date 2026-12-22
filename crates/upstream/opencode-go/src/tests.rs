@@ -40,6 +40,33 @@ async fn passes_spec_headers_upstream() {
 }
 
 #[tokio::test]
+async fn requests_identity_encoding_instead_of_the_client_preference() {
+    let server =
+        MockServer::spawn(vec![mock::simple_response(200, "application/json", "{}")]).await;
+    let request = UpstreamRequest::new(
+        "/openai/v1/responses".to_string(),
+        vec![ocp_upstream_contract::UpstreamHeader::new(
+            "Accept-Encoding".to_string(),
+            "gzip, br".to_string(),
+        )],
+        b"{}".to_vec(),
+        "sess-1".to_string(),
+        "agent/2.0".to_string(),
+    )
+    .expect("valid request");
+    client_for(&server)
+        .open_exchange(request, &credential())
+        .await
+        .expect("exchange opens");
+    let head = server.requests()[0].to_lowercase();
+    let sent: Vec<_> = head
+        .lines()
+        .filter(|line| line.starts_with("accept-encoding:"))
+        .collect();
+    assert_eq!(sent, ["accept-encoding: identity"], "case=identity-only");
+}
+
+#[tokio::test]
 async fn streams_chunks_incrementally() {
     let gate = Arc::new(Notify::new());
     let server = MockServer::spawn(vec![vec![

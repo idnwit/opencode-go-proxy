@@ -8,7 +8,7 @@
 //!
 //! Key-pool ownership: `KeyPool` is a pure state machine needing `&mut`, while
 //! `open` is shared `&self`. It is guarded by one scope-local
-//! `std::sync::Mutex` per `.rules/architecture.md` §Ownership: every guard
+//! `parking_lot::Mutex` per `.rules/architecture.md` §Ownership: every guard
 //! acquires and releases inside a single synchronous function, never across
 //! an await point or I/O.
 
@@ -342,17 +342,28 @@ where
         })
     }
 
+    /// Records one key failure at the instant it is observed and moves the
+    /// session to the next eligible key.
+    ///
+    /// Pool sync may remove the failed key mid-flight. No health is left to
+    /// record then, so the session selects afresh, exactly as
+    /// `docs/specs/core/06-account-service.md` pool-sync rule 4 asks.
     pub(crate) fn failover(
         &self,
         session: &SessionId,
         selection: &KeySelection,
         kind: FailureKind,
         policy: MeterPolicy,
-        now: u64,
     ) -> Option<KeySelection> {
-        let failed = selection.key_id().clone();
-        match self.with_pool(|pool| pool.failover_with_policy(session, &failed, kind, policy, now))
-        {
+        let now = (self.clock)() / 1000;
+        let failed = selection.key_id();
+        let next = self.with_pool(|pool| {
+            match pool.failover_with_policy(session, failed, kind, policy, now) {
+                Err(KeyPoolError::UnknownKey) => pool.select_with_policy(session, policy, now),
+                outcome => outcome,
+            }
+        });
+        match next {
             Ok(next) => Some(next),
             Err(error) => {
                 tracing::info!(code = error.code(), "failover exhausted the key pool");

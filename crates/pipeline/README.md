@@ -7,3 +7,4 @@ Pure frame-processing subsystem. It turns transport units into forwarding, rewri
 | `core` | frame, action, transform, and usage-observation contracts |
 | `frames` | sans-I/O frame reader state machines |
 | `transforms` | ingress rewrite and egress metering transforms |
+| `translate` | protocol translation onto Chat Completions |

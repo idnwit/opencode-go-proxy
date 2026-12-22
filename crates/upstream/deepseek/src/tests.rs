@@ -296,3 +296,63 @@ fn responses_cost_subtracts_cached_input_and_missing_counts_stay_unknown() {
         "missing output count must not become zero cost"
     );
 }
+
+#[tokio::test]
+async fn requests_identity_encoding_instead_of_the_client_preference() {
+    use ocp_upstream_contract::{
+        UpstreamClient, UpstreamCredential, UpstreamHeader, UpstreamRequest,
+    };
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("addr"));
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut reader = BufReader::new(stream);
+        let mut encodings = Vec::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).await.expect("head line");
+            if line.trim().is_empty() {
+                break;
+            }
+            let line = line.trim().to_lowercase();
+            if let Some(value) = line.strip_prefix("accept-encoding:") {
+                encodings.push(value.trim().to_owned());
+            }
+        }
+        reader
+            .get_mut()
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")
+            .await
+            .expect("respond");
+        encodings
+    });
+    let client = crate::DeepSeekClient::new(
+        crate::DeepSeekConfig::new(url, "ocp-test/1.0".to_owned()).expect("config"),
+        crate::PriceList::published(),
+    )
+    .expect("client");
+    let request = UpstreamRequest::new(
+        "/openai/v1/chat/completions".to_owned(),
+        vec![UpstreamHeader::new(
+            "Accept-Encoding".to_owned(),
+            "gzip, br".to_owned(),
+        )],
+        Vec::new(),
+        "session".to_owned(),
+        "agent".to_owned(),
+    )
+    .expect("request");
+    client
+        .open_exchange(request, &UpstreamCredential::new("sk-fake".to_owned()))
+        .await
+        .expect("exchange opens");
+    assert_eq!(
+        server.await.expect("server"),
+        ["identity"],
+        "case=identity-only"
+    );
+}

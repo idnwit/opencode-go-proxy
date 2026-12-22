@@ -65,3 +65,4 @@ impl InferenceHandler for AcceptAll {
 - the catalog default validates access before returning an empty list
 - RFC 7230 §6.1 static hop-by-hop names and `Connection`-nominated headers
   strip; end-to-end headers do not
+- the legacy `Proxy-Connection` header strips as hop-by-hop

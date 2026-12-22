@@ -176,7 +176,7 @@ pub async fn build_console(config: &ConsoleBinConfig) -> Result<ConsoleServices,
     })
 }
 
-/// Runs the console binary until ctrl-c.
+/// Runs the console binary until ctrl-c or SIGTERM.
 pub async fn run_console(config: ConsoleBinConfig) -> Result<(), AppError> {
     let services = build_console(&config).await?;
     drop(config);

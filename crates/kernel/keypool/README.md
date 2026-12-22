@@ -33,3 +33,4 @@ Runtime addition and operator detail:
 - Statuses expose the disable reason (manual versus invalid credential) and the live cooldown expiry instant.
 - `clear_invalid_credential` is idempotent and scoped: it clears only invalid-credential latches while manual disablement and cooldown state remain intact.
 - `has_eligible` mirrors selection's search space without binding a session: empty pools, disabled and cooling keys, rate-limited meters, free-model fallback, and cooldown expiry agree with `select_with_policy`.
+- Late failures never shorten a cooldown and never revive or relabel a disabled key.

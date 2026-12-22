@@ -250,8 +250,16 @@ fn anthropic_message(message: &Value) -> Result<Vec<Value>, TranslateError> {
             // Redacted thinking, citations, and server-side blocks have no
             // truthful chat representation and are ignorable for forward
             // translation (`09-protocol-translation.md` semantic gaps).
-            "redacted_thinking" | "citation" => {}
-            _ => {}
+            "thinking" | "redacted_thinking" | "citation" => {}
+            "server_tool_use" | "mcp_tool_use" => {}
+            // Results of server-side tools, such as `web_search_tool_result`.
+            result if result.ends_with("_tool_result") => {}
+            // Typeless blocks stay ignorable, as in the Responses direction.
+            "" => {}
+            // Audio, documents, and unknown content carry meaning the chat
+            // target cannot represent; dropping them would answer a different
+            // request (spec 09 target rules 2 and 3).
+            _ => return Err(TranslateError::UnsupportedCapability),
         }
     }
     flush(&mut out, role, &mut parts, &mut tool_calls, &mut reasoning);
@@ -276,10 +284,13 @@ fn anthropic_image(block: &Value) -> Result<Value, TranslateError> {
             json!({"type":"image_url","image_url":{"url":format!("data:{media};base64,{data}")}}),
         );
     }
-    if let Some(url) = source.get("url").and_then(Value::as_str) {
-        return Ok(json!({"type":"image_url","image_url":{"url":url}}));
+    // The target accepts inline data URLs only (spec 09 target rule 2).
+    match source.get("url").and_then(Value::as_str) {
+        Some(url) if url.starts_with("data:") => {
+            Ok(json!({"type":"image_url","image_url":{"url":url}}))
+        }
+        _ => Err(TranslateError::UnsupportedCapability),
     }
-    Err(TranslateError::UnsupportedCapability)
 }
 
 fn tool_result_text(content: Option<&Value>) -> String {

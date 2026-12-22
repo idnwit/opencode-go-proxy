@@ -20,6 +20,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ocp_edge_forward::{
     ClockFn, Forwarder, IdGenFn, ProviderRouter, SharedAliases, SharedKeyMaterial,
@@ -47,6 +48,7 @@ use crate::shared_upstream::{
     PROVIDER_DEEPSEEK, PROVIDER_LOCAL_OPENAI, PROVIDER_OPENCODE_GO, SharedUpstream,
 };
 use crate::system::{hex, now_unix_millis, secure_random_bytes};
+use crate::usage_rollup::UsageRollupLoop;
 use crate::{AppError, ProductionForwarder};
 
 /// Static configuration of the proxy binary.
@@ -187,6 +189,7 @@ fn parse_interval(raw: Option<&String>, default: u64) -> Result<u64, AppError> {
 pub struct ProxyServices {
     edge: HttpServer,
     bind: String,
+    usage_rollup: UsageRollupLoop,
 }
 
 impl ProxyServices {
@@ -198,6 +201,11 @@ impl ProxyServices {
     /// Returns the configured bind address.
     pub(crate) fn bind(&self) -> &str {
         &self.bind
+    }
+
+    /// Delivers the usage metered so far; call after serving ended.
+    async fn shutdown(self) {
+        self.usage_rollup.shutdown().await;
     }
 }
 
@@ -223,10 +231,9 @@ pub async fn build_proxy(config: &ProxyBinConfig) -> Result<ProxyServices, AppEr
         router = router.with_provider(provider, Arc::clone(forwarder));
     }
     let (first_sync_tx, first_sync_rx) = tokio::sync::watch::channel(false);
-    ocp_internal_client::spawn_usage_rollup_loop(
-        Arc::new(client.clone()),
-        rollup_accumulator,
-        config.usage_rollup_interval_secs,
+    let usage_rollup = UsageRollupLoop::spawn(
+        ocp_internal_client::UsageRollupFlusher::new(client.clone(), rollup_accumulator),
+        Duration::from_secs(config.usage_rollup_interval_secs),
     );
     spawn_pool_sync_loop(
         forwarders.clone(),
@@ -259,6 +266,7 @@ pub async fn build_proxy(config: &ProxyBinConfig) -> Result<ProxyServices, AppEr
     Ok(ProxyServices {
         edge,
         bind: config.edge_bind.clone(),
+        usage_rollup,
     })
 }
 
@@ -424,14 +432,16 @@ fn wire_forwarder(
     )
 }
 
-/// Runs the proxy binary until ctrl-c.
+/// Runs the proxy binary until ctrl-c or SIGTERM, then flushes usage.
 pub async fn run_proxy(config: ProxyBinConfig) -> Result<(), AppError> {
     let services = build_proxy(&config).await?;
     drop(config);
-    crate::serve::serve_single(
+    let served = crate::serve::serve_single(
         services.edge().router(),
         services.bind().to_owned(),
         "proxy",
     )
-    .await
+    .await;
+    services.shutdown().await;
+    served
 }
