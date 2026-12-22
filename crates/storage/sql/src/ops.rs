@@ -9,8 +9,8 @@ use ocp_metrics_engine::IngestPoint;
 use ocp_storage_contract::{OpsCheckpoint, OpsCheckpointStore, StorageError};
 
 use crate::{
-    SqlStorage, error::map_error, models::OpsCheckpointRow, storage::begin_tx,
-    timeseries::ingest_batch_tx,
+    SqlStorage, error::map_error, models::OpsCheckpointRow, row_lock::MAX_WRITE_ATTEMPTS,
+    storage::begin_tx, timeseries::ingest_batch_tx,
 };
 
 impl OpsCheckpointStore for SqlStorage {
@@ -28,6 +28,28 @@ impl OpsCheckpointStore for SqlStorage {
     }
 
     async fn ingest_ops_batch(
+        &self,
+        batch_id: &str,
+        now_unix_s: u64,
+        points: &[IngestPoint],
+        checkpoints: &[OpsCheckpoint],
+    ) -> Result<bool, StorageError> {
+        for _ in 1..MAX_WRITE_ATTEMPTS {
+            match self
+                .try_ingest_ops_batch(batch_id, now_unix_s, points, checkpoints)
+                .await
+            {
+                Err(StorageError::Conflict) => {}
+                done => return done,
+            }
+        }
+        self.try_ingest_ops_batch(batch_id, now_unix_s, points, checkpoints)
+            .await
+    }
+}
+
+impl SqlStorage {
+    async fn try_ingest_ops_batch(
         &self,
         batch_id: &str,
         now_unix_s: u64,

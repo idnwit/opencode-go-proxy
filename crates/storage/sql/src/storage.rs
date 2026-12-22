@@ -1,6 +1,6 @@
 use ocp_storage_contract::StorageError;
 use toasty::{Db, Transaction};
-use toasty_core::driver::operation::TransactionMode;
+use toasty_core::driver::operation::{IsolationLevel, TransactionMode};
 
 use crate::error::map_error;
 use crate::setup;
@@ -42,8 +42,11 @@ impl SqlStorage {
 /// SQLite uses `BEGIN IMMEDIATE` so concurrent writers serialize on the
 /// reserved lock up front; deferred transactions let two writers hold shared
 /// read locks and then deadlock into `SQLITE_BUSY` on upgrade. Remote
-/// backends keep the default mode — their row locks plus compare-and-swap
-/// predicates already yield `Conflict`, and they reject `Immediate`.
+/// backends reject `Immediate` and run at `READ COMMITTED`: PostgreSQL's
+/// default, but not MySQL's, whose `REPEATABLE READ` would keep serving a
+/// stale snapshot after a row lock is granted. That level alone does not
+/// protect a read-modify-write, so absolute writes derived from a read need
+/// [`crate::row_lock::lock_row`] or a compare-and-swap predicate.
 pub(crate) async fn begin_tx<'a>(
     db: &'a mut Db,
     dialect: DatabaseDialect,
@@ -55,6 +58,10 @@ pub(crate) async fn begin_tx<'a>(
             .await
             .map_err(map_error)
     } else {
-        db.transaction().await.map_err(map_error)
+        db.transaction_builder()
+            .isolation(IsolationLevel::ReadCommitted)
+            .begin()
+            .await
+            .map_err(map_error)
     }
 }

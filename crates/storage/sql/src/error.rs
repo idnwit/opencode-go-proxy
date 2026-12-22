@@ -4,7 +4,9 @@ pub(crate) fn map_error(error: toasty::Error) -> StorageError {
     if error.is_record_not_found() {
         return StorageError::NotFound;
     }
-    if is_unique_violation(&error) {
+    // A retryable transaction conflict: MySQL deadlock (1213) or PostgreSQL
+    // serialization failure (40001). Nothing of the transaction was applied.
+    if error.is_serialization_failure() || is_unique_violation(&error) {
         return StorageError::Conflict;
     }
     StorageError::Unavailable
@@ -32,7 +34,15 @@ fn message_is_unique_violation(msg: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::message_is_unique_violation;
+    use ocp_storage_contract::StorageError;
+
+    use super::{map_error, message_is_unique_violation};
+
+    #[test]
+    fn retryable_transaction_failure_maps_to_conflict() {
+        let deadlock = toasty_core::Error::serialization_failure("Deadlock found");
+        assert_eq!(map_error(deadlock), StorageError::Conflict);
+    }
 
     #[test]
     fn detects_unique_violations_across_dialects() {

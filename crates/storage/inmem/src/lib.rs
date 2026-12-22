@@ -12,9 +12,8 @@ mod usage;
 
 use std::sync::Arc;
 
-use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
+use parking_lot::RwLock;
 
-use ocp_storage_contract::StorageError;
 use state::State;
 
 /// In-memory storage adapter implementing all four persistence ports.
@@ -40,12 +39,14 @@ impl InMemoryStorage {
         }
     }
 
-    pub(crate) fn read(&self) -> Result<RwLockReadGuard<'_, State>, StorageError> {
-        Ok(self.state.read())
+    /// Runs `access` under the shared lock; the guard never leaves this call.
+    pub(crate) fn read<R>(&self, access: impl FnOnce(&State) -> R) -> R {
+        access(&self.state.read())
     }
 
-    pub(crate) fn write(&self) -> Result<RwLockWriteGuard<'_, State>, StorageError> {
-        Ok(self.state.write())
+    /// Runs `mutate` under the exclusive lock; the guard never leaves this call.
+    pub(crate) fn write<R>(&self, mutate: impl FnOnce(&mut State) -> R) -> R {
+        mutate(&mut self.state.write())
     }
 }
 
