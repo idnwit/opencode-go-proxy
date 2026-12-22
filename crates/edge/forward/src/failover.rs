@@ -22,7 +22,6 @@ struct FailoverInputs<'a> {
     seed: &'a UsageFactsSeed,
     secrets: &'a HashMap<String, String>,
     policy: MeterPolicy,
-    now_secs: u64,
 }
 
 /// The probe of one candidate key, flagging whether the failure stems from
@@ -57,9 +56,9 @@ where
         seed: &UsageFactsSeed,
         secrets: &HashMap<String, String>,
     ) -> Result<ForwardExchange<U::Exchange>, ProxyError> {
-        let now_secs = seed.started_at_unix_ms / 1000;
         let policy = self.meter_policy_for_model(seed.request_model.as_deref());
-        let mut selection = self.select_key(&seed.session_id, policy, now_secs)?;
+        let started_secs = seed.started_at_unix_ms / 1000;
+        let mut selection = self.select_key(&seed.session_id, policy, started_secs)?;
         let mut rewrite = self.rewrite();
         // Whether any upstream open was attempted. Metering consequence per
         // docs/specs/core/04-metering.md: a terminal failure after upstream
@@ -72,7 +71,6 @@ where
             seed,
             secrets,
             policy,
-            now_secs,
         };
         for attempt in 1..=MAX_FAILOVER_ATTEMPTS {
             let final_attempt = attempt == MAX_FAILOVER_ATTEMPTS;
@@ -109,6 +107,7 @@ where
                         crate::ops::ErrorClass::from_failure_kind(kind),
                         seed.request_model.as_deref(),
                     );
+                    self.record_final_failure(&inputs, &selection, kind);
                     return self.terminal_failure(
                         kind,
                         seed,
@@ -187,6 +186,9 @@ where
                 seed.request_model.as_deref(),
             );
         }
+        if let Some(kind) = crate::attempt::failover_status(head.status()) {
+            self.record_final_failure(inputs, selection, kind);
+        }
         let first_byte_ms = first_chunk
             .as_ref()
             .map(|_| (self.clock)().saturating_sub(seed.started_at_unix_ms));
@@ -237,15 +239,14 @@ where
             )
         };
         if final_attempt {
+            // A storage race observed nothing about the key, so only a real
+            // upstream failure feeds its health.
+            if !storage_race {
+                self.record_final_failure(inputs, selection, kind);
+            }
             return RetryStep::Terminal(Box::new(terminal(self, selection)));
         }
-        let Some(next) = self.failover(
-            &seed.session_id,
-            selection,
-            kind,
-            inputs.policy,
-            inputs.now_secs,
-        ) else {
+        let Some(next) = self.failover(&seed.session_id, selection, kind, inputs.policy) else {
             return RetryStep::Terminal(Box::new(terminal(self, selection)));
         };
         if !storage_race && let Some(reason) = crate::ops::FailoverReason::from_failure_kind(kind) {
@@ -253,6 +254,22 @@ where
                 .record_failover(selection.key_id().as_str(), reason);
         }
         RetryStep::Failover(next)
+    }
+
+    /// Feeds the failure of the last permitted attempt into the key pool.
+    ///
+    /// docs/specs/core/02-key-pool.md key states and failover rules 3 and 5
+    /// hold on every attempt: the key cools down or disables and the session
+    /// leaves it. The attempt cap is spent, so the replacement key only
+    /// serves the session's next request.
+    fn record_final_failure(
+        &self,
+        inputs: &FailoverInputs<'_>,
+        selection: &KeySelection,
+        kind: FailureKind,
+    ) {
+        let _next_request_key =
+            self.failover(&inputs.seed.session_id, selection, kind, inputs.policy);
     }
 
     /// Builds the downstream-facing direct-pull exchange over one established

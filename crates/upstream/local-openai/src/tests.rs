@@ -188,3 +188,31 @@ async fn usage_is_meterless_and_catalog_prices_stay_absent() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn requests_identity_encoding_instead_of_the_client_preference() {
+    let mock = MockLocalOpenAi::spawn_on("127.0.0.1:0").await;
+    let request = UpstreamRequest::new(
+        "/openai/v1/chat/completions".to_owned(),
+        vec![UpstreamHeader::new(
+            "Accept-Encoding".to_owned(),
+            "gzip, br".to_owned(),
+        )],
+        br#"{"model":"local-model","messages":[]}"#.to_vec(),
+        "session".to_owned(),
+        "client-agent".to_owned(),
+    )
+    .expect("request");
+    client(mock.url())
+        .open_exchange(request, &credential())
+        .await
+        .expect("exchange opens");
+    let captures = mock.captures();
+    let sent: Vec<_> = captures[0]
+        .headers
+        .iter()
+        .filter(|(name, _)| name == "accept-encoding")
+        .map(|(_, value)| value.as_str())
+        .collect();
+    assert_eq!(sent, ["identity"], "case=identity-only");
+}

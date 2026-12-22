@@ -101,6 +101,10 @@ impl UpstreamExchange for FakeExchange {
 /// probe clones.
 type AttemptLog = Arc<Mutex<Vec<(String, String, Vec<u8>)>>>;
 
+/// Runs inside every `open_exchange` with the one-based attempt number, so a
+/// test can move the clock or mutate the pool while an attempt is in flight.
+type OpenHook = Arc<Mutex<Option<Box<dyn Fn(usize) + Send>>>>;
+
 /// One scripted fake upstream client. Each `open_exchange` pops one script;
 /// credentials are recorded per attempt. Cloning shares the same scripted
 /// state, so a test can keep a probe handle after the forwarder owns one.
@@ -111,6 +115,8 @@ pub(crate) struct FakeUpstream {
     exchange_states: Arc<Mutex<Vec<Arc<Mutex<ExchangeObservations>>>>>,
     usage_meter: Arc<Mutex<Option<(bool, u8, u64)>>>,
     free_models_result: Arc<Mutex<Result<HashSet<String>, UpstreamError>>>,
+    catalog: Arc<Mutex<Vec<u8>>>,
+    on_open: OpenHook,
 }
 
 impl FakeUpstream {
@@ -121,7 +127,19 @@ impl FakeUpstream {
             exchange_states: Arc::new(Mutex::new(Vec::new())),
             usage_meter: Arc::new(Mutex::new(None)),
             free_models_result: Arc::new(Mutex::new(Ok(HashSet::new()))),
+            catalog: Arc::new(Mutex::new(b"{}".to_vec())),
+            on_open: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Scripts the raw model catalog payload polls observe.
+    pub(crate) fn set_catalog(&self, bytes: &[u8]) {
+        *self.catalog.lock().expect("catalog lock") = bytes.to_vec();
+    }
+
+    /// Installs the in-flight hook of every following attempt.
+    pub(crate) fn on_open(&self, hook: impl Fn(usize) + Send + 'static) {
+        *self.on_open.lock().expect("hook lock") = Some(Box::new(hook));
     }
 
     /// Credential secrets in attempt order.
@@ -194,6 +212,9 @@ impl UpstreamClient for FakeUpstream {
             credential.expose().to_owned(),
             request.body().to_vec(),
         ));
+        if let Some(hook) = self.on_open.lock().expect("hook lock").as_ref() {
+            hook(self.attempt_count());
+        }
         let script = self
             .scripts
             .lock()
@@ -276,7 +297,7 @@ impl UpstreamClient for FakeUpstream {
         _credential: &UpstreamCredential,
     ) -> Result<ocp_upstream_contract::ModelCatalog, UpstreamError> {
         Ok(ocp_upstream_contract::ModelCatalog::from_bytes(
-            b"{}".to_vec(),
+            self.catalog.lock().expect("catalog lock").clone(),
         ))
     }
 
@@ -303,8 +324,8 @@ impl UpstreamClient for FakeUpstream {
 }
 
 /// Seeds storage with one enabled member, one active token, two upstream keys,
-/// and optionally a private token quota.
-pub(crate) async fn seed_storage(token_quota: Option<u64>) -> Arc<InMemoryStorage> {
+/// and optionally a private micro-USD cost quota.
+pub(crate) async fn seed_storage(cost_quota: Option<u64>) -> Arc<InMemoryStorage> {
     let storage = Arc::new(InMemoryStorage::new());
     let user_id = UserId::new("user-1");
     let member = Member::new(
@@ -341,9 +362,9 @@ pub(crate) async fn seed_storage(token_quota: Option<u64>) -> Arc<InMemoryStorag
         storage.upsert_upstream_key(&key).await.expect("seed key");
     }
 
-    if let Some(limit) = token_quota {
+    if let Some(limit) = cost_quota {
         let mut dimensions = std::collections::BTreeMap::new();
-        dimensions.insert(Dimension::TokensTotal, QuotaBound::Finite(limit));
+        dimensions.insert(Dimension::CostTotal, QuotaBound::Finite(limit));
         storage
             .set_private_policy(&user_id, Some(QuotaPolicy::from_dimensions(dimensions)))
             .await

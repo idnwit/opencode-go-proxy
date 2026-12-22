@@ -4,9 +4,10 @@ HTTP client adapter for the proxy-facing `/proxy/*` service API (`docs/specs/cor
 
 The proxy side of the two-service composition: validates downstream keys
 through `POST /proxy/auth/validate`, reports usage through
-`POST /proxy/usage/report`, and syncs pool state through
+`POST /proxy/usage/report` and `POST /proxy/usage/rollup`, and syncs pool state through
 `POST /proxy/pool/sync`. Every call carries the static bearer proxy service
-token over TLS or loopback.
+token. The client accepts any structurally valid base URL; transport protection
+is the deployer's responsibility.
 
 Validation fails closed: transport failure, timeout, or a malformed response rejects the downstream request `503 ConsoleServiceUnreachableError`. Usage reporting is at-least-once with bounded retry off the response path; exhaustion drops the record with a warning log, the accepted crash window of the spec.
 
@@ -16,6 +17,7 @@ Validation fails closed: transport failure, timeout, or a malformed response rej
 |---|---|
 | `InternalClient` | base URL, service token, deadlines; one method per endpoint |
 | `RemoteValidate` | `ValidatePort` implementation for the forwarder |
+| `UsageRollupFlusher` | rollup delivery; resends an unacknowledged batch under its original id |
 | `remote_usage_sink` | forwarder `UsageSink` posting reports with bounded retry |
 
 ## Dependencies
@@ -30,3 +32,4 @@ Depends on `ocp-internal-api` (wire contract), `ocp-edge-forward` (port traits),
 - Usage reports retry until success, and retry exhaustion drops the record without panicking.
 - Pool sync round-trips the authoritative key set with bearer authentication.
 - The configured deadline covers response-body completion, not merely response headers: a stalled body fails bounded as unreachable.
+- A rollup batch that was committed but not acknowledged is resent under its original id and never double-counts.

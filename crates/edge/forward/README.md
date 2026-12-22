@@ -6,7 +6,10 @@ Coordinates inference authentication, quota, key failover, forwarding, and meter
 
 The forwarding lifecycle of one request:
 
-1. **Validate**: authentication plus the quota verdict are one port call
+1. **Resolve alias**: `ProviderRouter` admits only an exact alias id, selects
+   one available weighted target, and rewrites the body `model`
+   (docs/specs/core/10-model-aliases.md).
+2. **Validate**: authentication plus the quota verdict are one port call
    through `ValidatePort` (docs/specs/core/06-account-service.md). The
    in-process adapter (`LocalValidate`) hashes the bearer token, looks it up
    in storage, and enforces the composed virtual quota against month-to-date
@@ -19,8 +22,8 @@ The forwarding lifecycle of one request:
 3. **Select key**: sticky session in the pure `KeyPool` state machine; sessions
    without a header synthesize `proxy-<key-id>-<hourly-bucket>`.
 4. **Rewrite and open**: the pipeline `IngressRewrite` transform owns the
-   upstream path, session injection, and the sanctioned
-   `stream_options.include_usage` body edit. Because the upstream contract is
+   upstream path and the sanctioned `stream_options.include_usage` body edit;
+   the provider adapter owns session injection. Because the upstream contract is
    structured (path, headers, session, credential are fields, not a raw byte
    stream), the rewrite runs over a synthesized request-head block and the
    result is parsed back; the credential itself never travels in headers — the
@@ -36,7 +39,7 @@ The forwarding lifecycle of one request:
 ### Ownership and scope-local locks
 
 - `KeyPool` needs `&mut` while `open` is shared `&self`. It is guarded by one
-  `std::sync::Mutex` used scope-locally per `.rules/architecture.md`
+  `parking_lot::Mutex` used scope-locally per `.rules/architecture.md`
   §Ownership: every guard acquires and releases inside a single synchronous
   function, never across an await point or I/O. Guards never escape their
   function — access goes through closure-scoped helpers, not guard returns.
@@ -96,7 +99,7 @@ Authentication and quota:
 
 - unknown bearer token rejects `UnauthenticatedError` with zero upstream calls
 - zero-limit quota rejects `QuotaExceededError` before any upstream call
-- month-to-date token usage records count toward quota enforcement
+- month-to-date usage cost counts toward quota enforcement
 
 Forwarding and metering:
 
@@ -150,3 +153,5 @@ Model aliases (`docs/specs/core/10-model-aliases.md`):
 - unavailable targets (missing provider, known catalog without the model, no eligible key) are filtered; a session re-resolves when its target's keys all cool
 - zero-weight targets are never selected; selection is deterministic per affinity key and its frequency over many keys approximates the weights
 - the downstream catalog lists aliases only in deterministic order, keeps unavailable aliases discoverable while inference fails closed, and authenticates through the explicit catalog-access validation hook before any alias data is revealed
+- failures on every attempt, including the last, cool or disable the key from the instant they are observed
+- a key removed by pool sync mid-request fails over to a healthy key within the attempt cap

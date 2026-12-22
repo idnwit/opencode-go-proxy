@@ -36,6 +36,41 @@ impl StickyEntry {
     }
 }
 
+/// Folds one failure into a key's state without ever weakening it.
+///
+/// Requests in flight can fail after their key already cooled or was disabled,
+/// so a late failure keeps a manual disable, never turns a disable into a
+/// cooldown, and never shortens a cooldown. A repeated invalid credential
+/// refreshes its observation instant, which console latching orders against
+/// re-enablement.
+fn state_after_failure(state: KeyState, failure: FailureKind, now: UnixSeconds) -> KeyState {
+    let cooldown = match (state, failure) {
+        (
+            KeyState::Disabled {
+                reason: DisableReason::Manual,
+                ..
+            },
+            _,
+        ) => return state,
+        (_, FailureKind::InvalidCredential) => {
+            return KeyState::Disabled {
+                reason: DisableReason::InvalidCredential,
+                invalid_observed_at: Some(now),
+            };
+        }
+        (KeyState::Disabled { .. }, _) => return state,
+        (_, FailureKind::RateLimited) => RATE_LIMIT_COOLDOWN_SECS,
+        (_, FailureKind::ServerError | FailureKind::Network) => FAILURE_COOLDOWN_SECS,
+    };
+    let until = now.saturating_add(cooldown);
+    match state {
+        KeyState::Cooldown { until: current } => KeyState::Cooldown {
+            until: until.max(current),
+        },
+        _ => KeyState::Cooldown { until },
+    }
+}
+
 /// Pure sticky-session round-robin key-pool state machine.
 pub struct KeyPool {
     keys: Vec<KeyEntry>,
@@ -194,18 +229,7 @@ impl KeyPool {
         now: UnixSeconds,
     ) -> Result<KeySelection, KeyPoolError> {
         let index = self.index_of(failed_key).ok_or(KeyPoolError::UnknownKey)?;
-        self.keys[index].state = match failure {
-            FailureKind::RateLimited => KeyState::Cooldown {
-                until: now.saturating_add(RATE_LIMIT_COOLDOWN_SECS),
-            },
-            FailureKind::ServerError | FailureKind::Network => KeyState::Cooldown {
-                until: now.saturating_add(FAILURE_COOLDOWN_SECS),
-            },
-            FailureKind::InvalidCredential => KeyState::Disabled {
-                reason: DisableReason::InvalidCredential,
-                invalid_observed_at: Some(now),
-            },
-        };
+        self.keys[index].state = state_after_failure(self.keys[index].state, failure, now);
         let picked = self
             .pick_round_robin(policy, now)
             .ok_or(KeyPoolError::PoolExhausted)?;

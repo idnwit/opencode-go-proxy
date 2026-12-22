@@ -6,6 +6,7 @@
 
 use ocp_pipeline_core::Frame;
 
+use crate::machine::SseSplitter;
 use crate::{FrameDecoder, FrameDecoderMode};
 
 fn decode_all(mode: FrameDecoderMode, chunks: &[&[u8]]) -> Vec<Frame> {
@@ -199,4 +200,75 @@ fn sse_frames_never_split_mid_event_across_many_small_feeds() {
 fn empty_stream_emits_nothing() {
     let frames = decode_all(FrameDecoderMode::ServerSentEvents, &[]);
     assert!(frames.is_empty());
+}
+
+/// Quadratic but obviously correct oracle: the length of the first event is
+/// the shortest prefix ending in a blank line, checked from byte 0 each time.
+fn reference_frames(mut input: &[u8]) -> Vec<Vec<u8>> {
+    let mut frames = Vec::new();
+    while let Some(end) = (1..=input.len())
+        .find(|&end| input[..end].ends_with(b"\n\n") || input[..end].ends_with(b"\n\r\n"))
+    {
+        frames.push(input[..end].to_vec());
+        input = &input[end..];
+    }
+    if !input.is_empty() {
+        frames.push(input.to_vec());
+    }
+    frames
+}
+
+#[test]
+fn resumed_scan_matches_reference_for_every_split_of_a_small_corpus() {
+    let alphabet = [b'\n', b'\r', b'a'];
+    for len in 0..=7_u32 {
+        for code in 0..alphabet.len().pow(len) {
+            let input: Vec<u8> = (0..len)
+                .map(|digit| alphabet[code / alphabet.len().pow(digit) % alphabet.len()])
+                .collect();
+            let want = reference_frames(&input);
+            // Every subset of cut positions, so every multi-feed split.
+            for cuts in 0..1_u32 << len.saturating_sub(1) {
+                let chunks: Vec<&[u8]> = split_at_cuts(&input, cuts);
+                let got: Vec<Vec<u8>> = decode_all(FrameDecoderMode::ServerSentEvents, &chunks)
+                    .iter()
+                    .map(|frame| frame.as_bytes().to_vec())
+                    .collect();
+                assert_eq!(got, want, "input={input:?} cuts={cuts:b}");
+            }
+        }
+    }
+}
+
+fn split_at_cuts(input: &[u8], cuts: u32) -> Vec<&[u8]> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    for end in 1..input.len() {
+        if cuts & (1 << (end - 1)) != 0 {
+            chunks.push(&input[start..end]);
+            start = end;
+        }
+    }
+    chunks.push(&input[start..]);
+    chunks
+}
+
+#[test]
+fn feeds_resume_scanning_instead_of_restarting() {
+    let mut splitter = SseSplitter::new();
+    // (feed, emitted events, resume offset within the remaining buffer)
+    let steps: [(&[u8], usize, usize); 7] = [
+        (b"data: abc", 0, 9),
+        (b"def", 0, 12),
+        // An undecided line end is rescanned from its own newline.
+        (b"\n", 0, 12),
+        (b"\r", 0, 12),
+        (b"x", 0, 15),
+        (b"\n\nda", 1, 2),
+        (b"ta: y\r\n\r\n", 1, 0),
+    ];
+    for (step, (feed, events, resume)) in steps.into_iter().enumerate() {
+        assert_eq!(splitter.feed(feed).len(), events, "step={step} events");
+        assert_eq!(splitter.scan_from, resume, "step={step} resume");
+    }
 }

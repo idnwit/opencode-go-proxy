@@ -4,7 +4,7 @@ Provider-neutral upstream streaming, catalog, and meter ports.
 
 ## Quick start
 
-Implement [`UpstreamClient`] and [`UpstreamExchange`] for a provider adapter. The public interface is a typed skeleton in this revision; behavior is intentionally unimplemented.
+Implement [`UpstreamClient`] and [`UpstreamExchange`] for a provider adapter. This crate holds ports and neutral types only; behavior lives in the provider adapters.
 
 ## Mock implementation
 

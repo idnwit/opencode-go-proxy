@@ -1,8 +1,9 @@
 //! Upstream request construction through the pipeline rewrite transform.
 //!
 //! The transform of `crates/pipeline/transforms` owns the rewrite rules of
-//! docs/specs/core/01-downstream-api.md: path prefixing, session injection,
-//! and the sanctioned `stream_options.include_usage` body edit. Because the
+//! docs/specs/core/01-downstream-api.md: path prefixing and the
+//! sanctioned `stream_options.include_usage` body edit; session headers belong to
+//! the provider adapter. Because the
 //! upstream contract is structured (path, headers, session, and credential are
 //! first-class fields rather than a raw byte stream), the rewrite runs over a
 //! synthesized request-head block and the result is parsed back into the

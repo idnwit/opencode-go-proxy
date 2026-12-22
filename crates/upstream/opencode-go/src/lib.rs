@@ -15,7 +15,9 @@ use ocp_upstream_contract::{
     ModelCatalog, UpstreamClient, UpstreamCredential, UpstreamError, UpstreamHeader,
     UpstreamRequest, UpstreamResponseHead, UpstreamUsage,
 };
-use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue, USER_AGENT};
+use reqwest::header::{
+    ACCEPT_ENCODING, AUTHORIZATION, HeaderMap, HeaderName, HeaderValue, USER_AGENT,
+};
 
 pub use exchange::OpenCodeGoExchange;
 pub use usage_ext::OpenCodeGoUsageExtension;
@@ -145,6 +147,10 @@ impl OpenCodeGoClient {
         let agent =
             HeaderValue::from_str(user_agent).map_err(|_| UpstreamError::MalformedResponse)?;
         map.insert(USER_AGENT, agent);
+        // Nothing on this path decompresses, and usage metering reads the body
+        // as it passes, so the client's own encoding preference never applies.
+        // `insert` replaces any pass-through value.
+        map.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
         Ok(builder.headers(map))
     }
 

@@ -170,7 +170,7 @@ async fn alias_resolution_drives_quota_with_resolved_model() {
     let storage = seed_storage(None).await;
     let mut dimensions = BTreeMap::new();
     dimensions.insert(
-        Dimension::TokensModel(ModelId::new("resolved-model").unwrap()),
+        Dimension::CostModel(ModelId::new("resolved-model").unwrap()),
         QuotaBound::Finite(0),
     );
     storage

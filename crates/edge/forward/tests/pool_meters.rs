@@ -224,3 +224,28 @@ async fn failed_free_models_poll_preserves_cached_free_models() {
     drop(exchange);
     assert_eq!(service.upstream().attempt_count(), 1);
 }
+
+#[tokio::test]
+async fn unparseable_catalog_keeps_last_good_model_snapshot() {
+    let upstream = FakeUpstream::new(vec![]);
+    upstream.set_catalog(br#"{"data":[{"id":"listed"}]}"#);
+    let storage = seed_storage(Some(1_000_000)).await;
+    let service = forwarder(upstream, Arc::clone(&storage));
+    service.poll_upstream_meters().await;
+    assert!(!service.model_available("ghost"), "case=known-catalog");
+
+    // Valid JSON of the wrong shape: a successful fetch that does not parse.
+    service
+        .upstream()
+        .set_catalog(br#"{"error":"maintenance"}"#);
+    service.poll_upstream_meters().await;
+
+    assert!(
+        service.model_available("listed"),
+        "case=listed-still-served"
+    );
+    assert!(
+        !service.model_available("ghost"),
+        "case=last-good-snapshot-kept"
+    );
+}

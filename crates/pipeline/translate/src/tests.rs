@@ -654,3 +654,66 @@ fn split_and_malformed_frames_never_panic_or_invent_completion() {
     );
     assert!(translator.finish().expect("finish").is_empty());
 }
+
+fn anthropic_user_blocks(blocks: &str) -> Result<Vec<u8>, TranslateError> {
+    let body = format!(
+        r#"{{"model":"m","max_tokens":1,"messages":[{{"role":"user","content":[{{"type":"text","text":"hi"}},{blocks}]}}]}}"#
+    );
+    request_to_chat_completions(ProtocolFamily::AnthropicMessages, body.as_bytes())
+}
+
+#[test]
+fn anthropic_unmappable_content_rejects_instead_of_being_dropped() {
+    for block in [
+        r#"{"type":"image","source":{"type":"url","url":"https://example.test/a.png"}}"#,
+        r#"{"type":"image","source":{"type":"file","file_id":"file_1"}}"#,
+        r#"{"type":"document","source":{"type":"text","media_type":"text/plain","data":"x"}}"#,
+        r#"{"type":"document","source":{"type":"url","url":"https://example.test/a.pdf"}}"#,
+        r#"{"type":"audio","source":{"type":"base64","media_type":"audio/wav","data":"AA=="}}"#,
+        r#"{"type":"input_audio","input_audio":{"data":"AA==","format":"wav"}}"#,
+    ] {
+        assert_eq!(
+            anthropic_user_blocks(block),
+            Err(TranslateError::UnsupportedCapability),
+            "case={block}"
+        );
+    }
+}
+
+#[test]
+fn anthropic_inline_images_map_to_data_urls() {
+    for block in [
+        r#"{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}"#,
+        r#"{"type":"image","source":{"type":"url","url":"data:image/png;base64,AA=="}}"#,
+    ] {
+        let translated = json(&anthropic_user_blocks(block).expect("inline image translates"));
+        assert_eq!(
+            translated["messages"][0]["content"][1]["image_url"]["url"],
+            "data:image/png;base64,AA==",
+            "case={block}"
+        );
+    }
+}
+
+#[test]
+fn anthropic_ancillary_blocks_are_omitted_not_rejected() {
+    let body = br#"{"model":"m","max_tokens":1,"messages":[
+      {"role":"assistant","content":[
+        {"type":"thinking","thinking":"plan","signature":"sig"},
+        {"type":"redacted_thinking","data":"opaque"},
+        {"type":"server_tool_use","id":"st_1","name":"web_search","input":{}},
+        {"type":"web_search_tool_result","tool_use_id":"st_1","content":[]},
+        {"type":"text","text":"done","cache_control":{"type":"ephemeral"},"citations":[{"type":"char_location"}]}
+      ]}]}"#;
+    let translated = json(
+        &request_to_chat_completions(ProtocolFamily::AnthropicMessages, body).expect("translates"),
+    );
+    assert_eq!(
+        translated["messages"],
+        serde_json::json!([{
+            "role":"assistant",
+            "content":[{"type":"text","text":"done"}],
+            "reasoning_content":"plan",
+        }])
+    );
+}

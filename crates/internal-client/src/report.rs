@@ -9,7 +9,6 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use parking_lot::Mutex;
 
@@ -286,7 +285,10 @@ impl UsageRollupAccumulator {
         Some(UsageRollupRequest::new(batch_id, entries))
     }
 
-    /// Merges entries back into the accumulator after a failed rollup flush.
+    /// Adds pre-aggregated entries to the accumulator.
+    ///
+    /// Never feed it a batch that was already posted: the console may have
+    /// committed it (see `UsageRollupFlusher`).
     pub fn merge_entries(&self, entries: Vec<UsageRollupEntryWire>) {
         let mut guard = self.buckets.lock();
         for entry in entries {
@@ -340,67 +342,6 @@ impl UsageRollupAccumulator {
                 .saturating_add(entry.cost_known_requests());
         }
     }
-}
-
-/// Spawns the periodic usage rollup flush loop on the current tokio runtime.
-///
-/// Every `interval_secs`, drains [`UsageRollupAccumulator`] and posts
-/// `POST /proxy/usage/rollup` with bounded retry. If all attempts fail,
-/// entries are merged back into the accumulator for the next cycle.
-pub fn spawn_usage_rollup_loop(
-    client: Arc<InternalClient>,
-    accumulator: Arc<UsageRollupAccumulator>,
-    interval_secs: u64,
-) {
-    static BATCH_SEQ: AtomicU64 = AtomicU64::new(1);
-    let interval = std::time::Duration::from_secs(interval_secs.max(1));
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(interval).await;
-            let seq = BATCH_SEQ.fetch_add(1, Ordering::Relaxed);
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis() as u64)
-                .unwrap_or(0);
-            let batch_id = format!("rollup-{now_ms}-{seq}");
-            let Some(request) = accumulator.drain_batch(batch_id) else {
-                continue;
-            };
-            flush_rollup_batch(&client, &accumulator, request).await;
-        }
-    });
-}
-
-/// Delivers one rollup batch with bounded retry; on exhaustion the entries
-/// merge back into the accumulator for the next cycle.
-async fn flush_rollup_batch(
-    client: &InternalClient,
-    accumulator: &UsageRollupAccumulator,
-    request: UsageRollupRequest,
-) {
-    for attempt in 1..=REPORT_MAX_ATTEMPTS {
-        match client.rollup(&request).await {
-            Ok(_) => return,
-            Err(error) => {
-                tracing::info!(
-                    code = error.code(),
-                    attempt,
-                    batch_id = request.batch_id(),
-                    "usage rollup delivery failed"
-                );
-                if attempt < REPORT_MAX_ATTEMPTS {
-                    tokio::time::sleep(std::time::Duration::from_millis(REPORT_RETRY_BACKOFF_MS))
-                        .await;
-                }
-            }
-        }
-    }
-    tracing::warn!(
-        batch_id = request.batch_id(),
-        entries = request.entries().len(),
-        "usage rollup delivery failed after retries; merging counters back"
-    );
-    accumulator.merge_entries(request.into_parts().1);
 }
 
 fn protocol_to_wire(protocol: ProtocolFamily) -> ProtocolWire {

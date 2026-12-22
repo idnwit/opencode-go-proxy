@@ -20,6 +20,8 @@ use ocp_kernel_keypool::KeyId;
 use ocp_pipeline_transforms::SharedUsageExtension;
 
 use crate::ProductionForwarder;
+use crate::assembly_cache::AssemblyCache;
+use crate::meter_refresh::MeterRefresh;
 use crate::provider_registry::ProviderAssemblyConfig;
 use crate::shared_upstream::SharedUpstream;
 
@@ -36,6 +38,22 @@ pub(crate) trait PoolSyncClient {
 impl PoolSyncClient for InternalClient {
     async fn sync_pool(&self, request: &PoolSyncRequest) -> Result<PoolSyncResponse, ClientError> {
         self.pool_sync(request).await
+    }
+}
+
+/// State the sync loop carries from round to round. The loop is its only
+/// owner, so none of it needs a lock.
+struct SyncState {
+    assemblies: AssemblyCache,
+    meter_refresh: MeterRefresh,
+}
+
+impl SyncState {
+    fn new(assembly: ProviderAssemblyConfig) -> Self {
+        Self {
+            assemblies: AssemblyCache::new(assembly),
+            meter_refresh: MeterRefresh::default(),
+        }
     }
 }
 
@@ -62,6 +80,7 @@ pub(crate) fn spawn_pool_sync_loop(
     assembly: ProviderAssemblyConfig,
 ) {
     tokio::spawn(async move {
+        let mut state = SyncState::new(assembly);
         loop {
             if sync_round(
                 &forwarders,
@@ -69,7 +88,7 @@ pub(crate) fn spawn_pool_sync_loop(
                 &material,
                 &aliases,
                 clock(),
-                &assembly,
+                &mut state,
             )
             .await
             {
@@ -88,7 +107,7 @@ async fn sync_round<C>(
     material: &SharedKeyMaterial,
     aliases: &SharedAliases,
     now_unix_ms: u64,
-    assembly: &ProviderAssemblyConfig,
+    state: &mut SyncState,
 ) -> bool
 where
     C: PoolSyncClient,
@@ -111,7 +130,6 @@ where
             return false;
         }
     };
-    let refresh = response.meter_refresh().to_vec();
     apply_response(
         forwarders,
         material,
@@ -119,17 +137,14 @@ where
         response.keys(),
         response.aliases(),
         now_secs,
-        assembly,
+        &mut state.assemblies,
     );
     // Refresh-on-demand (spec sync rule 7): the operator-requested keys are
-    // polled immediately after the round applies, outside the interval.
-    // Every partition forwarder receives the same list; keys outside a
-    // partition are skipped there.
-    if !refresh.is_empty() {
-        for (_, forwarder) in forwarders {
-            forwarder.refresh_meters_now(&refresh).await;
-        }
-    }
+    // polled right after the round applies, outside the interval and off
+    // this loop.
+    state
+        .meter_refresh
+        .request(forwarders, response.meter_refresh());
     true
 }
 
@@ -161,14 +176,14 @@ fn apply_response(
     keys: &[AuthoritativeKeyWire],
     authoritative_aliases: Option<&[AliasWire]>,
     now: u64,
-    assembly: &ProviderAssemblyConfig,
+    assemblies: &mut AssemblyCache,
 ) {
     let mut materials = HashMap::new();
     let mut valid = Vec::new();
     for (provider, forwarder) in forwarders {
         let mut clients = HashMap::new();
         let mut extensions = HashMap::new();
-        let partition = assemble_partition(provider, keys, assembly);
+        let partition = assemble_partition(provider, keys, assemblies);
         for (key, client, extension) in partition {
             clients.insert(key.material().expose().to_owned(), client);
             extensions.insert(KeyId::new(key.key_id()), extension);
@@ -178,6 +193,7 @@ fn apply_response(
         forwarder.upstream().replace_clients(clients);
         forwarder.update_key_extensions(extensions);
     }
+    assemblies.retain_keys(keys);
     material.replace_all(materials);
     for (provider, forwarder) in forwarders {
         let partition: Vec<_> = valid
@@ -225,24 +241,18 @@ fn installable_aliases(aliases: &[AliasWire], providers: &[String]) -> Vec<Alias
 fn assemble_partition(
     provider: &str,
     keys: &[AuthoritativeKeyWire],
-    assembly: &ProviderAssemblyConfig,
+    assemblies: &mut AssemblyCache,
 ) -> Vec<(AuthoritativeKeyWire, SharedUpstream, SharedUsageExtension)> {
     keys.iter()
         .filter(|key| key.provider() == provider)
-        .filter_map(|key| {
-            match assembly.assemble(
-                provider,
-                key.material().expose(),
-                key.config_json().unwrap_or("{}"),
-            ) {
-                Ok((client, extension)) => Some((key.clone(), client, extension)),
-                Err(_) => {
-                    tracing::warn!(
-                        key_id = key.key_id(),
-                        "invalid provider configuration excluded from pool"
-                    );
-                    None
-                }
+        .filter_map(|key| match assemblies.assemble(key) {
+            Ok((client, extension)) => Some((key.clone(), client, extension)),
+            Err(_) => {
+                tracing::warn!(
+                    key_id = key.key_id(),
+                    "invalid provider configuration excluded from pool"
+                );
+                None
             }
         })
         .collect()
@@ -289,7 +299,7 @@ mod tests {
             &SharedKeyMaterial::new(),
             &aliases,
             0,
-            &assembly(),
+            &mut SyncState::new(assembly()),
         )
         .await;
         assert!(!ok, "case=round-failed");
@@ -311,7 +321,7 @@ mod tests {
             &SharedKeyMaterial::new(),
             &aliases,
             0,
-            &assembly(),
+            &mut SyncState::new(assembly()),
         )
         .await;
         assert!(ok, "case=round-succeeded");
@@ -334,7 +344,7 @@ mod tests {
             &SharedKeyMaterial::new(),
             &aliases,
             0,
-            &assembly(),
+            &mut SyncState::new(assembly()),
         )
         .await;
         assert!(ok, "case=round-succeeded");
@@ -353,5 +363,116 @@ mod tests {
         let kept = installable_aliases(&[alias("cloud"), alias("fast")], &["cloud".to_owned()]);
         assert_eq!(kept.len(), 1, "case=provider-id filtered");
         assert_eq!(kept[0].id(), "fast");
+    }
+
+    /// One empty opencode-go partition over `material`, as the proxy boots it.
+    fn partition(material: &SharedKeyMaterial) -> Vec<(String, Arc<ProductionForwarder>)> {
+        let token =
+            ocp_internal_api::ServiceToken::new("0123456789abcdef0123456789abcdef").expect("token");
+        let console = InternalClient::new("http://127.0.0.1:1", token).expect("client");
+        let (upstream, extension) = assembly()
+            .assemble("opencode-go", SECRET, "{}")
+            .expect("boot upstream");
+        let forwarder = ocp_edge_forward::Forwarder::new(
+            upstream,
+            ocp_edge_forward::ValidateMode::Remote(ocp_internal_client::RemoteValidate::new(
+                console,
+            )),
+            ocp_edge_forward::MaterialMode::Remote(material.clone()),
+            ocp_kernel_keypool::KeyPool::new(vec![]),
+            ocp_pipeline_transforms::IngressRewriteConfig::new(
+                String::new(),
+                "test".to_owned(),
+                false,
+            ),
+            Some(extension),
+            Arc::new(|| 0),
+            Arc::new(|| "id".to_owned()),
+            Arc::new(|_, _| {}),
+        );
+        vec![("opencode-go".to_owned(), Arc::new(forwarder))]
+    }
+
+    const SECRET: &str = "oc_sk_poolsyncmaterial01";
+
+    fn key_at(base_url: &str) -> AuthoritativeKeyWire {
+        AuthoritativeKeyWire::new(
+            "key-1".to_owned(),
+            ocp_internal_api::KeyMaterial::new(SECRET.to_owned()),
+            true,
+            None,
+        )
+        .with_config_json(Some(format!(r#"{{"base_url":"{base_url}"}}"#)))
+    }
+
+    #[tokio::test]
+    async fn unchanged_key_keeps_its_upstream_connection_across_rounds() {
+        use axum::extract::ConnectInfo;
+        use std::collections::HashSet;
+        use std::net::SocketAddr;
+
+        let peers = Arc::new(parking_lot::Mutex::new(HashSet::new()));
+        let seen = Arc::clone(&peers);
+        let provider =
+            axum::Router::new().fallback(move |ConnectInfo(peer): ConnectInfo<SocketAddr>| {
+                seen.lock().insert(peer);
+                std::future::ready("{}")
+            });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let base_url = format!("http://{}", listener.local_addr().expect("addr"));
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                provider.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .expect("serve");
+        });
+
+        let material = SharedKeyMaterial::new();
+        let forwarders = partition(&material);
+        let client = FakeClient(Ok(PoolSyncResponse::new(vec![key_at(&base_url)])));
+        let mut state = SyncState::new(assembly());
+        for _ in 0..3 {
+            let aliases = SharedAliases::new();
+            assert!(sync_round(&forwarders, &client, &material, &aliases, 0, &mut state).await);
+            forwarders[0].1.poll_upstream_meters().await;
+        }
+        assert_eq!(peers.lock().len(), 1, "case=one-kept-alive-connection");
+    }
+
+    #[tokio::test]
+    async fn hung_meter_refresh_never_blocks_sync_and_stays_single_flight() {
+        // A provider that accepts connections and never answers.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let base_url = format!("http://{}", listener.local_addr().expect("addr"));
+        let accepted = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let held = Arc::clone(&accepted);
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                held.lock().push(stream);
+            }
+        });
+
+        let material = SharedKeyMaterial::new();
+        let forwarders = partition(&material);
+        let client = FakeClient(Ok(PoolSyncResponse::new(vec![key_at(&base_url)])
+            .with_meter_refresh(vec!["key-1".to_owned()])));
+        let mut state = SyncState::new(assembly());
+        for round in 0..3 {
+            let aliases = SharedAliases::new();
+            let synced = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                sync_round(&forwarders, &client, &material, &aliases, 0, &mut state),
+            )
+            .await;
+            assert_eq!(synced, Ok(true), "case=round-{round}-not-blocked");
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert_eq!(accepted.lock().len(), 1, "case=single-flight");
     }
 }

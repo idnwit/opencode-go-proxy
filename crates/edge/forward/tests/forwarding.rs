@@ -125,24 +125,24 @@ async fn quota_exhausted_rejected_with_quota_error() {
 async fn quota_counts_month_to_date_usage_records() {
     let upstream = FakeUpstream::new(vec![]);
     let storage = seed_storage(Some(100)).await;
-    seed_usage_record(&storage, 60, 50).await;
+    seed_usage_record(&storage, 60, 50, "0.00011").await;
     let service = forwarder(upstream, Arc::clone(&storage));
     let error = service
         .open(make_request(&chat_body(), None))
         .await
         .err()
-        .expect("110 of 100 tokens used must reject");
+        .expect("110 of 100 micro-USD used must reject");
     assert_eq!(error.code(), ErrorCode::QuotaExceededError);
 }
 
-/// Seeds one usage record with the given input/output tokens inside the
+/// Seeds one usage record with the given tokens and dollar cost inside the
 /// current quota month.
-async fn seed_usage_record(storage: &InMemoryStorage, input: u64, output: u64) {
+async fn seed_usage_record(storage: &InMemoryStorage, input: u64, output: u64, cost: &str) {
     let observation = UsageObservation::new(
         ProtocolFamily::OpenAiChatCompletions,
         Some("gpt-test".to_owned()),
         ObservedTokens::new(Some(input), Some(output), None, None, None),
-        Some(ObservedCost::from_decimal_lexeme("0.0001".to_owned())),
+        Some(ObservedCost::from_decimal_lexeme(cost.to_owned())),
         None,
         None,
     );

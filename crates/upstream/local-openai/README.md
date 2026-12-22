@@ -17,3 +17,4 @@ The composition root constructs [`LocalOpenAiClient`] with a validated base URL 
 - Native Chat Completions requests and catalog payloads pass through without provider-specific mutation.
 - Translated streaming responses emit Anthropic/Responses lifecycle events incrementally and preserve terminal usage for metering.
 - Usage answers are meterless; free-model and priced-rate sets stay empty rather than invented.
+- Requests always ask for `identity` encoding, so metering reads plain bytes.

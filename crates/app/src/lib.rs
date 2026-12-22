@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod assembly_cache;
 mod compose;
 mod compose_console;
 mod compose_proxy;
@@ -9,6 +10,7 @@ mod env;
 mod error;
 mod local_ops;
 mod meter_poll;
+mod meter_refresh;
 mod pool;
 mod pool_sync;
 mod provider_registry;
@@ -18,6 +20,7 @@ mod shared_storage;
 mod shared_upstream;
 mod system;
 mod ts_compact;
+mod usage_rollup;
 mod validate;
 
 pub use compose::{AppServices, build};

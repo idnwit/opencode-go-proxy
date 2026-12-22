@@ -213,8 +213,12 @@ where
     /// Refreshes the cached `free_models` set from the provider catalog with
     /// one key's credential; a failed poll keeps the last snapshot.
     async fn refresh_free_models(&self, credential: &UpstreamCredential) -> bool {
-        if let Ok(catalog) = self.upstream.model_catalog(credential).await {
-            *self.catalog_models.write() = parse_catalog_models(catalog.as_bytes());
+        // A payload that does not parse is no evidence about the catalog, so
+        // it keeps the last snapshot just like a failed fetch.
+        if let Ok(catalog) = self.upstream.model_catalog(credential).await
+            && let Some(models) = parse_catalog_models(catalog.as_bytes())
+        {
+            *self.catalog_models.write() = Some(models);
         }
         match self.upstream.free_models(credential).await {
             Ok(models) => {

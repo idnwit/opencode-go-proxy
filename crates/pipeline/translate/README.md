@@ -13,3 +13,4 @@ Owns the canonical request conversion and deterministic response event machines 
 - Responses streaming translation emits item/part lifecycle before deltas, serializes parallel tool calls into valid sequential items while preserving argument byte order, and completes with terminal usage.
 - Non-streaming responses convert text, tool calls, cache-token details, and finish reasons; absent upstream usage stays absent while strict Responses detail fields use documented compatibility zeros.
 - Malformed partial upstream frames never panic and never emit invented success completion events.
+- Anthropic remote images, audio, documents, and unknown content blocks reject; ancillary blocks are omitted.
