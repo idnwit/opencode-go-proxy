@@ -1,0 +1,20 @@
+[package]
+name = "ocp-upstream-http"
+publish = false
+version.workspace = true
+edition.workspace = true
+readme = "README.md"
+
+[dependencies]
+ocp-upstream-contract = { path = "../../../crates/upstream/contract" }
+reqwest = { version = "0.12.12", default-features = false, features = [
+    "rustls-tls",
+    "stream",
+] }
+serde_json = "1.0.128"
+# tokio::time bounds error-body reads so a stalled upstream cannot hang
+# failover; no other runtime facilities are used.
+tokio = { version = "1.41", features = ["time"] }
+
+[lints]
+workspace = true

@@ -6,7 +6,6 @@ mod exchange;
 mod time;
 mod usage;
 mod usage_ext;
-mod wire;
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -15,19 +14,17 @@ use ocp_upstream_contract::{
     ModelCatalog, UpstreamClient, UpstreamCredential, UpstreamError, UpstreamHeader,
     UpstreamRequest, UpstreamResponseHead, UpstreamUsage,
 };
-use reqwest::header::{
-    ACCEPT_ENCODING, AUTHORIZATION, HeaderMap, HeaderName, HeaderValue, USER_AGENT,
+use ocp_upstream_http::{
+    bearer_value, build_client, catalog_from_json, chained_user_agent, finish_headers,
+    is_valid_user_agent, normalize_base_url, pass_through_headers, read_bounded_body,
+    read_bounded_meter_body, response_head, send,
 };
+use reqwest::header::{AUTHORIZATION, HeaderValue};
 
 pub use exchange::OpenCodeGoExchange;
 pub use usage_ext::OpenCodeGoUsageExtension;
 
-use crate::error::{classify_error_status, classify_transport_error};
-
-/// Connect timeout for upstream TCP/TLS setup. No provider spec value exists;
-/// network-class failures feed the 60-second key cooldown of
-/// docs/specs/core/02-key-pool.md, so this stays short.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+use crate::error::classify_error_status;
 
 /// Total request timeout for the non-streaming `GET /v1/models` and
 /// `GET /v1/usage` endpoints (docs/specs/providers/01-opencode-go.md).
@@ -48,26 +45,13 @@ impl OpenCodeGoConfig {
     /// termination, private networks), not config enforcement. Userinfo,
     /// query, and fragment components never belong in a service base URL.
     pub fn new(base_url: String, user_agent: String) -> Result<Self, OpenCodeGoConfigError> {
-        let Ok(url) = reqwest::Url::parse(&base_url) else {
-            return Err(OpenCodeGoConfigError::InvalidBaseUrl);
-        };
-        let scheme_ok = matches!(url.scheme(), "http" | "https");
-        let surprises = !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some();
-        if !scheme_ok || url.host_str().is_none() || surprises {
-            return Err(OpenCodeGoConfigError::InvalidBaseUrl);
-        }
-        if user_agent.is_empty()
-            || !user_agent
-                .bytes()
-                .all(|b| (0x20..=0x7e).contains(&b) || b >= 0x80)
-        {
+        let base_url =
+            normalize_base_url(&base_url).ok_or(OpenCodeGoConfigError::InvalidBaseUrl)?;
+        if !is_valid_user_agent(&user_agent) {
             return Err(OpenCodeGoConfigError::InvalidUserAgent);
         }
         Ok(Self {
-            base_url: base_url.trim_end_matches('/').to_string(),
+            base_url,
             user_agent,
         })
     }
@@ -102,11 +86,7 @@ pub struct OpenCodeGoClient {
 impl OpenCodeGoClient {
     /// Creates a client handle; no network connection is opened eagerly.
     pub fn new(config: OpenCodeGoConfig) -> Result<Self, OpenCodeGoConfigError> {
-        let http = reqwest::Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .use_rustls_tls()
-            .build()
-            .map_err(|_| OpenCodeGoConfigError::TransportInit)?;
+        let http = build_client().map_err(|_| OpenCodeGoConfigError::TransportInit)?;
         Ok(Self { config, http })
     }
 
@@ -125,41 +105,15 @@ impl OpenCodeGoClient {
         credential: &UpstreamCredential,
     ) -> Result<reqwest::RequestBuilder, UpstreamError> {
         let managed = ["authorization", "x-opencode-session", "user-agent"];
-        let mut map = HeaderMap::new();
-        for header in headers {
-            if managed.contains(&header.name().to_ascii_lowercase().as_str()) {
-                continue;
-            }
-            let name = HeaderName::try_from(header.name())
-                .map_err(|_| UpstreamError::MalformedResponse)?;
-            let value = HeaderValue::from_str(header.value())
-                .map_err(|_| UpstreamError::MalformedResponse)?;
-            map.append(name, value);
-        }
-        let bearer = format!("Bearer {}", credential.expose());
-        let auth = HeaderValue::from_str(&bearer).map_err(|_| UpstreamError::InvalidCredential)?;
-        map.insert(AUTHORIZATION, auth);
+        let mut map = pass_through_headers(headers, &managed)?;
+        map.insert(AUTHORIZATION, bearer_value(credential)?);
         if let Some(session) = session_id {
             let value =
                 HeaderValue::from_str(session).map_err(|_| UpstreamError::MalformedResponse)?;
             map.insert("x-opencode-session", value);
         }
-        let agent =
-            HeaderValue::from_str(user_agent).map_err(|_| UpstreamError::MalformedResponse)?;
-        map.insert(USER_AGENT, agent);
-        // Nothing on this path decompresses, and usage metering reads the body
-        // as it passes, so the client's own encoding preference never applies.
-        // `insert` replaces any pass-through value.
-        map.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+        finish_headers(&mut map, user_agent)?;
         Ok(builder.headers(map))
-    }
-
-    fn chained_user_agent(&self, request: &UpstreamRequest) -> String {
-        if request.user_agent().is_empty() {
-            self.config.user_agent().to_string()
-        } else {
-            format!("{} {}", self.config.user_agent(), request.user_agent())
-        }
     }
 
     async fn get_bytes(
@@ -173,18 +127,15 @@ impl OpenCodeGoClient {
             .timeout(METER_ENDPOINT_TIMEOUT);
         let builder =
             Self::apply_headers(builder, &[], None, self.config.user_agent(), credential)?;
-        let mut response = builder
-            .send()
-            .await
-            .map_err(|e| classify_transport_error(&e))?;
+        let mut response = send(builder).await?;
         let status = response.status().as_u16();
         if !(200..=299).contains(&status) {
-            let body = wire::read_bounded_body(&mut response).await;
+            let body = read_bounded_body(&mut response).await;
             return Err(
                 classify_error_status(status, &body).unwrap_or(UpstreamError::MalformedResponse)
             );
         }
-        let bytes = wire::read_bounded_meter_body(&mut response).await?;
+        let bytes = read_bounded_meter_body(&mut response).await?;
         Ok(bytes)
     }
 }
@@ -201,7 +152,7 @@ impl UpstreamClient for OpenCodeGoClient {
             .http
             .post(self.endpoint(request.path()))
             .body(request.body().to_vec());
-        let agent = self.chained_user_agent(&request);
+        let agent = chained_user_agent(self.config.user_agent(), &request);
         let builder = Self::apply_headers(
             builder,
             request.headers(),
@@ -209,20 +160,17 @@ impl UpstreamClient for OpenCodeGoClient {
             &agent,
             credential,
         )?;
-        let mut response = builder
-            .send()
-            .await
-            .map_err(|e| classify_transport_error(&e))?;
+        let mut response = send(builder).await?;
         let status = response.status().as_u16();
         // Failover-relevant statuses become errors before the first byte so
         // the key pool never streams bytes from two keys (docs/specs/core/02-key-pool.md).
         if matches!(status, 401 | 403 | 429 | 500..=599) {
-            let body = wire::read_bounded_body(&mut response).await;
+            let body = read_bounded_body(&mut response).await;
             if let Some(error) = classify_error_status(status, &body) {
                 return Err(error);
             }
         }
-        let head = wire::response_head(&response);
+        let head = response_head(&response);
         Ok((head, OpenCodeGoExchange::new(response)))
     }
 
@@ -231,12 +179,7 @@ impl UpstreamClient for OpenCodeGoClient {
         credential: &UpstreamCredential,
     ) -> Result<ModelCatalog, UpstreamError> {
         let bytes = self.get_bytes("/v1/models", credential).await?;
-        // The catalog is a byte-identical pass-through, but the boundary still
-        // validates that the payload is JSON at all before caching it.
-        if serde_json::from_slice::<serde_json::Value>(&bytes).is_err() {
-            return Err(UpstreamError::MalformedResponse);
-        }
-        Ok(ModelCatalog::from_bytes(bytes))
+        catalog_from_json(bytes)
     }
 
     fn priced_models(

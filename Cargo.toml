@@ -25,6 +25,7 @@ members = [
     "crates/storage/sql",
     "crates/upstream/contract",
     "crates/upstream/deepseek",
+    "crates/upstream/http",
     "crates/upstream/local-openai",
     "crates/upstream/opencode-go",
     "crates/upstream/mocks/opencode-go",

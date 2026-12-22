@@ -14,7 +14,6 @@ mod exchange;
 mod price;
 mod priced;
 mod usage_ext;
-mod wire;
 
 pub use client::{DeepSeekClient, DeepSeekConfig, DeepSeekConfigError};
 pub use exchange::DeepSeekExchange;

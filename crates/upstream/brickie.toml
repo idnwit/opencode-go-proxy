@@ -7,6 +7,13 @@ desc = "Provider-neutral upstream streaming, catalog, and meter ports"
 independent = true
 
 [[brick]]
+name = "http"
+members = ["path:http/"]
+tags = ["adapter"]
+desc = "HTTP transport mechanics shared by the provider adapters"
+independent = true
+
+[[brick]]
 name = "opencode-go"
 members = ["path:opencode-go/"]
 tags = ["adapter"]
@@ -29,6 +36,17 @@ name = "mocks"
 members = ["path:mocks/opencode-go/", "path:mocks/deepseek/", "path:mocks/local-openai/"]
 tags = ["fake"]
 desc = "Reusable mock provider servers for end-to-end tests and dev containers"
+
+[[rule]]
+from = "http"
+to = "contract"
+reason = "Shared transport returns the provider port's heads, errors, and exchange"
+
+[[link]]
+from = "http"
+to = "contract"
+kinds = ["uses", "implements"]
+reason = "Shared transport maps HTTP responses onto the provider port"
 
 [[rule]]
 from = "local-openai"

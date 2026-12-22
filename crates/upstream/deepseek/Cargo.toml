@@ -6,6 +6,7 @@ edition.workspace = true
 
 [dependencies]
 ocp-upstream-contract = { path = "../../../crates/upstream/contract" }
+ocp-upstream-http = { path = "../../../crates/upstream/http" }
 ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
 ocp-pipeline-transforms = { path = "../../../crates/pipeline/transforms" }
 reqwest = { version = "0.12.12", default-features = false, features = [
@@ -14,7 +15,6 @@ reqwest = { version = "0.12.12", default-features = false, features = [
 ] }
 serde = { version = "1.0.210", features = ["derive"] }
 serde_json = "1.0.128"
-tokio = { version = "1.41", features = ["time"] }
 
 [dev-dependencies]
 tokio = { version = "1.41", features = [
