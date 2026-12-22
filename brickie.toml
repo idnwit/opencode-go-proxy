@@ -157,12 +157,6 @@ kinds = ["uses"]
 reason = "Metering consumes usage observations produced by egress transforms"
 
 [[link]]
-from = "upstream"
-to = "pipeline/transforms"
-kinds = ["uses"]
-reason = "Provider adapters implement the usage-extension port with provider-specific extraction moved out of the pipeline"
-
-[[link]]
 from = "app"
 to = "edge/http"
 kinds = ["uses"]
@@ -352,4 +346,5 @@ lines = 20
 from = "app"
 to = "upstream/mocks"
 kinds = ["uses"]
+scope = "test"
 reason = "End-to-end tests boot the reusable mock provider servers in-process"
