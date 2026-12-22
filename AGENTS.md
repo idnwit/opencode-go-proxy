@@ -4,10 +4,10 @@ Entry point for AI agents and humans working in this repo. Read this first, then
 
 ## Project
 
-**opencode-go-proxy** — a multi-tenant key-pool gateway in Rust for opencode-go inference.
-It rotates a pool of upstream keys, issues internal member tokens, enforces per-member and team quotas, meters usage, and ships an admin/member web console. Downstream it exposes the three agent protocols as a thin pass-through edge; upstream translation is opencode-go's job. Unknowns stay as `TBD:` in specs.
+**opencode-go-proxy** — a multi-tenant key-pool gateway in Rust for LLM inference; opencode-go is the reference provider.
+It rotates a pool of upstream keys, issues internal member tokens, enforces per-member and team quotas, meters usage, and ships an admin/member web console. Downstream it exposes the three agent protocols as a thin pass-through edge; protocol translation exists only inside provider adapters that need it (`docs/specs/core/09-protocol-translation.md`). Unknowns stay as `TBD:` in specs.
 
-Repo state: bootstrap. Specs and modular boundaries lead; implementation follows.
+Repo state: implemented two-service workspace. Specs and modular boundaries lead; implementation follows.
 Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit (see `.rules/engineering.md`).
 
 ## Map
@@ -16,12 +16,15 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit 
 |---|---|
 | `README.md` | Project overview, target architecture, roadmap |
 | `docs/README.md` | Docs index |
-| `docs/specs/` | Normative behavior contracts: `core/` and `providers/` |
+| `docs/specs/` | Normative behavior contracts: `core/`, `providers/`, and `console/` |
 | `docs/architecture/` | Rust implementation architecture and module boundaries |
 | `.rules/` | Working rules. All apply, always |
 | `BRICKIE.md` | Modular crate-graph philosophy adapted from Lattice |
-| `Cargo.toml` | Current Rust package manifest |
-| `src/` | Current bootstrap binary |
+| `Cargo.toml` | Rust workspace manifest |
+| `brickie.toml` | Root crate graph and rules |
+| `crates/` | Library crates grouped by subsystem |
+| `bins/` | Boot binaries: `proxy` and `console` |
+| `docs/roadmap.md` | Ordered implementation steps (`RM-id`) |
 
 ## Sources of truth
 

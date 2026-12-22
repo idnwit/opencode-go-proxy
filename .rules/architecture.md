@@ -11,23 +11,11 @@ Module layering, forbidden edges, ownership, and size budgets. `BRICKIE.md` owns
 1. Domain roots expose **what** the system can do, not **how** it is implemented.
 2. Capability contracts live at the visible root of their domain.
 3. Implementations live below provider- or mechanism-specific leaves.
-4. Leaf names name concrete mechanisms: `provider-opencode-go`, `http-ingress`, `config-file`.
+4. Leaf names name concrete mechanisms: `upstream/opencode-go`, `edge/http`, `storage/sql`.
 5. The folder tree is the architecture tree.
 6. Composition roots choose implementation leaves. Contracts do not change when production and tests choose different leaves.
 
-Target proxy shape:
-
-```text
-crates/
-├─ downstream-api/       neutral inference types
-├─ proxy-core/           routing, normalization, cancellation, buffering
-├─ provider-contract/    adapter interface and capability taxonomy
-├─ provider-opencode-go/ opencode-go wire translation
-├─ http-ingress/         HTTP transport adapter
-└─ config/               configuration schema and validation
-bins/
-└─ opencode-go-proxy/    thin composition root
-```
+Target proxy shape: [docs/architecture/01-target-layout.md](../docs/architecture/01-target-layout.md).
 
 Create crates lazily. Do not create empty architecture.
 

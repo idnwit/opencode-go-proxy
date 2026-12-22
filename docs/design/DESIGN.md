@@ -57,7 +57,7 @@ Canonical implementations live in `components.html` with every state. Class name
 | modal | `dialog.modal` | form state, reveal state |
 | detail drawer | `.detail-drawer` | open, metadata rows |
 | inline edit cell | `.quota-edit` | read state, edit state |
-| policy editor | `.policy-field` `.policy-row` | token rows, cost rows, add-cap |
+| policy editor | `.policy-field` `.policy-row` | cost rows, add-cap |
 | banner | `.banner` | warn (quota near), err (quota exhausted) |
 | empty state | `.empty-state` | teaching text + one CTA |
 | form row | `.form-row` | inline add-member pattern |
@@ -70,8 +70,8 @@ Rules:
 1. Numeric columns in tables are right-aligned mono tabular-nums; text columns left.
 2. Every destructive action is a `.btn-text` that turns red on hover, with `hx-confirm`.
 3. Buttons: one `.btn-primary` per view maximum.
-4. Cost and token caps in the policy editor use the same row pattern; cost inputs carry a `$` prefix label and accept dollars, stored as micro-USD.
-5. Quota displays in tables use compact policy format: `500k total · $50 cost · 2 model caps`.
+4. The policy editor caps cost only; cost inputs carry a `$` prefix label and accept dollars, stored as micro-USD.
+5. Quota displays in tables use compact policy format: `$50 cost · 2 model caps`.
 6. Charts: single accent fill by default; categorical series use `--chart-1..6` in fixed order; no gridlines except baseline. Time-series panels use `UPlotChart`: the server renders the SVG fallback and an HTML-escaped `data-fe-chart` JSON spec (never `dangerously_set_inner_html`); uPlot mounts client-side for zoom/hover when loaded, and panels sharing a `data-fe-sync` group sync cursors.
 
 ## Interaction budget

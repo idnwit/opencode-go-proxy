@@ -7,7 +7,7 @@ Abstract: Members see their own usage dashboard and request history. Admins see 
 
 ## Member dashboard
 
-1. Quota progress: usage against the sum of quota sources for the current month, with reset date. Cost is the primary dimension when present, with token progress shown alongside; a breakdown lists each source (private, each team) with its formatted allocation dimensions. Zero-source members see a blocked state naming missing quota sources, distinct from an exhausted finite quota.
+1. Quota progress: usage against the sum of quota sources for the current month, with reset date. Progress is measured in cost only; a breakdown lists each source (private, each team) with its formatted allocation dimensions. Zero-source members see a blocked state naming missing quota sources, distinct from an exhausted finite quota.
 2. Headline stats for the selected period: requests, tokens in/out, estimated cost.
 3. Usage over time: requests per day for the selected period, stacked by model.
 4. Breakdown table: per model — requests, tokens in/out, estimated cost.

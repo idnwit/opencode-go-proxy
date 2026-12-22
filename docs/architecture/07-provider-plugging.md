@@ -24,12 +24,14 @@ One adapter crate exposes four things:
 
 | Export | Shape | Purpose |
 |---|---|---|
-| `capabilities()` | static data | native protocols, session semantics, cost source, meter shape, catalog shape |
-| `config_schema()` | versioned JSON Schema document | console renders the add-key form; proxy validates sync payloads |
-| `assemble(config)` | ingress chain + egress chain + client | provider-specific transform pipe for one key's config |
-| `client(config)` | `UpstreamClient` implementation | transport, meter polling, catalog |
+| `definition()` | `ProviderDefinition` | id, name, balance support, stream-usage injection, versioned JSON Schema for the add-key form |
+| `validate_key(credential, config)` | pure check | console validates at creation; proxy validates sync payloads |
+| usage extension | `UsageExtension` implementation | provider-specific token, cost, and billing extraction |
+| client | `UpstreamClient` implementation | transport, meter polling, catalog |
 
-1. The registry is compile-time static: `crates/app` maps `ProviderId → factory`. No dynamic loading; the workspace stays 100% Rust with brickie-enforced boundaries.
+`crates/app` assembles the client and usage extension for one key's config (`ProviderAssemblyConfig::assemble`).
+
+1. The registry is compile-time static: `crates/app` maps each provider id to its assembly function. No dynamic loading; the workspace stays 100% Rust with brickie-enforced boundaries.
 2. `edge` and `kernel` depend only on the provider-neutral port types. Provider crates depend on `pipeline` primitives; nothing in `pipeline` or `kernel` depends on a provider crate.
 3. Key pools are separate `KeyPool` instances per provider — the pure state machine in `kernel/keypool` is instantiated per partition unchanged, satisfying horizontal growth: multi-provider adds no logic to the machine.
 4. The edge handler port carries an explicit catalog-access validation hook separate from provider catalog bytes. The provider router authenticates catalog discovery through one registered partition — every partition shares the same downstream account/quota validator — then renders only the alias table. Provider catalog payloads never fan out to downstream discovery.
@@ -49,7 +51,7 @@ egress:  [protocol decode?] → [usage extraction] → [cost completion?]
 
 ## Transform contract extension (enables translation)
 
-1. `Transform` gains an end-of-stream signal: `flush(&mut self, context) -> Vec<Action>`, invoked when the frame stream ends. Stateful translators need it to emit terminal frames; existing stateless transforms return empty.
+1. `Transform` will gain an end-of-stream signal (RM-B1, not implemented): `flush(&mut self, context) -> Vec<Action>`, invoked when the frame stream ends. Stateful translators need it to emit terminal frames; existing stateless transforms return empty.
 2. Translation machinery is a separate crate `crates/pipeline/translate/` (Phase B). The target end-state is a canonical intermediate representation of messages and stream events plus per-protocol decode and encode stages. The first implementation is deliberately narrower because only one provider-native target exists: Chat Completions-centric request converters and streaming state machines composed inside the provider adapter. Generalizing them into the canonical IR is required before adding a second provider-native target.
 3. Request-side translation buffers the whole request body before re-serializing — bounded by an explicit byte cap, since request bodies are non-streaming and finite. Response-side translation is event-by-event stateful and never buffers a whole stream; non-streaming translated responses buffer with the same explicit cap.
 4. Translation stages replace frames wholesale: the passthrough invariant applies to pass-through exchanges only, per `../specs/core/08-provider-routing.md` — the corpus test runs per provider with translation disabled.
@@ -77,20 +79,22 @@ sequenceDiagram
 
 ## Migration of existing opencode-go behavior
 
-| Currently in | Moves to |
+Status: done (RM-A3), except where a row says otherwise.
+
+| Was in | Now in |
 |---|---|
 | `IngressRewrite` session injection (`pipeline/transforms`) | `upstream/opencode-go` ingress stage |
 | `usage.opencode` extraction (`pipeline/transforms/usage.rs`) | `upstream/opencode-go` egress stage |
-| `UpstreamRequest.session_id` as mandatory field | optional boundary fact; adapters ignore or consume |
+| `UpstreamRequest.session_id` as mandatory field | still a mandatory field; adapters without session semantics ignore it |
 | `UpstreamUsage` rolling/weekly/monthly shape | stays — meters are optional per key already; meter-less providers simply never produce them |
 
 1. The migration is a move, not a rewrite: opencode-go behavior becomes the reference adapter proving the boundary.
-2. `free_models` and catalog derivation stay per-adapter. Cached provider snapshots remain internal availability/display data; the authenticated downstream catalog is the strict alias list of `10-model-aliases.md`.
+2. `free_models` and catalog derivation stay per-adapter. Cached provider snapshots remain internal availability/display data; the authenticated downstream catalog is the strict alias list of `../specs/core/10-model-aliases.md`.
 
 ## Open questions
 
 - TBD: does `translate/` need a streaming JSON incremental parser for large non-streaming translated responses, or is the bounded full-body buffer sufficient?
-- TBD: registry ergonomics — one factory trait object per provider, or a codegen'd match over a workspace-local enum? Trait objects preferred for horizontal growth, verify against brickie composite-export rules.
+- Resolved: the registry is a static match on provider id in `crates/app`, dispatching through the workspace-local `SharedUpstream` type (Config schema flow rule 4).
 
 ## Mock provider servers
 

@@ -71,7 +71,8 @@ Rules:
 4. `bare_marker` spreads valueless marker attributes such as `data-close-dialog` and `open`.
 5. Server-rendered `dialog.modal[open]` is promoted to a native modal with `showModal()` by the shell's small global script, giving focus trapping and an inert background; `autofocus` focuses the first form field.
 6. Form validation failures return a `200` htmx fragment with an inline error note so htmx swaps it visibly; non-htmx requests keep an error status and a styled error document. Successful form mutations redirect via `HX-Redirect` (or `303` without htmx) rather than swapping a full page into a modal target.
-7. Main-content htmx swaps use `HX-Reswap: outerHTML` so response fragments replace the existing `<main>` instead of nesting it; page navigation links opt into URL updates with `hx-push-url="true"`.
+7. The htmx history cache is disabled and purged: it would write token plaintext and traced prompts to `localStorage`. Responses carrying either also send `Cache-Control: no-store`.
+8. Main-content htmx swaps use `HX-Reswap: outerHTML` so response fragments replace the existing `<main>` instead of nesting it; page navigation links opt into URL updates with `hx-push-url="true"`.
 
 ## Interaction boundary
 
@@ -84,4 +85,4 @@ Rules:
 
 ## Open questions
 
-- TBD: should static assets move from CDN to self-hosted bundles?
+- Resolved: htmx and uPlot are vendored under `/static/*`; only web fonts still load from a CDN (Dependencies rule 3).

@@ -3,7 +3,7 @@
 Status: draft
 Owns: the quota model, per-member virtual quota composition, enforcement behavior, exhausted-quota experience
 
-Abstract: Quota is a multi-dimensional policy: a total token cap plus optional per-model caps. Admins configure policies once — privately per member, or per membership inside a team. A member's virtual quota is the sum of all their quota sources, dimension by dimension. Enforcement is a hard block at the proxy edge. Cost is the primary enforced dimension: it inherently weights input, output, and cached tokens by price. Token dimensions exist for hard ceilings, but operators should prefer cost.
+Abstract: Quota is a monthly cost policy: a total cap plus optional per-model caps, in micro-USD. Admins configure policies once — privately per member, or per membership inside a team. A member's virtual quota is the sum of all their quota sources, dimension by dimension. Enforcement is a hard block at the proxy edge. Cost is the only limited quantity: it already weights input, output, and cached tokens by price. Tokens are metered as statistics and never limited.
 
 ## Quota policy
 
@@ -11,8 +11,6 @@ One policy is a set of dimensions, each optional:
 
 | Dimension | Meaning |
 |---|---|
-| `tokens.total` | all tokens (input + output) per calendar month, any model |
-| `tokens.models.<id>` | tokens per calendar month on one exact model id |
 | `cost.total` | micro-USD per calendar month, any model, by computed cost |
 | `cost.models.<id>` | micro-USD per calendar month on one exact model id, by computed cost |
 
@@ -21,6 +19,8 @@ One policy is a set of dimensions, each optional:
 3. Per-model dimensions use exact upstream model ids only; no patterns in v1. `TBD: wildcard patterns like kimi-*`
 4. The quota period is the UTC calendar month, matching the upstream reset cadence.
 5. New dimensions (request counts, per-protocol caps) may be added later; unknown dimensions must not break older readers.
+6. Legacy `tokens.total` and `tokens.models.<id>` dimensions in stored policies are ignored on read and dropped at the next policy write. A policy that held only token dimensions reads as an empty source, so it limits nothing until an admin sets a cost cap.
+7. Usage without a known cost consumes no quota. A provider that reports no cost and has no price list is therefore never limited by quota.
 
 ## Virtual quota composition
 
@@ -30,9 +30,9 @@ Quota sources: the member's private policy, plus the face-value policy of every 
 virtual[dim] = private_policy[dim] + Σ team_policy[dim] over memberships
 ```
 
-Dimension-wise, for each of `tokens.total`, `tokens.models.<id>`, `cost.total`, `cost.models.<id>`. A `null` (unlimited) dimension in any source makes that dimension unlimited. Team allocation semantics live in `05-teams.md`.
+Dimension-wise, for each of `cost.total`, `cost.models.<id>`. A `null` (unlimited) dimension in any source makes that dimension unlimited. Team allocation semantics live in `05-teams.md`.
 
-Cost dimensions measure the upstream-reported cost normalized to micro-USD — see `../../core/04-metering.md`. opencode-go reports cost on every response, so no proxy-side price computation exists in v1.
+Cost dimensions measure the upstream-reported cost normalized to micro-USD — see `../core/04-metering.md`. opencode-go reports cost on every response, so no proxy-side price computation exists in v1.
 
 1. Composition is additive over face values; there are no overrides, and other members' usage never enters the computation.
 2. A member with zero quota sources is fully blocked — every request rejects. A member with sources that carry no finite dimension (all unlimited or empty) is unmetered for enforcement but still metered for stats.
@@ -49,11 +49,11 @@ flowchart TD
     Dims -->|no| Proxy[proxy normally]
 ```
 
-1. Every finite dimension is checked — token and cost, total and per-model — at request start only; in-flight requests and streams finish.
+1. Every finite dimension is checked — total and per-model — at request start only; in-flight requests and streams finish.
 2. The verdict is computed by the console service inside auth validation (`../core/06-account-service.md`); the proxy edge only enforces it.
 3. Rejection returns `429` with the error envelope from `../core/01-downstream-api.md`, type `QuotaExceededError`, naming the exhausted dimension and the reset date.
 4. Concurrent requests may cross a limit slightly; no compensation logic. Usage not yet reported back also evades enforcement — see `../core/04-metering.md`.
-5. Cache-read tokens count toward every dimension at face value. `TBD: confirm — they cost less upstream`
+5. A member with zero quota sources is rejected naming `cost.total`.
 
 ## Member-facing behavior
 
@@ -63,10 +63,10 @@ flowchart TD
 
 ## Admin management
 
-1. Admins edit the private policy on the member view and the uniform per-member team policy on the team detail view (`05-teams.md`); the editor offers a dollar cost cap first and an optional token cap, matching the cost-primary policy model.
+1. Admins edit the private policy on the member view and the uniform per-member team policy on the team detail view (`05-teams.md`); the editor offers one dollar cost cap.
 2. Changes apply to enforcement at the next request validation and are audit-logged with admin id, old and new value.
 3. Model ids offered in the editor come from the upstream catalog, never hardcoded.
-4. Quota displays format cost dimensions as dollars and token dimensions as compact tokens; the two dimensions are never formatted through each other's unit.
+4. Quota displays format every dimension as dollars. Token counts may appear beside them as usage statistics, never as a limit.
 
 ## Invariants
 

@@ -34,14 +34,13 @@ Abstract: This file defines the terms used by all proxy specs. Add new concepts 
 | Account core | Provider-neutral logic for members, tokens, quotas, teams, usage records, and pool metadata |
 | Member | An internal user authenticated to the console through Clerk |
 | Member token | A downstream key created by a member through the console |
-| Quota | A per-member monthly token limit enforced at the proxy edge |
+| Quota | A per-member monthly cost limit enforced at the proxy edge |
 | Team | A named group of members used to organize quota grants |
 | Team membership | The bare join of one member to one team; carries no quota itself |
 | Team allocation | The team policy granted individually to every member of the team |
 | Quota policy | One set of quota dimensions: total cap plus optional per-model caps |
 | Quota dimension | One metered axis of a policy, e.g. `total` or `models.kimi-k3` |
 | Virtual quota | The dimension-wise sum of a member's private policy plus the face values of their team allocations |
-
 | Inference request | One downstream HTTP request carrying a model conversation |
 | Stream event | One ordered SSE unit of a streaming inference response |
 | Proxy API | The `/proxy/*` HTTP contract between the inference proxy and the console service |
