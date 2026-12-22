@@ -58,6 +58,7 @@ Components mirror `docs/design/DESIGN.md` names and stable class contracts.
 | `MiniMeter` / `MeterTone` | `components/data.rs` | `.mini-meter` rows and thresholds |
 | `RankRow` / `RankList` | `components/data.rs` | `.rank-row` list and empty state |
 | `RequestTable` / `RequestRowView` / `RequestStatusPill` | `components/requests.rs` | Request history table and rows |
+| Trace chat timeline | `components/trace_chat.rs` | Messages preview rows, tool cards, and usage foot |
 | `Modal` | `components/modal.rs` | `dialog.modal` shell |
 | `Sidebar` / `DocumentShell` / `MainColumn` / `SignInSplash` | `shell.rs` | Layouts L1 and L6 |
 | SVG charts | `svg.rs` | server-rendered chart geometry |
