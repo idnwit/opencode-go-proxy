@@ -1,6 +1,6 @@
 # Review
 
-Fresh-context review before decisions and merges.
+Fresh-context review before decisions and merges. Final design/architecture review: [final-review.md](final-review.md). Browser e2e runtime checks run beside it, never instead of it.
 
 - **Main agent** holds the context, drafts, and coordinates.
 - **Reviewer** is stateless and read-only, with a fresh context. It never sees chat history or the author's conclusion.

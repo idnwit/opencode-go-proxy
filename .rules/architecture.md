@@ -84,11 +84,26 @@ Leaf crates follow [BRICKIE.md](../BRICKIE.md) › Leaf crate shape. Crate roots
 | Budget | Limit | Enforced by |
 |---|---|---|
 | Function | ≤ 60 lines | review; clippy when configured |
-| File | ≤ 400 production lines, tests excluded | review |
+| File | target ≤ 300 production lines, hard ceiling 500, tests excluded | review |
 | Cognitive complexity | ≤ 15 | review; brickie when configured |
 | Spec file | ≤ 120 lines | `.rules/spec-organization.md` |
 
 A module that outgrows its responsibility splits by capability or mechanism rather than raising budgets silently.
+
+## Splitting a large file
+
+Split by layer first, then by concept. This applies to every crate; a layer that does not exist in a crate is skipped.
+
+| Layer | Holds | Never holds | Console example |
+|---|---|---|---|
+| UI kit | Reusable components that turn typed props into markup | Parsing, I/O, routing | `components/trace_chat.rs` |
+| Logic | Protocol, provider, codec, and reconciliation rules as pure functions | I/O, markup | `trace_messages/`, `admin_teams/quota_format.rs` |
+| Wiring | Pages, routes, `impl` of ports, transactions; calls the other two | Rules another layer could own | `pages/requests/trace_dialog.rs` |
+
+1. Wiring may use logic and the UI kit; the UI kit may use only view types from logic; logic uses neither.
+2. Provider-specific logic stays in `crates/upstream/<provider>`.
+3. Contract and wire-type crates have no layers, so they split by concept.
+4. A split is a pure move: behavior, public paths, and tests stay unchanged.
 
 ## Brickie
 
