@@ -1,6 +1,5 @@
 mod codec;
 mod compact;
-mod reduce;
 mod write;
 
 #[cfg(all(test, feature = "sqlite"))]
@@ -9,8 +8,8 @@ mod tests;
 use std::collections::BTreeMap;
 
 use ocp_metrics_engine::{
-    CompactionReport, IngestPoint, LabelSet, RangeQuery, Resolution, SampleValue, TimeSeriesStream,
-    auto_resolution, plan_compaction,
+    CompactionReport, IngestPoint, LabelSet, MetricName, QueryPlan, RangeFold, RangeQuery,
+    TimeSeriesStream, plan_compaction,
 };
 use ocp_storage_contract::{StorageError, TimeSeriesStore};
 
@@ -19,9 +18,8 @@ use crate::error::map_error;
 use crate::models::{TsSampleRow, TsSeriesRow};
 use crate::row_lock::MAX_WRITE_ATTEMPTS;
 use crate::storage::begin_tx;
-use codec::decode_sample;
+use codec::{decode_labels, decode_sample};
 use compact::{compact_chunk, prune_expired_batches};
-use reduce::{build_streams, match_series_rows, validate_range_query};
 
 pub(crate) use write::ingest_batch_tx;
 
@@ -30,10 +28,24 @@ pub(crate) use write::ingest_batch_tx;
 /// consistent statement serves any realistic series count.
 const QUERY_SERIES_CHUNK: usize = 10_000;
 
+/// Returns the output labels of every stored series the query selects, by id.
+fn match_series_rows(
+    series_rows: Vec<TsSeriesRow>,
+    fold: &RangeFold<'_>,
+) -> Result<BTreeMap<String, LabelSet>, StorageError> {
+    let mut matched = BTreeMap::new();
+    for row in series_rows {
+        MetricName::new(&row.metric).map_err(|_| StorageError::Unavailable)?;
+        if let Some(projected) = fold.project(&decode_labels(&row.labels_encoded)?) {
+            matched.insert(row.series_id, projected);
+        }
+    }
+    Ok(matched)
+}
+
 async fn samples_in_range(
     executor: &mut dyn toasty::Executor,
-    query: &RangeQuery,
-    resolution: Resolution,
+    plan: QueryPlan,
     series_ids: &[&String],
 ) -> Result<Vec<TsSampleRow>, StorageError> {
     let fields = TsSampleRow::fields();
@@ -42,9 +54,9 @@ async fn samples_in_range(
         .filter(
             fields
                 .resolution()
-                .eq(resolution.as_str())
-                .and(fields.bucket_ts().ge(query.from_unix_s))
-                .and(fields.bucket_ts().lt(query.to_unix_s))
+                .eq(plan.resolution.as_str())
+                .and(fields.bucket_ts().ge(plan.from_unix_s))
+                .and(fields.bucket_ts().lt(plan.to_unix_s))
                 .and(fields.series_id().in_list(ids)),
         )
         .order_by(TsSampleRow::fields().series_id().asc())
@@ -85,43 +97,27 @@ impl TimeSeriesStore for SqlStorage {
     }
 
     async fn query_range(&self, query: &RangeQuery) -> Result<Vec<TimeSeriesStream>, StorageError> {
-        validate_range_query(query)?;
-        let resolution = query
-            .resolution
-            .unwrap_or_else(|| auto_resolution(query.to_unix_s - query.from_unix_s));
+        let mut fold = RangeFold::new(query).map_err(|_| StorageError::InvalidInput)?;
 
         let mut db = self.db();
         let series_rows = TsSeriesRow::filter_by_metric(query.metric.as_str())
             .exec(&mut db)
             .await
             .map_err(map_error)?;
-        let matched_series = match_series_rows(series_rows, query)?;
-
-        if matched_series.is_empty() {
-            return Ok(Vec::new());
-        }
+        let matched_series = match_series_rows(series_rows, &fold)?;
 
         // Ordered ids and rows keep each bucket's samples in series order, so
         // floating-point gauge sums do not depend on the query plan.
-        let mut series_ids: Vec<&String> = matched_series.keys().collect();
-        series_ids.sort_unstable();
-        let mut grouped: BTreeMap<LabelSet, BTreeMap<u64, Vec<SampleValue>>> = BTreeMap::new();
+        let series_ids: Vec<&String> = matched_series.keys().collect();
         for chunk in series_ids.chunks(QUERY_SERIES_CHUNK) {
-            for row in samples_in_range(&mut db, query, resolution, chunk).await? {
-                let Some(projected_labels) = matched_series.get(&row.series_id) else {
-                    continue;
-                };
-                let sample = decode_sample(&row)?;
-                grouped
-                    .entry(projected_labels.clone())
-                    .or_default()
-                    .entry(row.bucket_ts)
-                    .or_default()
-                    .push(sample);
+            for row in samples_in_range(&mut db, fold.plan(), chunk).await? {
+                if let Some(labels) = matched_series.get(&row.series_id) {
+                    fold.add(labels, row.bucket_ts, decode_sample(&row)?);
+                }
             }
         }
 
-        build_streams(grouped, query, resolution)
+        fold.finish().map_err(|_| StorageError::InvalidInput)
     }
 
     async fn compact_and_prune(

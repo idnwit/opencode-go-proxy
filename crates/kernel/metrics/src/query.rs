@@ -52,15 +52,7 @@ impl RangeQuery {
         group_by: Vec<String>,
         aggregation: Aggregation,
     ) -> Result<Self, TimeseriesError> {
-        if from_unix_s >= to_unix_s {
-            return Err(TimeseriesError::InvalidRange);
-        }
-        if let Aggregation::Quantile(q) = aggregation
-            && (!q.is_finite() || !(0.0..=1.0).contains(&q))
-        {
-            return Err(TimeseriesError::InvalidQuantile);
-        }
-        Ok(Self {
+        let query = Self {
             metric,
             matchers,
             from_unix_s,
@@ -68,7 +60,23 @@ impl RangeQuery {
             resolution,
             group_by,
             aggregation,
-        })
+        };
+        query.validate()?;
+        Ok(query)
+    }
+
+    /// Checks the window and the quantile. The fields are public, so a store
+    /// checks again before it plans the scan.
+    pub(crate) fn validate(&self) -> Result<(), TimeseriesError> {
+        if self.from_unix_s >= self.to_unix_s {
+            return Err(TimeseriesError::InvalidRange);
+        }
+        if let Aggregation::Quantile(q) = self.aggregation
+            && (!q.is_finite() || !(0.0..=1.0).contains(&q))
+        {
+            return Err(TimeseriesError::InvalidQuantile);
+        }
+        Ok(())
     }
 }
 

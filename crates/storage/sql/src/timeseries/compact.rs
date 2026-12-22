@@ -3,8 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use ocp_metrics_engine::{
-    CompactionReport, CompactionStep, Resolution, SampleValue, SeriesKey, align_bucket_start,
-    merge_sample,
+    CompactionReport, CompactionStep, Resolution, SampleValue, align_bucket_start, merge_sample,
 };
 use ocp_storage_contract::StorageError;
 use toasty::stmt::{Type, Value};
@@ -39,13 +38,6 @@ async fn delete_sample_row(
         .map_err(map_error)?;
     Ok(())
 }
-
-/// Series by id, and merged samples by `(bucket_ts, series_id)`: the order
-/// compaction locks its sources in, so ingest and compaction cannot deadlock.
-pub(super) type FoldedPoints<'a> = (
-    BTreeMap<String, &'a SeriesKey>,
-    BTreeMap<(u64, String), SampleValue>,
-);
 
 fn fold_compaction_candidates(
     candidates: Vec<TsSampleRow>,

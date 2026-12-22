@@ -3,13 +3,12 @@
 use std::collections::BTreeMap;
 
 use ocp_metrics_engine::{
-    IngestPoint, Resolution, SampleValue, SeriesKey, TimeseriesError, align_bucket_start,
+    IngestPoint, Resolution, SampleValue, SeriesKey, TimeseriesError, fold_ingest_points,
     merge_sample,
 };
 use ocp_storage_contract::StorageError;
 
 use super::codec::{decode_sample, encode_labels, encode_sample, series_id_for};
-use super::compact::FoldedPoints;
 use crate::error::map_error;
 use crate::models::{TsBatchRow, TsSampleRow, TsSeriesRow};
 use crate::row_lock::lock_row;
@@ -89,29 +88,29 @@ pub(super) async fn upsert_sample(
     Ok(())
 }
 
-fn fold_points(points: &[IngestPoint]) -> Result<FoldedPoints<'_>, StorageError> {
-    let mut series_by_id: BTreeMap<String, &SeriesKey> = BTreeMap::new();
-    let mut folded: BTreeMap<(u64, String), SampleValue> = BTreeMap::new();
-    for point in points {
-        let sid = series_id_for(&point.series);
-        series_by_id.entry(sid.clone()).or_insert(&point.series);
-        let bucket_ts = align_bucket_start(point.timestamp_unix_s, Resolution::Minute);
-        match folded.get_mut(&(bucket_ts, sid.clone())) {
-            Some(existing) => {
-                *existing =
-                    merge_sample(existing, &point.value).map_err(|_| StorageError::InvalidInput)?;
-            }
-            None => {
-                folded.insert((bucket_ts, sid), point.value.clone());
-            }
-        }
+/// Series by id, and merged samples by `(bucket_ts, series_id)`: the order
+/// compaction locks its sources in, so ingest and compaction cannot deadlock.
+type FoldedPoints = (
+    BTreeMap<String, SeriesKey>,
+    BTreeMap<(u64, String), SampleValue>,
+);
+
+fn fold_points(points: &[IngestPoint]) -> Result<FoldedPoints, StorageError> {
+    let mut series_by_id = BTreeMap::new();
+    let mut folded = BTreeMap::new();
+    for (series, bucket_ts, value) in
+        fold_ingest_points(points).map_err(|_| StorageError::InvalidInput)?
+    {
+        let sid = series_id_for(&series);
+        folded.insert((bucket_ts, sid.clone()), value);
+        series_by_id.insert(sid, series);
     }
     Ok((series_by_id, folded))
 }
 
 async fn ensure_series_rows(
     tx: &mut dyn toasty::Executor,
-    series_by_id: &BTreeMap<String, &SeriesKey>,
+    series_by_id: &BTreeMap<String, SeriesKey>,
 ) -> Result<(), StorageError> {
     for (sid, series) in series_by_id {
         let existing_series = TsSeriesRow::filter_by_series_id(sid)

@@ -141,7 +141,7 @@ fn ingest_batch_fails_atomically_on_incompatible_merge() {
         0,
         300,
         Some(Resolution::Minute),
-        Vec::new(),
+        vec!["model".into()],
         Aggregation::Sum,
     )
     .expect("valid query");
@@ -348,7 +348,7 @@ fn query_aggregates_histograms_and_computes_quantiles() {
     let streams = block_on(storage.query_range(&q_p95)).expect("p95");
     assert!((streams[0].points[0].value - 460.0).abs() < 1e-6);
 
-    // Sum returns total observation count; Avg returns sum / count = 2000 / 10 = 200.
+    // Sum returns the observed total; Avg returns sum / count = 2000 / 10 = 200.
     let q_sum = RangeQuery::new(
         metric.clone(),
         Vec::new(),
@@ -360,7 +360,7 @@ fn query_aggregates_histograms_and_computes_quantiles() {
     )
     .expect("query");
     let sum_streams = block_on(storage.query_range(&q_sum)).expect("sum");
-    assert_eq!(sum_streams[0].points[0].value, 10.0);
+    assert_eq!(sum_streams[0].points[0].value, 2000.0);
 
     let q_avg = RangeQuery::new(
         metric.clone(),
