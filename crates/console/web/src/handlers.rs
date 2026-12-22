@@ -6,7 +6,7 @@ use axum::response::{Html, IntoResponse, Response};
 
 use ocp_console_usecases::{ConsoleIdentity, Period, RequestFilters, TokenCreation};
 use ocp_kernel_accounts::{DownstreamKeyId, TokenName};
-use ocp_kernel_metering::UsageStatus;
+use ocp_kernel_metering::{UsageStatus, parse_utc_day_ms};
 
 use crate::ops::ConsoleOperations;
 use crate::pages;
@@ -45,7 +45,7 @@ fn parse_bound(value: Option<&String>) -> Option<u64> {
         return None;
     }
     if value.contains('-') {
-        return crate::fmt::parse_date_ms(value);
+        return parse_utc_day_ms(value);
     }
     value.parse::<u64>().ok()
 }
@@ -62,7 +62,7 @@ fn parse_filters(query: &HistoryQuery) -> RequestFilters {
     // unix-ms values round-trip exact window bounds unchanged.
     let to_ms = match query.to.as_deref().map(str::trim) {
         Some(value) if value.contains('-') => {
-            crate::fmt::parse_date_ms(value).map(|ms| ms.saturating_add(86_400_000))
+            parse_utc_day_ms(value).map(|ms| ms.saturating_add(86_400_000))
         }
         Some(value) if !value.is_empty() => value.parse::<u64>().ok(),
         _ => None,

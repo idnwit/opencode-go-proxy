@@ -21,7 +21,9 @@ use ocp_kernel_keypool::KeyId;
 use ocp_kernel_metering::{UsageCounters, UsageStatus};
 use ocp_metrics_engine::IngestPoint;
 use ocp_pipeline_core::ProtocolFamily;
-use ocp_storage_contract::{DEFAULT_PROVIDER, TimeSeriesStore, UsageRollupDelta, UsageStore};
+use ocp_storage_contract::{
+    DEFAULT_PROVIDER, TimeSeriesStore, UsageRollupDelta, UsageStore, protocol_key,
+};
 
 use crate::error::AccountError;
 use crate::ring_buffer::{LiveRequestEntry, RequestRingBuffer};
@@ -193,14 +195,6 @@ fn map_status(status: UsageStatusWire) -> UsageStatus {
     }
 }
 
-fn protocol_label(protocol: ProtocolWire) -> &'static str {
-    match protocol {
-        ProtocolWire::Messages => "messages",
-        ProtocolWire::Responses => "responses",
-        ProtocolWire::ChatCompletions => "chat-completions",
-    }
-}
-
 fn build_timeseries_points(now_unix_s: u64, entries: &[UsageRollupEntryWire]) -> Vec<IngestPoint> {
     // docs/specs/core/07-timeseries-metrics.md phase 4: dual-write is
     // minute-grain. Points are stamped at the batch wall-clock minute, not
@@ -216,7 +210,7 @@ fn build_timeseries_points(now_unix_s: u64, entries: &[UsageRollupEntryWire]) ->
             entry.provider()
         };
         let model = entry.model().filter(|m| !m.is_empty()).unwrap_or("unknown");
-        let protocol = protocol_label(entry.protocol());
+        let protocol = protocol_key(map_protocol(entry.protocol()));
 
         let completed = entry
             .completed_or_incomplete()

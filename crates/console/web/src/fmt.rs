@@ -4,6 +4,8 @@
 //! under $1 and two decimals above; quota costs display as whole dollars.
 //! Design-system rule 3: tabular numerals for every metric.
 
+use ocp_kernel_metering::utc_date;
+
 /// Formats token counts compactly: `1.24M`, `8.1k`, `342`.
 pub fn tokens(value: u64) -> String {
     if value >= 1_000_000 {
@@ -78,63 +80,15 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/// Returns the UTC civil `(year, month, day)` for unix seconds.
-pub(crate) fn civil(unix_secs: u64) -> (u64, u64, u64) {
-    // Howard Hinnant's civil-from-days algorithm, same family as the kernel's.
-    let days = (unix_secs / 86_400) as i64;
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if month <= 2 { year + 1 } else { year };
-    (year as u64, month as u64, day as u64)
-}
-
 /// Formats a unix-seconds UTC date as `Mar 02`.
 pub fn date(unix_secs: u64) -> String {
-    let (_year, month, day) = civil(unix_secs);
+    let (_year, month, day) = utc_date(unix_secs.saturating_mul(1_000));
     format!("{} {:02}", MONTHS[(month - 1) as usize], day)
 }
 
 /// Formats a unix-ms UTC timestamp as `Mar 02`.
 pub fn date_ms(unix_ms: u64) -> String {
     date(unix_ms / 1_000)
-}
-
-/// Parses a `YYYY-MM-DD` date input value into unix ms at UTC midnight.
-///
-/// Returns `None` for malformed input; the requests filter treats
-/// unparseable dates as absent rather than erroring, because filter state
-/// is user-editable URL text.
-pub(crate) fn parse_date_ms(value: &str) -> Option<u64> {
-    let mut parts = value.split('-');
-    let year: i64 = parts.next()?.parse().ok()?;
-    let month: i64 = parts.next()?.parse().ok()?;
-    let day: i64 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    // Howard Hinnant's days-from-civil, the inverse of [`civil`].
-    let shifted = if month <= 2 { year - 1 } else { year };
-    let era = shifted.div_euclid(400);
-    let yoe = shifted - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    u64::try_from(days).ok()?.checked_mul(86_400_000)
-}
-
-/// Formats a unix-ms UTC timestamp as the `YYYY-MM-DD` value a date input
-/// round-trips.
-pub(crate) fn date_input_value(unix_ms: u64) -> String {
-    let (year, month, day) = civil(unix_ms / 1_000);
-    format!("{year:04}-{month:02}-{day:02}")
 }
 
 /// Formats compact in/out token pairs: `8.1k/1.2k`.
@@ -359,24 +313,6 @@ mod tests {
             "unlimited",
             "case=unlimited"
         );
-    }
-
-    #[test]
-    fn date_input_roundtrip() {
-        let ms = parse_date_ms("2024-02-22").expect("valid date");
-        assert_eq!(date_input_value(ms), "2024-02-22", "case=roundtrip");
-        assert_eq!(ms, 1_708_560_000_000, "case=utc midnight");
-        let cases = [
-            "",
-            "2024-13-01",
-            "2024-02-32",
-            "not-a-date",
-            "2024-02",
-            "2024-02-22-extra",
-        ];
-        for case in cases {
-            assert_eq!(parse_date_ms(case), None, "case={case}");
-        }
     }
 
     #[test]
