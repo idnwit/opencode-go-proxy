@@ -63,11 +63,6 @@ impl UsageRollupRequest {
     pub fn entries(&self) -> &[UsageRollupEntryWire] {
         &self.entries
     }
-
-    /// Consumes the request and returns the batch id and rollup entries.
-    pub fn into_parts(self) -> (String, Vec<UsageRollupEntryWire>) {
-        (self.batch_id, self.entries)
-    }
 }
 
 /// Response of `POST /proxy/usage/rollup`.

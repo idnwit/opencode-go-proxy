@@ -1,4 +1,4 @@
-//! UTC calendar helpers shared by storage adapters.
+//! The UTC calendar day usage is bucketed by.
 
 /// Milliseconds per UTC day for day-group bucketing.
 const DAY_MS: u64 = 86_400_000;
@@ -35,6 +35,9 @@ mod tests {
             (1_704_067_200_000, "2024-01-01"),
             (1_708_560_000_000, "2024-02-22"),
             (951_782_400_000, "2000-02-29"),
+            (951_868_800_000, "2000-03-01"),
+            (1_704_067_199_999, "2023-12-31"),
+            (4_107_542_400_000, "2100-03-01"),
         ];
         for (ms, want) in cases {
             assert_eq!(utc_day_key(ms), want, "case ms={ms}");

@@ -1,5 +1,7 @@
 #![allow(clippy::too_many_arguments)]
 
+use ocp_kernel_metering::UsageCounters;
+use ocp_storage_contract::RollupKeyRef;
 use toasty::Model;
 
 #[derive(Model)]
@@ -142,6 +144,40 @@ pub(crate) struct UsageRollupRow {
     pub(crate) gen_ms_sum: u64,
     pub(crate) gen_output_tokens: u64,
     pub(crate) cost_known_requests: u64,
+}
+
+impl UsageRollupRow {
+    pub(crate) fn key(&self) -> RollupKeyRef<'_> {
+        RollupKeyRef {
+            utc_day: &self.utc_day,
+            user_id: &self.user_id,
+            downstream_key_id: &self.downstream_key_id,
+            provider: &self.provider,
+            model: &self.model,
+            protocol: &self.protocol,
+        }
+    }
+
+    pub(crate) fn counters(&self) -> UsageCounters {
+        UsageCounters {
+            requests: self.requests,
+            incomplete_requests: self.incomplete_requests,
+            failed_requests: self.failed_requests,
+            input_tokens: self.input_tokens,
+            output_tokens: self.output_tokens,
+            reasoning_tokens: self.reasoning_tokens,
+            cache_read_tokens: self.cache_read_tokens,
+            cache_write_tokens: self.cache_write_tokens,
+            cost_micro_usd: self.cost_micro_usd,
+            allowance: self.allowance,
+            first_byte_ms_sum: self.first_byte_ms_sum,
+            first_byte_count: self.first_byte_count,
+            total_ms_sum: self.total_ms_sum,
+            gen_ms_sum: self.gen_ms_sum,
+            gen_output_tokens: self.gen_output_tokens,
+            cost_known_requests: self.cost_known_requests,
+        }
+    }
 }
 
 #[derive(Model)]

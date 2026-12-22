@@ -18,7 +18,7 @@ use ocp_internal_api::{
     UsageStatusWire,
 };
 use ocp_kernel_accounts::{DownstreamKeyId, UserId};
-use ocp_kernel_metering::{UsageRecord, UsageStatus};
+use ocp_kernel_metering::{UsageCounters, UsageRecord, UsageStatus, utc_day_key};
 use ocp_pipeline_core::ProtocolFamily;
 
 use crate::client::InternalClient;
@@ -37,11 +37,6 @@ pub(crate) const REPORT_RETRY_BACKOFF_MS: u64 = 250;
 /// Field-for-field mirror of `docs/specs/core/04-metering.md`: observed
 /// fields attach, absent fields stay absent.
 pub fn to_wire(record: &UsageRecord) -> UsageRecordWire {
-    let protocol = match record.protocol() {
-        ProtocolFamily::AnthropicMessages => ProtocolWire::Messages,
-        ProtocolFamily::OpenAiResponses => ProtocolWire::Responses,
-        ProtocolFamily::OpenAiChatCompletions => ProtocolWire::ChatCompletions,
-    };
     let status = match record.status() {
         UsageStatus::Completed => UsageStatusWire::Completed,
         UsageStatus::Incomplete => UsageStatusWire::Incomplete,
@@ -55,7 +50,7 @@ pub fn to_wire(record: &UsageRecord) -> UsageRecordWire {
         attribution.downstream_key_id().as_str().to_owned(),
         attribution.upstream_key_id().as_str().to_owned(),
         attribution.session_id().as_str().to_owned(),
-        protocol,
+        protocol_to_wire(record.protocol()),
         status,
         record.total_ms(),
     )
@@ -138,31 +133,10 @@ type RollupKey = (
     String,
 );
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-struct RollupCounters {
-    requests: u64,
-    completed_or_incomplete: u64,
-    incomplete_requests: u64,
-    failed_requests: u64,
-    input_tokens: u64,
-    output_tokens: u64,
-    reasoning_tokens: u64,
-    cache_read_tokens: u64,
-    cache_write_tokens: u64,
-    cost_micro_usd: u64,
-    allowance: u64,
-    first_byte_ms_sum: u64,
-    first_byte_count: u64,
-    total_ms_sum: u64,
-    gen_ms_sum: u64,
-    gen_output_tokens: u64,
-    cost_known_requests: u64,
-}
-
 /// Thread-safe in-memory accumulator for 60s usage rollup batches.
 #[derive(Debug, Default)]
 pub struct UsageRollupAccumulator {
-    buckets: Mutex<HashMap<RollupKey, RollupCounters>>,
+    buckets: Mutex<HashMap<RollupKey, UsageCounters>>,
 }
 
 impl UsageRollupAccumulator {
@@ -181,61 +155,7 @@ impl UsageRollupAccumulator {
             record.protocol(),
             record.provider().to_owned(),
         );
-        let mut guard = self.buckets.lock();
-        let counters = guard.entry(key).or_default();
-        counters.requests = counters.requests.saturating_add(1);
-        match record.status() {
-            UsageStatus::Completed => {
-                counters.completed_or_incomplete =
-                    counters.completed_or_incomplete.saturating_add(1);
-            }
-            UsageStatus::Incomplete => {
-                counters.completed_or_incomplete =
-                    counters.completed_or_incomplete.saturating_add(1);
-                counters.incomplete_requests = counters.incomplete_requests.saturating_add(1);
-            }
-            UsageStatus::Failed => {
-                counters.failed_requests = counters.failed_requests.saturating_add(1);
-            }
-        }
-        counters.input_tokens = counters
-            .input_tokens
-            .saturating_add(record.input_tokens().unwrap_or(0));
-        counters.output_tokens = counters
-            .output_tokens
-            .saturating_add(record.output_tokens().unwrap_or(0));
-        counters.reasoning_tokens = counters
-            .reasoning_tokens
-            .saturating_add(record.reasoning_tokens().unwrap_or(0));
-        counters.cache_read_tokens = counters
-            .cache_read_tokens
-            .saturating_add(record.cache_read_tokens().unwrap_or(0));
-        counters.cache_write_tokens = counters
-            .cache_write_tokens
-            .saturating_add(record.cache_write_tokens().unwrap_or(0));
-        counters.cost_micro_usd = counters
-            .cost_micro_usd
-            .saturating_add(record.cost().map(|c| c.value()).unwrap_or(0));
-        if record.cost().is_some() {
-            counters.cost_known_requests = counters.cost_known_requests.saturating_add(1);
-        }
-        counters.allowance = counters
-            .allowance
-            .saturating_add(record.allowance().unwrap_or(0));
-        if let Some(fb) = record.first_byte_ms() {
-            counters.first_byte_ms_sum = counters.first_byte_ms_sum.saturating_add(fb);
-            counters.first_byte_count = counters.first_byte_count.saturating_add(1);
-            if record.total_ms() >= fb {
-                let gen_ms = record.total_ms() - fb;
-                if gen_ms > 0 {
-                    counters.gen_ms_sum = counters.gen_ms_sum.saturating_add(gen_ms);
-                    counters.gen_output_tokens = counters
-                        .gen_output_tokens
-                        .saturating_add(record.output_tokens().unwrap_or(0));
-                }
-            }
-        }
-        counters.total_ms_sum = counters.total_ms_sum.saturating_add(record.total_ms());
+        self.buckets.lock().entry(key).or_default().record(record);
     }
 
     /// Drains all non-empty buckets into a [`UsageRollupRequest`], or returns
@@ -258,8 +178,8 @@ impl UsageRollupAccumulator {
                         downstream_key_id.as_str().to_owned(),
                         model,
                         protocol_to_wire(protocol),
+                        c.requests.saturating_add(c.failed_requests),
                         c.requests,
-                        c.completed_or_incomplete,
                         c.input_tokens,
                         c.output_tokens,
                         c.reasoning_tokens,
@@ -284,64 +204,6 @@ impl UsageRollupAccumulator {
             .collect();
         Some(UsageRollupRequest::new(batch_id, entries))
     }
-
-    /// Adds pre-aggregated entries to the accumulator.
-    ///
-    /// Never feed it a batch that was already posted: the console may have
-    /// committed it (see `UsageRollupFlusher`).
-    pub fn merge_entries(&self, entries: Vec<UsageRollupEntryWire>) {
-        let mut guard = self.buckets.lock();
-        for entry in entries {
-            let key = (
-                entry.utc_day().to_owned(),
-                UserId::new(entry.user_id().to_owned()),
-                DownstreamKeyId::new(entry.downstream_key_id().to_owned()),
-                entry.model().map(str::to_owned),
-                protocol_from_wire(entry.protocol()),
-                entry.provider().to_owned(),
-            );
-            let counters = guard.entry(key).or_default();
-            counters.requests = counters.requests.saturating_add(entry.requests());
-            counters.completed_or_incomplete = counters
-                .completed_or_incomplete
-                .saturating_add(entry.completed_or_incomplete());
-            counters.incomplete_requests = counters
-                .incomplete_requests
-                .saturating_add(entry.incomplete_requests());
-            counters.failed_requests = counters
-                .failed_requests
-                .saturating_add(entry.failed_requests());
-            counters.input_tokens = counters.input_tokens.saturating_add(entry.input_tokens());
-            counters.output_tokens = counters.output_tokens.saturating_add(entry.output_tokens());
-            counters.reasoning_tokens = counters
-                .reasoning_tokens
-                .saturating_add(entry.reasoning_tokens());
-            counters.cache_read_tokens = counters
-                .cache_read_tokens
-                .saturating_add(entry.cache_read_tokens());
-            counters.cache_write_tokens = counters
-                .cache_write_tokens
-                .saturating_add(entry.cache_write_tokens());
-            counters.cost_micro_usd = counters
-                .cost_micro_usd
-                .saturating_add(entry.cost_micro_usd());
-            counters.allowance = counters.allowance.saturating_add(entry.allowance());
-            counters.first_byte_ms_sum = counters
-                .first_byte_ms_sum
-                .saturating_add(entry.first_byte_ms_sum());
-            counters.first_byte_count = counters
-                .first_byte_count
-                .saturating_add(entry.first_byte_count());
-            counters.total_ms_sum = counters.total_ms_sum.saturating_add(entry.total_ms_sum());
-            counters.gen_ms_sum = counters.gen_ms_sum.saturating_add(entry.gen_ms_sum());
-            counters.gen_output_tokens = counters
-                .gen_output_tokens
-                .saturating_add(entry.gen_output_tokens());
-            counters.cost_known_requests = counters
-                .cost_known_requests
-                .saturating_add(entry.cost_known_requests());
-        }
-    }
 }
 
 fn protocol_to_wire(protocol: ProtocolFamily) -> ProtocolWire {
@@ -350,67 +212,6 @@ fn protocol_to_wire(protocol: ProtocolFamily) -> ProtocolWire {
         ProtocolFamily::OpenAiResponses => ProtocolWire::Responses,
         ProtocolFamily::OpenAiChatCompletions => ProtocolWire::ChatCompletions,
     }
-}
-
-fn protocol_from_wire(protocol: ProtocolWire) -> ProtocolFamily {
-    match protocol {
-        ProtocolWire::Messages => ProtocolFamily::AnthropicMessages,
-        ProtocolWire::Responses => ProtocolFamily::OpenAiResponses,
-        ProtocolWire::ChatCompletions => ProtocolFamily::OpenAiChatCompletions,
-    }
-}
-
-fn utc_day_key(unix_ms: u64) -> String {
-    const DAY_MS: u64 = 86_400_000;
-    let days = i64::try_from(unix_ms / DAY_MS).unwrap_or(i64::MAX);
-    let (year, year_remaining) = year_from_days(days);
-    let (month, month_remaining) = month_from_days(year, year_remaining);
-    let day = month_remaining + 1;
-    format!("{year:04}-{month:02}-{day:02}")
-}
-
-/// Resolves the year containing day `days` since the unix epoch, returning
-/// the year and the zero-based day count within it.
-fn year_from_days(days: i64) -> (i64, i64) {
-    let cycles = days / 146_097;
-    let mut year = 1970 + cycles * 400;
-    let mut remaining = days - cycles * 146_097;
-    loop {
-        let year_len = if is_leap_year(year) { 366 } else { 365 };
-        if remaining < year_len {
-            return (year, remaining);
-        }
-        remaining -= year_len;
-        year += 1;
-    }
-}
-
-/// The length in days of `month` in `year`.
-fn month_len(year: i64, month: i64) -> i64 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        _ if is_leap_year(year) => 29,
-        _ => 28,
-    }
-}
-
-/// Resolves the month containing the zero-based day-of-year `remaining`,
-/// returning the one-based month and the zero-based day within it.
-fn month_from_days(year: i64, mut remaining: i64) -> (i64, i64) {
-    let mut month = 1i64;
-    loop {
-        let len = month_len(year, month);
-        if remaining < len {
-            return (month, remaining);
-        }
-        remaining -= len;
-        month += 1;
-    }
-}
-
-fn is_leap_year(year: i64) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
 
 #[cfg(test)]
@@ -534,7 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn accumulator_aggregates_drains_and_merges_back() {
+    fn accumulator_aggregates_and_drains() {
         let acc = UsageRollupAccumulator::new();
         assert!(acc.drain_batch("empty".to_owned()).is_none());
 
@@ -585,17 +386,5 @@ mod tests {
 
         // Drained accumulator is empty.
         assert!(acc.drain_batch("b-2".to_owned()).is_none());
-
-        // Merging entries back restores the bucket.
-        acc.merge_entries(batch.into_parts().1);
-        let restored = acc.drain_batch("b-3".to_owned()).expect("restored batch");
-        assert_eq!(restored.entries()[0].requests(), 3);
-        assert_eq!(restored.entries()[0].completed_or_incomplete(), 2);
-        assert_eq!(restored.entries()[0].incomplete_requests(), 1);
-        assert_eq!(restored.entries()[0].failed_requests(), 1);
-        assert_eq!(restored.entries()[0].input_tokens(), 19);
-        assert_eq!(restored.entries()[0].first_byte_ms_sum(), 360);
-        assert_eq!(restored.entries()[0].gen_ms_sum(), 3_360);
-        assert_eq!(restored.entries()[0].gen_output_tokens(), 26);
     }
 }

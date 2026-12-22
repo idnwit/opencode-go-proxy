@@ -2,7 +2,6 @@
 #![forbid(unsafe_code)]
 
 mod accounts;
-mod aggregate;
 mod alias;
 mod alias_migrate;
 mod codec;

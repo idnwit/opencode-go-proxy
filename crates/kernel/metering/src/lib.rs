@@ -1,6 +1,8 @@
 #![doc = include_str!("../README.md")]
 
 mod cost;
+mod counters;
+mod day;
 mod record;
 #[cfg(test)]
 mod tests;
@@ -10,6 +12,8 @@ use ocp_kernel_keypool::{KeyId, SessionId};
 use ocp_pipeline_core::ProtocolFamily;
 
 pub use cost::normalize_cost;
+pub use counters::UsageCounters;
+pub use day::utc_day_key;
 pub use record::record_from_observation;
 
 /// Integer micro-USD; floating point never enters metering or quota paths.

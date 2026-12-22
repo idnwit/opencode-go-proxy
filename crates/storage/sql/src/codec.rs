@@ -71,14 +71,6 @@ pub(crate) fn decode_token_status(encoded: &str) -> Result<TokenStatus, StorageE
     }
 }
 
-pub(crate) fn encode_protocol(protocol: ProtocolFamily) -> &'static str {
-    match protocol {
-        ProtocolFamily::AnthropicMessages => "messages",
-        ProtocolFamily::OpenAiResponses => "responses",
-        ProtocolFamily::OpenAiChatCompletions => "chat-completions",
-    }
-}
-
 pub(crate) fn decode_protocol(encoded: &str) -> Result<ProtocolFamily, StorageError> {
     match encoded {
         "messages" => Ok(ProtocolFamily::AnthropicMessages),

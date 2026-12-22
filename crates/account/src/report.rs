@@ -18,7 +18,7 @@ use ocp_internal_api::{
 };
 use ocp_kernel_accounts::{DownstreamKeyId, UserId};
 use ocp_kernel_keypool::KeyId;
-use ocp_kernel_metering::UsageStatus;
+use ocp_kernel_metering::{UsageCounters, UsageStatus};
 use ocp_metrics_engine::IngestPoint;
 use ocp_pipeline_core::ProtocolFamily;
 use ocp_storage_contract::{DEFAULT_PROVIDER, TimeSeriesStore, UsageRollupDelta, UsageStore};
@@ -149,30 +149,32 @@ fn map_live_entry(wire: &UsageRecordWire) -> LiveRequestEntry {
 
 /// Maps one wire rollup entry onto the storage rollup delta.
 fn map_rollup_delta(entry: &UsageRollupEntryWire) -> UsageRollupDelta {
-    UsageRollupDelta::new(
+    UsageRollupDelta::from_counters(
         entry.utc_day().to_owned(),
         UserId::new(entry.user_id()),
         DownstreamKeyId::new(entry.downstream_key_id()),
+        entry.provider().to_owned(),
         entry.model().map(str::to_owned),
         map_protocol(entry.protocol()),
-        entry.completed_or_incomplete(),
-        entry.input_tokens(),
-        entry.output_tokens(),
-        entry.reasoning_tokens(),
-        entry.cache_read_tokens(),
-        entry.cache_write_tokens(),
-        entry.cost_micro_usd(),
-        entry.allowance(),
+        UsageCounters {
+            requests: entry.completed_or_incomplete(),
+            incomplete_requests: entry.incomplete_requests(),
+            failed_requests: entry.failed_requests(),
+            input_tokens: entry.input_tokens(),
+            output_tokens: entry.output_tokens(),
+            reasoning_tokens: entry.reasoning_tokens(),
+            cache_read_tokens: entry.cache_read_tokens(),
+            cache_write_tokens: entry.cache_write_tokens(),
+            cost_micro_usd: entry.cost_micro_usd(),
+            allowance: entry.allowance(),
+            first_byte_ms_sum: entry.first_byte_ms_sum(),
+            first_byte_count: entry.first_byte_count(),
+            total_ms_sum: entry.total_ms_sum(),
+            gen_ms_sum: entry.gen_ms_sum(),
+            gen_output_tokens: entry.gen_output_tokens(),
+            cost_known_requests: entry.cost_known_requests(),
+        },
     )
-    .with_provider(entry.provider())
-    .with_incomplete_requests(entry.incomplete_requests())
-    .with_failed_requests(entry.failed_requests())
-    .with_first_byte_ms_sum(entry.first_byte_ms_sum())
-    .with_first_byte_count(entry.first_byte_count())
-    .with_total_ms_sum(entry.total_ms_sum())
-    .with_gen_ms_sum(entry.gen_ms_sum())
-    .with_gen_output_tokens(entry.gen_output_tokens())
-    .with_cost_known_requests(entry.cost_known_requests())
 }
 
 fn map_protocol(protocol: ProtocolWire) -> ProtocolFamily {
