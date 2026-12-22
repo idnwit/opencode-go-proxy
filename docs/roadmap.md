@@ -9,12 +9,12 @@ Abstract: Phase A lands multi-provider with identity pipes (no protocol translat
 
 | ID | Step | Traces to |
 |---|---|---|
-| RM-A{i} ✔ | Freeze provider-routing specs and amends (done in docs; verify rules pass) | `specs/core/08-provider-routing.md` |
-| RM-A{i} ✔ | Key records gain immutable `provider` id + validated `config_json`; pool sync carries both; usage vocabulary unchanged | `specs/core/08-provider-routing.md` §Per-key provider config, `architecture/07-provider-plugging.md` §Config schema flow |
-| RM-A{i} ✔ | Refactor opencode-go into the reference adapter: move `x-opencode-session` injection and `usage.opencode` extraction from `pipeline/transforms` into `upstream/opencode-go`; behavior byte-identical | `architecture/07-provider-plugging.md` §Migration |
-| RM-A{i} ✔ | Provider registry in `crates/app` + alias-target dispatch in `edge/forward` + one `KeyPool` instance per provider partition | `specs/core/08-provider-routing.md` §Routing, `architecture/07-provider-plugging.md` §Adapter shape |
-| RM-A{i} ✔ | Console add-key flow: pick provider first, form renders from the provider's JSON Schema, validate at creation | `architecture/07-provider-plugging.md` §Config schema flow |
-| RM-A{i} ✔ | deepseek adapter: client, identity pipe, no session stage, cost completion from configured price list | `specs/providers/02-deepseek.md` (to be written as part of the step) |
+| RM-A1 ✔ | Freeze provider-routing specs and amends (done in docs; verify rules pass) | `specs/core/08-provider-routing.md` |
+| RM-A2 ✔ | Key records gain immutable `provider` id + validated `config_json`; pool sync carries both; usage vocabulary unchanged | `specs/core/08-provider-routing.md` §Per-key provider config, `architecture/07-provider-plugging.md` §Config schema flow |
+| RM-A3 ✔ | Refactor opencode-go into the reference adapter: move `x-opencode-session` injection and `usage.opencode` extraction from `pipeline/transforms` into `upstream/opencode-go`; behavior byte-identical | `architecture/07-provider-plugging.md` §Migration |
+| RM-A4 ✔ | Provider registry in `crates/app` + alias-target dispatch in `edge/forward` + one `KeyPool` instance per provider partition | `specs/core/08-provider-routing.md` §Routing, `architecture/07-provider-plugging.md` §Adapter shape |
+| RM-A5 ✔ | Console add-key flow: pick provider first, form renders from the provider's JSON Schema, validate at creation | `architecture/07-provider-plugging.md` §Config schema flow |
+| RM-A6 ✔ | deepseek adapter: client, identity pipe, no session stage, cost completion from configured price list | `specs/providers/02-deepseek.md` |
 
 1. Pass-through invariants hold unchanged throughout Phase A; every step keeps all four verify gates green.
 2. RM-A3 is a pure move: no behavior change, proven by the existing passthrough corpus and shadow-copy tests.

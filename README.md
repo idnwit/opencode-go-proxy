@@ -23,7 +23,7 @@ flowchart LR
 | Auth | `Authorization: Bearer` or `x-api-key` with a member token (`ocp_…`); console routes never accept tokens |
 | Model admission | Strict alias-only: every request `model` must resolve to a configured alias; `/openai/v1/models` lists exactly the alias table |
 | Streaming | Byte-identical pass-through per event; no full-response buffering; exchange errors surface as stream failures |
-| Errors | Upstream-shaped JSON error envelope with typed codes (`unauthenticated`, `quota_exceeded`, `pool_exhausted`, `console_service_unreachable`, `upstream_unreachable`, `validation_error`) |
+| Errors | Upstream-shaped JSON error envelope with typed codes (`UnauthenticatedError`, `QuotaExceededError`, `PoolExhaustedError`, `ConsoleServiceUnreachableError`, `UpstreamUnreachableError`, `ValidationError`) |
 | Providers | `opencode-go`, `deepseek`, `local-openai`; one key pool per provider partition, dispatched by alias target |
 
 ### Key pool
@@ -43,7 +43,7 @@ flowchart LR
 |---|---|
 | Identity | Clerk-hosted sign-in (JWKS verification, handshake redirect) or `OCP_DEV_AUTH_EMAIL` dev mode; bootstrap admin emails |
 | Member tokens | Create, revoke, regenerate, per-token usage page, per-token/member trace toggles (captures request/response bodies in the live ring buffer) |
-| Quotas | Per-member private policy plus team policy; dimensions cover total and per-model tokens and cost (integer micro-USD); UTC calendar month windows |
+| Quotas | Per-member private policy plus team policy; dimensions cover total and per-model cost (integer micro-USD); tokens are statistics only; UTC calendar month windows |
 | Teams | Create/update/delete teams, add/remove members, per-member face-value quota allocation |
 | Usage metering | Token counts by class (input/output/reasoning/cache read/write), cost in integer micro-USD, upstream allowance, billing source; rollup flush every `OCP_USAGE_ROLLUP_INTERVAL_SECS` (default 60 s) |
 
@@ -76,7 +76,7 @@ Provider key config is validated against a JSON Schema rendered in the console a
 ### Storage and ops
 
 - Console storage: SQLite, PostgreSQL (`postgres://`, `postgresql://`), or MySQL (`mysql://`) via `OCP_DATABASE_URL`; `OCP_ACCOUNT_DB_PATH` remains a SQLite-only fallback.
-- Time-series metrics engine with rolling-resolution compaction (`crates/metrics-engine`); console spawns compaction every 300 s retaining 7 days of fine tiers.
+- Time-series metrics engine with rolling-resolution compaction (`crates/metrics-engine`); the console runs compaction every 300 s. Fine-tier retention is fixed by the [resolution ladder](docs/specs/core/07-timeseries-metrics.md); batch-deduplication records expire after 7 days.
 - Deterministic cores: key pool, quota, metering, and translate stages are pure and unit-tested; e2e suites cover remote, deepseek, and local-openai compositions plus upstream mocks under `crates/upstream/mocks/`.
 
 ## Quickstart (Docker)
@@ -139,7 +139,7 @@ Prebuilt binaries (`opencode-go-{proxy,console}-v*-x86_64-unknown-linux-musl.tar
 | Variable | Default / Required | Purpose |
 |---|---|---|
 | `OCP_SERVICE_TOKEN_PROXY` | **required** (≥32 chars) | Must match console service |
-| `OCP_CONSOLE_SERVICE_URL` | `http://127.0.0.1:8081` | Console base URL (HTTPS or loopback HTTP) |
+| `OCP_CONSOLE_SERVICE_URL` | `http://127.0.0.1:8081` | Console base URL (any structurally valid `http`/`https` URL; see [transport protection](docs/specs/core/06-account-service.md)) |
 | `OCP_EDGE_BIND` | `127.0.0.1:8080` | Listen address |
 | `OCP_UPSTREAM_BASE_URL` | `https://opencode.ai/inference/go` | opencode-go provider base URL override |
 | `OCP_DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek provider base URL override |
@@ -191,7 +191,7 @@ When `base_url` is omitted the proxy uses `OCP_LOCAL_OPENAI_BASE_URL`. Provider 
 
 ## DeepSeek provider
 
-The `deepseek` provider is a pass-through adapter for all three downstream protocols. Credentials use the `sk-…` shape (16–4096 printable chars). Per-key JSON config accepts `base_url` and a `prices` map of model → peak/off-peak input/output rates in USD per million tokens; unset prices fall back to the published DeepSeek rate card. Balance snapshots (`/user/balance`, `supports_balance`) surface on the console pool-key detail page; they do not gate eligibility.
+The `deepseek` provider is a pass-through adapter for all three downstream protocols. Credentials use the `sk-…` shape (16–4096 printable chars). Per-key JSON config accepts `base_url` and a `prices` map of model → peak/off-peak input/output rates in USD per million tokens; unset prices fall back to the published DeepSeek rate card. Balance snapshots (`/user/balance`, `supports_balance`) surface on the console pool-key detail page. A fresh unavailable balance excludes the key from selection without disabling it; unknown or stale balances do not.
 
 ## Development
 

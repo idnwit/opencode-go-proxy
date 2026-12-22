@@ -10,6 +10,7 @@ Configuration is environment-only:
 
 - `OCP_CONSOLE_BIND` — listener, default `127.0.0.1:8081`
 - `OCP_PUBLIC_BASE_URL` — public origin for redirects, default `http://127.0.0.1:8081`
+- `OCP_EDGE_PUBLIC_URL` — optional display-only edge URL rendered on `/how-to-use`
 - `OCP_SERVICE_TOKEN_PROXY` — required bearer token guarding `/proxy/*` (at least 32 characters)
 - `OCP_DATABASE_URL` — database URI (`sqlite:`, `postgres://`, `postgresql://`, `mysql://`), default `sqlite:ocp-account.sqlite`; the container image uses `sqlite:///data/account.sqlite`
 - `OCP_ACCOUNT_DB_PATH` — backward-compatible SQLite file path fallback when `OCP_DATABASE_URL` is unset

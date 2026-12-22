@@ -3,7 +3,7 @@
 Status: draft
 Owns: how the Rust implementation realizes the proxy / console-service separation
 
-Abstract: The system ships as two binaries. The inference proxy is a thin routing edge with no business persistence. The console service combines the server-rendered htmx web UI, the account core, and durable SQLite storage. It serves the htmx UI routes, including `/admin/*`, and the proxy-facing `/proxy/*` API. The behavior contracts live in `../specs/core/06-account-service.md`; this doc owns crate and runtime composition only.
+Abstract: The system ships as two binaries. The inference proxy is a thin routing edge with no business persistence. The console service combines the server-rendered htmx web UI, the account core, and durable SQL storage. It serves the htmx UI routes, including `/admin/*`, and the proxy-facing `/proxy/*` API. The behavior contracts live in `../specs/core/06-account-service.md`; this doc owns crate and runtime composition only.
 
 ## Decision context
 
@@ -16,12 +16,12 @@ flowchart LR
     C[downstream clients] -->|inference| P[proxy binary]
     P -->|/proxy validate, report, sync| W[console service binary]
     B[browsers] -->|htmx UI and /admin/*| W
-    W --> D[(SQLite /data/account.sqlite)]
+    W --> D[(SQLite / PostgreSQL / MySQL)]
     P -->|inference and meters| U[upstream providers]
 ```
 
 1. Two binaries: `proxy` and `console`. Single-process composition with in-memory adapters remains the dev/test path — both roles in one process.
-2. The proxy process holds no storage adapter at all; its only stateful runtime objects are the key pool state machine, sticky mappings, meter cache, and in-flight report delivery tasks.
+2. The proxy process holds no storage adapter at all; its only stateful runtime objects are the key pool state machine, sticky mappings, meter cache, alias table, ops counters, usage rollup accumulator, and in-flight report delivery tasks.
 3. The console service owns the storage port exclusively; it is the single writer for every persisted record type. Its account core and web UI share one process.
 4. Console UI handlers call account core use cases in process; no HTTP client or internal service token sits between them.
 
@@ -29,7 +29,7 @@ flowchart LR
 
 | Change | Consequence |
 |---|---|
-| `bins/account/` removed | `crates/app/` exposes proxy and console-service compositions; `bins/console` boots UI plus account core plus SQLite |
+| `bins/account/` removed | `crates/app/` exposes proxy and console-service compositions; `bins/console` boots UI plus account core plus SQL storage |
 | `crates/account/` becomes the account core | owns storage use cases, the pool runtime registry, and `/proxy/*` handlers; no `/internal/console/` or machine admin surface |
 | machine admin edge crate removed | `crates/edge/` serves inference only; all admin actions live in htmx `/admin/*` routes |
 | `crates/internal-api/` + `crates/internal-client/` | carry only the proxy-facing `/proxy/*` wire types and HTTP clients |
@@ -39,7 +39,7 @@ flowchart LR
 ## Runtime loops in the proxy
 
 1. **Validate**: synchronous call per inference request before upstream contact; failure rejects the request — fail closed.
-2. **Report**: at stream end the forwarding pipeline spawns one fire-and-forget task per usage record, off the response path; each task retries delivery up to 3 attempts with 250 ms backoff. Current v1 has no shared queue bound; a bounded in-memory queue with a worker is planned R10 hardening.
+2. **Report**: at stream end the forwarding pipeline spawns one fire-and-forget task per usage record, off the response path; each task retries delivery up to 3 attempts with 250 ms backoff. Current v1 has no shared queue bound; a bounded in-memory queue with a worker is planned hardening with no roadmap item yet (`TBD: roadmap ID`). Durable stats travel separately as periodic rollup batches over `POST /proxy/usage/rollup`; an unacknowledged batch is resent under its original batch id, so the console never counts it twice. SIGTERM or ctrl-c drains connections for at most 5 s, then flushes for at most 3 s.
 3. **Pool sync**: a periodic task posts runtime pool status and meters, receives the authoritative key set, and reconciles the key pool state machine — add, remove, enable, disable; runtime cooldown is never overridden.
 
 ## Consequences
@@ -62,12 +62,12 @@ flowchart LR
 
 1. The console-service binary composes `crates/storage/sql` through `SqlStorage` (supporting SQLite, PostgreSQL, and MySQL via Toasty).
 2. `OCP_DATABASE_URL` selects the database URI (`sqlite:`, `postgres://`, `postgresql://`, `mysql://`); the default is `sqlite:ocp-account.sqlite` (`OCP_ACCOUNT_DB_PATH` remains a backward-compatible SQLite file fallback). The Docker image uses `sqlite:///data/account.sqlite` on volume `/data`.
-3. Storage-level unique record ids make duplicate usage reports idempotent across restarts and concurrent deliveries.
+3. Usage reports feed only the in-memory ring buffer, deduplicated by record id in bounded RAM; dedupe does not survive a console restart. Durable usage is rollup rows, idempotent by batch id.
 4. Single-process dev/test composition keeps `storage/inmem`; the console service is durable.
-5. TBD: which retention policy should apply to persisted usage records?
+5. TBD: which retention policy should apply to persisted usage rollups?
 6. TBD: how should schema evolution beyond the initial schema be applied?
 
 ## Open questions
 
 - Resolved: single-process dev composition collapses the inter-service ports to in-process calls; the two-process smoke covers the HTTP path.
-- Resolved: durable storage adapter — the console-service binary uses SQLite; single-process dev/test keeps in-memory.
+- Resolved: durable storage adapter — the console-service binary uses `storage/sql`; single-process dev/test keeps in-memory.

@@ -19,15 +19,15 @@ flowchart LR
 ```
 
 1. A frame is one transport unit: headers block, body chunk, or one SSE event.
-2. The transform is a synchronous pure function: `(frame, context) → actions`. No async, no I/O inside. An end-of-stream `flush` signal (`07-provider-plugging.md`) lets stateful transforms emit terminal frames; stateless transforms return empty.
+2. The transform is a synchronous pure function: `(frame, context) → actions`. No async, no I/O inside. A planned end-of-stream `flush` signal (RM-B1, `07-provider-plugging.md`) will let stateful transforms emit terminal frames; stateless transforms will return empty.
 3. Actions: `forward(bytes)`, `replace(bytes)`, `emit(metering event)`, `drop`. `TBD: is drop ever valid downstream?`
 4. I/O lives at the pipeline edges only: frame readers, socket writers, metering sink.
 
 ## Rewrite stage (upstream direction)
 
 1. URL rewrite: downstream path suffix maps to the upstream base URL.
-2. Header rewrite: `Authorization` replaced, `x-opencode-session` injected or synthesized, `User-Agent` rewritten — per `../specs/core/01-downstream-api.md`.
-3. Optional body edit: injecting `stream_options.include_usage` is the one known case; implemented as a targeted JSON field edit, not a full parse. `TBD: confirmed needed? — pending live verification`
+2. Header rewrite: `Authorization` replaced and `User-Agent` rewritten — per `../specs/core/01-downstream-api.md`. Session injection is a provider-adapter stage (`07-provider-plugging.md`).
+3. Optional body edit: injecting `stream_options.include_usage` is the one known case; implemented as a targeted JSON field edit, not a full parse. It applies only to providers declaring `stream_usage_injection` (`../specs/core/08-provider-routing.md`).
 
 ## Parse-for-metering stage (downstream direction)
 
@@ -54,5 +54,5 @@ The byte-identical invariant scopes to pass-through exchanges: translated exchan
 
 ## Open questions
 
-- TBD: frame granularity for SSE — one `data:` line or one full event block?
+- Resolved: one SSE frame is one full event block, terminated by a blank line (`crates/pipeline/frames`).
 - TBD: does gzip/sse interaction require a decompression stage at the frame reader?

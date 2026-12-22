@@ -58,9 +58,9 @@ All locks are `parking_lot` types per `.rules/architecture.md` §Ownership rule 
 
 ### 7. Clerk JWKS cache — `crates/console/clerk/src/jwks.rs`
 
-- **Lock**: one `parking_lot::RwLock<CacheState>` (key set plus fetch instant) — read-mostly: lookup per authenticated request, rewrite on rotation.
-- **State protected**: cached JWKS keys and last-fetch time.
-- **Call sites**: `key_for` per authenticated console request; `refetch` on unknown `kid` bounded by a 30 s cooldown.
+- **Lock**: one `parking_lot::RwLock<CacheState>` (key set plus last-success and last-failure instants) — read-mostly: lookup per authenticated request, rewrite on rotation.
+- **State protected**: cached JWKS keys, last successful fetch, and last failed fetch.
+- **Call sites**: `key_for` per authenticated console request; `refetch` on unknown `kid` bounded by a 30 s cooldown after success and 5 s after failure.
 - **Why a lock**: the mutation itself — replacing the key vector — is trivially non-blocking. Crucially, the network fetch completes *before* the lock is ever acquired, so no guard is held across I/O.
 - **Why nothing simpler**: an actor would own the fetch and serialize single-flight naturally, but adds a task and a reply round-trip to every authenticated console request; the cooldown already bounds duplicate fetches adequately. If thundering-herd on key rotation becomes measurable, the actor upgrade is the documented next step.
 
@@ -68,7 +68,7 @@ All locks are `parking_lot` types per `.rules/architecture.md` §Ownership rule 
 
 - **Lock**: one `parking_lot::RwLock<HashMap<KeyId, CachedUsage>>` — read-mostly.
 - **State protected**: latest successful upstream meter poll per key.
-- **Call sites**: `insert` from the meter poll loop; `get`/`fresh` during `/admin/pool` renders.
+- **Call sites**: `insert` from the on-load meter refresh of the single-process composition; `get`/`fresh` during `/admin/pool` renders. The console service renders last-known sync state and never polls, so its cache stays empty.
 - **Why a lock**: per-key inserts and lookups are trivially non-blocking.
 - **Why nothing simpler**: `watch` would require rebuilding the whole map per key insert or holding a mutable sender — neither is simpler than fine-grained scoped inserts.
 
@@ -76,7 +76,7 @@ All locks are `parking_lot` types per `.rules/architecture.md` §Ownership rule 
 
 - **Lock**: one `parking_lot::Mutex<HashMap<RollupKey, RollupCounters>>` — write-frequent: one record per completed request.
 - **State protected**: pre-aggregated 60-second rollup buckets on the proxy edge.
-- **Call sites**: `record` inside the synchronous fire-and-forget `UsageSink` closure (including from `Drop` paths); `drain_batch`/`merge_entries` from the rollup flush loop.
+- **Call sites**: `record` inside the synchronous fire-and-forget `UsageSink` closure (including from `Drop` paths); `drain_batch` from `UsageRollupFlusher::flush`, driven by the app's rollup loop and its final shutdown flush. An unacknowledged batch waits in the flusher's loop-owned pending slot, outside this lock.
 - **Why a lock**: `record` must be callable from synchronous, possibly non-async contexts — the usage sink runs at stream finalization where no `.await` is available. A channel `send().await` is impossible there, and `try_send` would silently drop usage data under burst load, violating metering durability expectations.
 - **Why nothing simpler**: this is the one site where message passing is structurally impossible without changing the sink contract; the lock is the only correct mechanism. All operations are saturating-add CPU work.
 

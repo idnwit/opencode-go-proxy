@@ -3,7 +3,7 @@
 Status: draft
 Owns: Rust realization of `../specs/core/07-timeseries-metrics.md` and Grafana-style console time-series charts
 
-Abstract: Time-series normalization, bucketing, compaction math, and columnar chart alignment live in a dependency-free kernel kit. Persistence runs behind a hexagonal port (`TimeSeriesStore`) implemented by the SQL and in-memory adapters. The console renders charts with `uPlot` hydrated from server-escaped JSON script payloads without breaking sycamore SSR escaping.
+Abstract: Time-series normalization, bucketing, compaction math, and columnar chart alignment live in a dependency-free kit. Persistence runs behind a hexagonal port (`TimeSeriesStore`) implemented by the SQL and in-memory adapters. The console renders charts with `uPlot` hydrated from HTML-escaped `data-fe-chart` attributes without breaking sycamore SSR escaping.
 
 ## Crate responsibilities
 
@@ -34,12 +34,12 @@ flowchart LR
    - Phase 1: stubbed `TimeSeriesStore` implementation (`StorageError::Unavailable`).
    - Phase 2 (done): in-memory mirror matching SQL semantics for fast tests and dev mode.
 5. `crates/account` and `crates/app`:
-   - Phase 3 (active): `POST /proxy/usage/rollup` dual-writes each rollup batch idempotently into `UsageStore` (`usage_rollups`) and `TimeSeriesStore` (`ts_samples`, keyed by `batch_id` for `ocp_requests_total`, `ocp_tokens_total`, and `ocp_cost_micro_usd_total`). `usage_rollups` remains the read and quota enforcement source until a dedicated deprecation PR removes it.
+   - Phase 3 (active): `POST /proxy/usage/rollup` dual-writes each rollup batch idempotently into `UsageStore` (`usage_rollups`) and `TimeSeriesStore` (`ts_samples`, keyed by `batch_id` for `ocp_requests_total`, `ocp_tokens_total`, and `ocp_cost_micro_usd_total`). `usage_rollups` remains the source for totals, breakdowns, and quota enforcement until a dedicated deprecation PR removes it.
 
 ## Console charting (`uPlot`)
 
-1. The console adopts `uPlot` (~50 KB Canvas 2D time-series library) loaded via static `<script>` alongside `htmx.org` (`05-console-rendering.md`) or vendored static asset.
+1. The console adopts `uPlot` (~50 KB Canvas 2D time-series library) vendored as a static asset alongside htmx (`05-console-rendering.md`).
 2. Chart data never uses `dangerously_set_inner_html`:
    - Server handlers convert `Vec<TimeSeriesStream>` into `ColumnarTable` (`[timestamps, ...series]`) and serialize into HTML-escaped `data-fe-chart` attributes on chart container nodes, keeping server-rendered inline SVG sparklines/histograms as the no-JS fallback.
    - A small static initializer script reads `[data-fe-chart]` nodes on `DOMContentLoaded` and `htmx:afterSwap`, mounts `uPlot` instances sized to `.fe-panel` width (replacing the SVG fallback), and syncs cursors (`uPlot.sync`) across panels sharing the same `data-fe-sync` group.
-3. `usage_rollups` continues backing console chart queries during Phase 3 while time-series dual-write accumulates durable history before switching read paths in a follow-up PR.
+3. Per-model traffic charts on the unified usage screens and the pool-key charts read `TimeSeriesStore`. The member dashboard falls back to rollup rows; totals, breakdown tables, and quota enforcement still read `usage_rollups`.
