@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::Forwarder;
 use crate::material::KeyMaterialPort;
-use crate::validate::ValidatePort;
+use ocp_edge_api::ValidatePort;
 
 /// Parses a provider catalog payload into its model ids.
 ///

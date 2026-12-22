@@ -469,13 +469,13 @@ async fn include_usage_injected_for_chat_completions() {
 
 #[tokio::test]
 async fn trace_capture_follows_upstream_key_sync_flag() {
-    use ocp_edge_forward::TracePayload;
+    use ocp_edge_api::TracePayload;
     use ocp_internal_api::{AuthoritativeKeyWire, KeyMaterial};
     use std::sync::Mutex;
 
     let captured: Arc<Mutex<Vec<TracePayload>>> = Arc::new(Mutex::new(Vec::new()));
     let captured_sink = Arc::clone(&captured);
-    let sink: ocp_edge_forward::UsageSink = Arc::new(move |_record, trace| {
+    let sink: ocp_edge_api::UsageSink = Arc::new(move |_record, trace| {
         captured_sink.lock().expect("lock").push(trace);
     });
 

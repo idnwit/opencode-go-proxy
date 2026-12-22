@@ -76,7 +76,7 @@ Provider key config is validated against a JSON Schema rendered in the console a
 ### Storage and ops
 
 - Console storage: SQLite, PostgreSQL (`postgres://`, `postgresql://`), or MySQL (`mysql://`) via `OCP_DATABASE_URL`; `OCP_ACCOUNT_DB_PATH` remains a SQLite-only fallback.
-- Time-series metrics engine with rolling-resolution compaction (`crates/metrics-engine`); the console runs compaction every 300 s. Fine-tier retention is fixed by the [resolution ladder](docs/specs/core/07-timeseries-metrics.md); batch-deduplication records expire after 7 days.
+- Time-series metrics engine with rolling-resolution compaction (`crates/kernel/metrics`); the console runs compaction every 300 s. Fine-tier retention is fixed by the [resolution ladder](docs/specs/core/07-timeseries-metrics.md); batch-deduplication records expire after 7 days.
 - Deterministic cores: key pool, quota, metering, and translate stages are pure and unit-tested; e2e suites cover remote, deepseek, and local-openai compositions plus upstream mocks under `crates/upstream/mocks/`.
 
 ## Quickstart (Docker)

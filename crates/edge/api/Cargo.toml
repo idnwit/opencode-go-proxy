@@ -5,6 +5,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+ocp-kernel-accounts = { path = "../../../crates/kernel/accounts" }
+ocp-kernel-metering = { path = "../../../crates/kernel/metering" }
 ocp-pipeline-core = { path = "../../../crates/pipeline/core" }
 serde = { version = "1", features = ["derive"] }
 

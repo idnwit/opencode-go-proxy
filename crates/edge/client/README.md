@@ -22,7 +22,7 @@ Validation fails closed: transport failure, timeout, or a malformed response rej
 
 ## Dependencies
 
-Depends on `ocp-internal-api` (wire contract), `ocp-edge-forward` (port traits), kernel types for conversion, and `reqwest` (rustls) for transport.
+Depends on `ocp-internal-api` (wire contract), `ocp-edge-api` (port traits), kernel types for conversion, and `reqwest` (rustls) for transport.
 
 ## Tested behaviors
 

@@ -44,7 +44,7 @@ enum RetryStep<E: ocp_upstream_contract::UpstreamExchange> {
 impl<U, V, K> Forwarder<U, V, K>
 where
     U: UpstreamClient,
-    V: crate::validate::ValidatePort,
+    V: ocp_edge_api::ValidatePort,
     K: crate::material::KeyMaterialPort,
 {
     /// Runs the failover loop of docs/specs/core/02-key-pool.md: at most

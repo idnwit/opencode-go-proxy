@@ -8,13 +8,14 @@ members = [
     "crates/console/usecases",
     "crates/console/web",
     "crates/edge/api",
+    "crates/edge/client",
     "crates/edge/forward",
     "crates/edge/http",
     "crates/kernel/accounts",
     "crates/kernel/keypool",
     "crates/kernel/metering",
+    "crates/kernel/metrics",
     "crates/kernel/quota",
-    "crates/metrics-engine",
     "crates/pipeline/core",
     "crates/pipeline/frames",
     "crates/pipeline/transforms",
@@ -30,7 +31,6 @@ members = [
     "crates/upstream/mocks/deepseek",
     "crates/upstream/mocks/local-openai",
     "crates/internal-api",
-    "crates/internal-client",
     "crates/account",
 ]
 

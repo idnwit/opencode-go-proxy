@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use ocp_edge_forward::{TracePayload, UsageSink};
+use ocp_edge_api::{TracePayload, UsageSink};
 use ocp_internal_api::{
     ProtocolWire, UsageRecordWire, UsageReportRequest, UsageRollupEntryWire, UsageRollupRequest,
     UsageStatusWire,

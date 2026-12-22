@@ -14,16 +14,17 @@ workspace
 │  ├─ frames/          sans-I/O frame reader state machines
 │  ├─ transforms/      provider-neutral reusable transform primitives
 │  └─ translate/       Responses/Messages to Chat Completions translation (canonical IR is Phase B, `07-provider-plugging.md`)
-├─ crates/kernel/       pure inference-control subsystem
+├─ crates/kernel/       pure decision and math subsystem
 │  ├─ keypool/         sticky upstream-key selection, cooldown, failover
 │  ├─ metering/        usage normalization and append-only records
 │  ├─ quota/           quota dimensions, composition, enforcement
-│  └─ accounts/        member, token, team, role invariants
-├─ crates/metrics-engine/ pure time-series merge, ladder, compaction, and query math
+│  ├─ accounts/        member, token, team, role invariants
+│  └─ metrics/         time-series merge, ladder, compaction, and query math
 ├─ crates/edge/         downstream inference subsystem
-│  ├─ api/             endpoint, handler, streaming, error contracts
+│  ├─ api/             endpoint, streaming, caller-validation, usage-report, error contracts
 │  ├─ forward/         inference forwarding lifecycle
-│  └─ http/            HTTP transport adapter
+│  ├─ http/            HTTP transport adapter
+│  └─ client/          console-service HTTP client implementing the edge ports
 ├─ crates/storage/      persistence boundary
 │  ├─ contract/        account, usage, quota, upstream-key, alias, time-series ports
 │  ├─ inmem/           in-memory adapter, single-process dev/test
@@ -41,7 +42,6 @@ workspace
 │  ├─ web/             server-rendered htmx transport, including /admin/*
 │  └─ clerk/           Clerk identity adapter
 ├─ crates/internal-api/ proxy-facing wire contract kit
-├─ crates/internal-client/ proxy-facing HTTP clients
 ├─ crates/account/      account core: business state, sync registry, /proxy API
 ├─ crates/app/          composition-root library
 └─ bins/
@@ -54,14 +54,12 @@ workspace
 | L0 brick | Role | Capability |
 |---|---|---|
 | `pipeline` | independent kit | turns transport frames into forwarding, rewrite, and usage actions without I/O |
-| `kernel` | independent kit | decides key selection, usage meaning, quota, and membership without I/O |
-| `metrics-engine` | independent kit | owns time-series merge, resolution, compaction, and query math without I/O |
-| `edge` | feature | accepts downstream inference requests and forwards them upstream |
+| `kernel` | independent kit | decides key selection, usage meaning, quota, membership, and time-series math without I/O |
+| `edge` | feature | accepts downstream inference requests, validates and reports them, and forwards them upstream |
 | `storage` | adapter subsystem | persists accounts, usage, quota, upstream-key, model-alias, and time-series records behind ports |
 | `upstream` | adapter subsystem | reaches upstream providers while hiding provider transport and credentials |
 | `console` | feature | serves member and admin htmx pages, including `/admin/*` |
 | `internal-api` | independent kit | wire types for the `/proxy/*` service API between proxy and console service |
-| `internal-client` | adapter subsystem | HTTP clients carrying the `/proxy/*` contract |
 | `crates/account` | feature | account core for members, tokens, quotas, teams, usage, key metadata, and pool runtime registry; owns `/proxy/*` handlers |
 | `app` | composition root | chooses adapters, wires capabilities, and exposes the proxy and console-service applications |
 | `bins/proxy` | binary | boots the inference edge and delegates to `app` |
@@ -102,4 +100,4 @@ The normative graph, exports, links, and complexity budgets live in `brickie.tom
 
 ## Deployment topology (resolved)
 
-Two binaries exist: `bins/proxy` (routing edge only) and `bins/console` (console web UI plus account core plus durable storage plus the `/proxy/*` service API). See `03-two-binary.md` and `../specs/core/06-account-service.md`. The console binary composes the durable SQL adapter (`storage/sql`); in-memory single-process composition remains the dev/test path. `crates/internal-api/` owns the `/proxy/` wire contract; `crates/internal-client/` carries the proxy HTTP clients only. `storage` composes into the console service rather than the proxy, `edge` serves inference only, the machine admin edge crate is removed, and each binary boots its `crates/app` composition root.
+Two binaries exist: `bins/proxy` (routing edge only) and `bins/console` (console web UI plus account core plus durable storage plus the `/proxy/*` service API). See `03-two-binary.md` and `../specs/core/06-account-service.md`. The console binary composes the durable SQL adapter (`storage/sql`); in-memory single-process composition remains the dev/test path. `crates/internal-api/` owns the `/proxy/` wire contract; `crates/edge/client/` carries the proxy HTTP clients only. `storage` composes into the console service rather than the proxy, `edge` serves inference only, the machine admin edge crate is removed, and each binary boots its `crates/app` composition root.

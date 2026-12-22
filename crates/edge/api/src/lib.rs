@@ -1,6 +1,11 @@
 #![doc = include_str!("../README.md")]
 
 pub mod hop;
+mod usage;
+mod validate;
+
+pub use usage::{TracePayload, UsageSink};
+pub use validate::{ValidatePort, Validated};
 
 use std::fmt;
 use std::future::Future;

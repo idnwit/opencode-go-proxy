@@ -1435,6 +1435,8 @@ dependencies = [
 name = "ocp-edge-api"
 version = "0.2.0"
 dependencies = [
+ "ocp-kernel-accounts",
+ "ocp-kernel-metering",
  "ocp-pipeline-core",
  "serde",
 ]
@@ -1499,7 +1501,6 @@ version = "0.2.0"
 dependencies = [
  "axum",
  "ocp-edge-api",
- "ocp-edge-forward",
  "ocp-internal-api",
  "ocp-kernel-accounts",
  "ocp-kernel-keypool",

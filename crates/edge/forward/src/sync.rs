@@ -24,7 +24,7 @@ pub use wire::{ops_report_wire, priced_model_wire, runtime_report};
 impl<U, V, K> Forwarder<U, V, K>
 where
     U: UpstreamClient,
-    V: crate::validate::ValidatePort,
+    V: ocp_edge_api::ValidatePort,
     K: crate::material::KeyMaterialPort,
 {
     /// Builds the upstream half of one sync round: runtime status of every

@@ -4,6 +4,7 @@ Downstream inference subsystem. It accepts inference requests, coordinates the r
 
 | Child | Responsibility |
 |---|---|
-| `api` | endpoint, streaming-handler, and error contracts |
+| `api` | endpoint, streaming, caller-validation, usage-report, and error contracts |
 | `forward` | inference forwarding lifecycle |
 | `http` | HTTP transport adapter |
+| `client` | console-service HTTP client implementing the validation and usage ports |

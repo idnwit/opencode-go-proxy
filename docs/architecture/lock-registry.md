@@ -72,7 +72,7 @@ All locks are `parking_lot` types per `.rules/architecture.md` §Ownership rule 
 - **Why a lock**: per-key inserts and lookups are trivially non-blocking.
 - **Why nothing simpler**: `watch` would require rebuilding the whole map per key insert or holding a mutable sender — neither is simpler than fine-grained scoped inserts.
 
-### 9. Usage rollup accumulator — `crates/internal-client/src/report.rs`
+### 9. Usage rollup accumulator — `crates/edge/client/src/report.rs`
 
 - **Lock**: one `parking_lot::Mutex<HashMap<RollupKey, RollupCounters>>` — write-frequent: one record per completed request.
 - **State protected**: pre-aggregated 60-second rollup buckets on the proxy edge.

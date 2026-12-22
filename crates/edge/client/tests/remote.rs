@@ -10,7 +10,7 @@ use axum::response::IntoResponse;
 use axum::routing::{Router, post};
 use axum::{Json, body::Bytes};
 use ocp_edge_api::ErrorCode;
-use ocp_edge_forward::{TracePayload, ValidatePort};
+use ocp_edge_api::{TracePayload, ValidatePort};
 use ocp_internal_api::{
     PoolSyncRequest, PoolSyncResponse, QuotaVerdict, ServiceToken, UsageRollupRequest,
     ValidateResponse,
