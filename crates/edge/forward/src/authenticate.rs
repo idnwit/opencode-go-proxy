@@ -5,15 +5,11 @@
 //! sum of their private policy plus every team allocation, enforced at request
 //! start against month-to-date usage.
 
-use std::collections::BTreeMap;
-
 use ocp_edge_api::{DownstreamCredential, ErrorCode, ProxyError};
 use ocp_kernel_accounts::{DownstreamToken, Member, PlaintextToken, TokenStatus, hash_token};
-use ocp_kernel_quota::{
-    Dimension, ModelId, QuotaDecision, QuotaPeriod, UsageTotals, enforce, virtual_quota,
-};
+use ocp_kernel_quota::{ModelId, QuotaDecision, QuotaPeriod, UsageTotals, enforce, virtual_quota};
 use ocp_storage_contract::{
-    AccountStore, QuotaStore, StorageError, UsageAggregate, UsageGroup, UsageQuery, UsageStore,
+    AccountStore, QuotaStore, StorageError, UsageGroup, UsageQuery, UsageStore,
 };
 
 /// Authentication outcome: the enabled member and their active token.
@@ -98,7 +94,11 @@ where
         .query_usage(&query)
         .await
         .map_err(|e| quota_failed_closed(e, "usage"))?;
-    let totals = month_to_date_totals(&aggregates);
+    let totals = UsageTotals::from_model_costs(
+        aggregates
+            .iter()
+            .map(|row| (row.group(), row.cost_micro_usd())),
+    );
     match enforce(&quota, &totals, model, &period) {
         QuotaDecision::Allow => Ok(()),
         QuotaDecision::NoQuotaSources => Err(quota_error("member has no quota allocation")),
@@ -122,44 +122,4 @@ fn quota_failed_closed(error: StorageError, stage: &str) -> ProxyError {
         ErrorCode::QuotaExceededError,
         "quota allocation temporarily unreadable",
     )
-}
-
-/// Sums month-to-date usage per dimension from per-model aggregate rows.
-///
-/// Token dimensions sum input plus output tokens; cost dimensions sum
-/// normalized integer micro-USD.
-fn month_to_date_totals(aggregates: &[UsageAggregate]) -> UsageTotals {
-    let mut dimensions = BTreeMap::<Dimension, u64>::new();
-    for row in aggregates {
-        accumulate_row(&mut dimensions, row);
-    }
-    UsageTotals::from_dimensions(dimensions)
-}
-
-/// Adds saturating `amount` to one dimension total.
-fn add_dimension(dimensions: &mut BTreeMap<Dimension, u64>, dimension: Dimension, amount: u64) {
-    dimensions
-        .entry(dimension)
-        .and_modify(|total| *total = total.saturating_add(amount))
-        .or_insert(amount);
-}
-
-/// Accumulates one per-model aggregate row into the total and per-model
-/// dimensions of both tokens and cost.
-fn accumulate_row(dimensions: &mut BTreeMap<Dimension, u64>, row: &UsageAggregate) {
-    let model = ModelId::new(row.group()).ok();
-    let tokens = row.input_tokens().saturating_add(row.output_tokens());
-    if tokens > 0 {
-        add_dimension(dimensions, Dimension::TokensTotal, tokens);
-        if let Some(model) = model.clone() {
-            add_dimension(dimensions, Dimension::TokensModel(model), tokens);
-        }
-    }
-    let micros = row.cost_micro_usd();
-    if micros > 0 {
-        add_dimension(dimensions, Dimension::CostTotal, micros);
-        if let Some(model) = model {
-            add_dimension(dimensions, Dimension::CostModel(model), micros);
-        }
-    }
 }

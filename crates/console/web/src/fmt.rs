@@ -40,19 +40,12 @@ pub fn quota_cost(micro_usd: u64) -> String {
     format!("${dollars:.0}")
 }
 
-/// Formats one quota dimension amount in its own unit: cost dimensions in
-/// whole dollars, token dimensions in compact tokens.
-pub fn quota_bound(
-    dimension: &ocp_kernel_quota::Dimension,
-    bound: &ocp_kernel_quota::QuotaBound,
-) -> String {
-    use ocp_kernel_quota::{Dimension, QuotaBound};
+/// Formats one quota bound in whole dollars; quota is cost-only.
+pub fn quota_bound(bound: &ocp_kernel_quota::QuotaBound) -> String {
+    use ocp_kernel_quota::QuotaBound;
     match bound {
         QuotaBound::Unlimited => "unlimited".to_owned(),
-        QuotaBound::Finite(amount) => match dimension {
-            Dimension::CostTotal | Dimension::CostModel(_) => quota_cost(*amount),
-            Dimension::TokensTotal | Dimension::TokensModel(_) => tokens(*amount),
-        },
+        QuotaBound::Finite(amount) => quota_cost(*amount),
     }
 }
 
@@ -353,27 +346,16 @@ mod tests {
 
     #[test]
     fn quota_cost_formats_whole_dollars_and_dimensions_use_their_units() {
-        use ocp_kernel_quota::{Dimension, ModelId, QuotaBound};
+        use ocp_kernel_quota::QuotaBound;
         assert_eq!(quota_cost(50_000_000), "$50", "case=fifty dollars");
         assert_eq!(quota_cost(12_600_000), "$13", "case=rounded dollars");
-        let model = ModelId::new("kimi-k3").expect("model id");
         assert_eq!(
-            quota_bound(&Dimension::TokensTotal, &QuotaBound::Finite(2_000_000)),
-            "2M",
-            "case=tokens bound"
-        );
-        assert_eq!(
-            quota_bound(&Dimension::CostTotal, &QuotaBound::Finite(50_000_000)),
+            quota_bound(&QuotaBound::Finite(50_000_000)),
             "$50",
             "case=cost cap formatted as dollars"
         );
         assert_eq!(
-            quota_bound(&Dimension::CostModel(model), &QuotaBound::Finite(5_000_000)),
-            "$5",
-            "case=model cost cap formatted as dollars"
-        );
-        assert_eq!(
-            quota_bound(&Dimension::TokensTotal, &QuotaBound::Unlimited),
+            quota_bound(&QuotaBound::Unlimited),
             "unlimited",
             "case=unlimited"
         );

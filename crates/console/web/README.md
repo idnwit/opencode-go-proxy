@@ -13,7 +13,7 @@ so alias operations can live in `src/ops_aliases.rs` without partial-impl macros
 Pages and fragments render with sycamore 0.9.4 server-only
 SSR and typed design-system components in `src/components/` and `shell.rs`;
 `src/ssr.rs` strips hydration artifacts and relies on sycamore escaping. htmx
-loads from the CDN in the shell and every handler serves full pages or
+and uPlot are vendored under `/static/*`, and every handler serves full pages or
 fragments depending on the `HX-Request` header.
 
 ## Tested behaviors
@@ -29,7 +29,7 @@ Page structure:
 - dashboard renders shell, KPI row, quota card, SVG chart, rank rows, recent table; zero-source members see a blocked banner naming missing quota sources, distinct from the finite-limit exhaustion banner
 - tokens list masks prefixes and never re-renders plaintext; reveal modal carries plaintext once with copy action; creation refreshes the table out of band, duplicate-name errors stay inline preserving the name, and revocation swaps the dimmed revoked row in place
 - requests page renders a labelled filter bar with a Clear filters action, canonical `HX-Push-Url`, histogram strip, table skeleton, keyboard-reachable rows, and a reachable detail drawer container; unfiltered and no-match empty copy are distinct
-- admin pages render fleet KPIs and rankings with member names and emails; member drill-down shows cost-primary progress, prefilled cost/token policy fields, inline edit errors and saves that preserve request history; teams list shows cost-primary burn and allocation in dollars/tokens; team detail edits name and policy, picks members by display name/email instead of raw ids, refreshes the members panel with its empty state on removal, and deletes with confirmation
+- admin pages render fleet KPIs and rankings with member names and emails; member drill-down shows cost progress, a prefilled cost policy field, inline edit errors and saves that preserve request history; teams list shows cost-primary burn and allocation in dollars/tokens; team detail edits name and policy, picks members by display name/email instead of raw ids, refreshes the members panel with its empty state on removal, and deletes with confirmation
 
 Key pool page:
 
@@ -48,3 +48,5 @@ Rendering:
 - rendered pages and fragments carry no sycamore hydration markers; user text and attributes escape tags, quotes, and ampersands; typed components cover stat cards, period pills, ranks, meters, status pills, request tables, modals, and shell
 - responsive stylesheet breakpoints and focus-visible treatments ship from the web crate; modal promotion script and shell script budget stay in the document shell
 - alias list and detail pages render drafts, target pills, availability, pinned counts, and audit history behind the admin guard; create, add, weight, remove, and delete round-trip through the htmx routes; overlap confirmation is bound to the exact displayed alias id
+- the htmx history cache is disabled and purged; token plaintext and request detail responses are `no-store`
+- revoking any owned token reports success, and minted plaintext survives a failed list refresh

@@ -141,6 +141,16 @@ pub(crate) fn error_document(
     (status, Html(body)).into_response()
 }
 
+/// Marks a secret-bearing response uncacheable: token plaintext and captured
+/// trace bodies must never reach a browser or proxy cache.
+pub(crate) fn no_store(html: String) -> Response {
+    (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Html(html),
+    )
+        .into_response()
+}
+
 pub(crate) fn internal_error() -> Response {
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }

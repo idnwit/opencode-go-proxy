@@ -134,7 +134,7 @@ async fn dashboard_quota_banner_reports_exhaustion_at_finite_limit() {
         .set_private_policy(
             &UserId::new("user-1"),
             Some(QuotaPolicy::from_dimensions(
-                [(Dimension::TokensTotal, QuotaBound::Finite(100))].into(),
+                [(Dimension::CostTotal, QuotaBound::Finite(100))].into(),
             )),
         )
         .await
@@ -371,7 +371,7 @@ async fn quota_edit_flow_updates_policy() {
     let response = router
         .oneshot(authed_post(
             "/admin/members/user-1/quota",
-            "tokens_total=2000000&cost_total_dollars=50",
+            "cost_total_dollars=50",
         ))
         .await
         .expect("response");
@@ -381,7 +381,7 @@ async fn quota_edit_flow_updates_policy() {
         "case=quota edit renders detail"
     );
     let body = body_string(response).await;
-    assert!(body.contains("2M"), "case=new limit visible");
+    assert!(body.contains("$50"), "case=new limit visible");
 }
 
 #[tokio::test]
@@ -390,7 +390,7 @@ async fn team_creation_flow() {
     let response = router
         .oneshot(authed_post(
             "/admin/teams",
-            "name=engineering&tokens_total=12000000",
+            "name=engineering&cost_total_dollars=12",
         ))
         .await
         .expect("response");
@@ -544,7 +544,7 @@ async fn seed_member(
 
 async fn seed_team(storage: &ocp_storage_inmem::InMemoryStorage) {
     let policy = QuotaPolicy::from_dimensions(BTreeMap::from([(
-        Dimension::TokensTotal,
+        Dimension::CostTotal,
         QuotaBound::Finite(12_000_000),
     )]));
     let team = Team::new(
@@ -590,7 +590,7 @@ async fn full_document_starts_with_lowercase_doctype() {
     );
 }
 
-fn live_request(id: &str, user: &str, model: &str) -> ocp_console_usecases::LiveRequest {
+pub(crate) fn live_request(id: &str, user: &str, model: &str) -> ocp_console_usecases::LiveRequest {
     ocp_console_usecases::LiveRequest {
         id: id.to_owned(),
         timestamp_unix_ms: NOW * 1_000,
@@ -773,13 +773,11 @@ async fn admin_quota_edit_renders_bare_main_fragment() {
         .header("cookie", "__session=fake-test-token")
         .header("content-type", "application/x-www-form-urlencoded")
         .header("hx-request", "true")
-        .body(axum::body::Body::from(
-            "tokens_total=2000000&cost_total_dollars=50",
-        ))
+        .body(axum::body::Body::from("cost_total_dollars=50"))
         .expect("request");
     let body = action_body(&router, quota_edit).await;
     assert_no_hydration_artifacts(&body, "quota action");
-    assert!(body.contains("2M"), "case=quota edit updated: {body}");
+    assert!(body.contains("$50"), "case=quota edit updated: {body}");
     assert!(
         body.contains("<main class=\"fe-main\">"),
         "case=bare main fragment: {body}"
@@ -962,7 +960,7 @@ async fn htmx_main_navigation_swaps_outer_main_and_team_create_uses_redirect() {
         .clone()
         .oneshot(htmx_post(
             "/admin/teams",
-            "name=design&cost_total_dollars=50&tokens_total=12000000",
+            "name=design&cost_total_dollars=50",
         ))
         .await
         .expect("create");
@@ -984,11 +982,6 @@ async fn htmx_main_navigation_swaps_outer_main_and_team_create_uses_redirect() {
         Some(QuotaBound::Finite(50_000_000)),
         "case=cost cap stored in micro-USD"
     );
-    assert_eq!(
-        teams[0].policy().get(&Dimension::TokensTotal),
-        Some(QuotaBound::Finite(12_000_000)),
-        "case=token cap stored"
-    );
 
     let list = router
         .clone()
@@ -998,8 +991,8 @@ async fn htmx_main_navigation_swaps_outer_main_and_team_create_uses_redirect() {
     let list = body_string(list).await;
     assert!(list.contains("design"), "case=team row present: {list}");
     assert!(
-        list.contains("total 12M · cost $50"),
-        "case=allocation uses dollar and token units: {list}"
+        list.contains("cost $50"),
+        "case=allocation uses dollar units: {list}"
     );
 }
 
@@ -1008,10 +1001,7 @@ async fn team_create_errors_stay_inline_for_htmx_and_preserve_entered_values() {
     let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     let invalid = router
         .clone()
-        .oneshot(htmx_post(
-            "/admin/teams",
-            "name=eng&cost_total_dollars=abc&tokens_total=1200",
-        ))
+        .oneshot(htmx_post("/admin/teams", "name=eng&cost_total_dollars=abc"))
         .await
         .expect("invalid");
     assert_eq!(
@@ -1038,7 +1028,7 @@ async fn team_create_errors_stay_inline_for_htmx_and_preserve_entered_values() {
         .clone()
         .oneshot(authed_post(
             "/admin/teams",
-            "name=eng&cost_total_dollars=-5&tokens_total=",
+            "name=eng&cost_total_dollars=-5",
         ))
         .await
         .expect("direct");
@@ -1074,10 +1064,14 @@ async fn team_create_errors_stay_inline_for_htmx_and_preserve_entered_values() {
 
 #[tokio::test]
 async fn team_detail_edits_policy_renames_uses_member_picker_and_deletes() {
+    let kimi = ocp_kernel_quota::ModelId::new("kimi-k3").expect("model id");
     let (router, storage) = harness_with_storage(VerdictKind::Admin).await;
     let policy = QuotaPolicy::from_dimensions(BTreeMap::from([
         (Dimension::CostTotal, QuotaBound::Finite(50_000_000)),
-        (Dimension::TokensTotal, QuotaBound::Finite(1_000_000)),
+        (
+            Dimension::CostModel(kimi.clone()),
+            QuotaBound::Finite(1_000_000),
+        ),
     ]));
     let team =
         Team::new(TeamId::new("team-1"), "engineering".to_owned(), policy, NOW).expect("team");
@@ -1102,8 +1096,6 @@ async fn team_detail_edits_policy_renames_uses_member_picker_and_deletes() {
         (r#"value="engineering""#, "name prefilled"),
         (r#"id="team-edit-cost""#, "cost field"),
         (r#"value="50""#, "cost prefilled in dollars"),
-        (r#"id="team-edit-tokens""#, "token field"),
-        (r#"value="1000000""#, "token cap prefilled"),
         (
             r##"hx-target="#team-members-panel""##,
             "member removal refreshes panel",
@@ -1115,6 +1107,10 @@ async fn team_detail_edits_policy_renames_uses_member_picker_and_deletes() {
         assert!(body.contains(needle), "case={case}: {body}");
     }
     assert!(
+        !body.contains("tokens_total"),
+        "case=no token quota input: {body}"
+    );
+    assert!(
         !body.contains(r#"<option value="user-1""#),
         "case=current member excluded from picker: {body}"
     );
@@ -1123,7 +1119,7 @@ async fn team_detail_edits_policy_renames_uses_member_picker_and_deletes() {
         .clone()
         .oneshot(htmx_post(
             "/admin/teams/team-1",
-            "name=platform&cost_total_dollars=x&tokens_total=2000000",
+            "name=platform&cost_total_dollars=x",
         ))
         .await
         .expect("invalid update");
@@ -1142,9 +1138,7 @@ async fn team_detail_edits_policy_renames_uses_member_picker_and_deletes() {
         "case=error surfaced: {body}"
     );
     assert!(
-        body.contains(r#"value="platform""#)
-            && body.contains(r#"value="x""#)
-            && body.contains(r#"value="2000000""#),
+        body.contains(r#"value="platform""#) && body.contains(r#"value="x""#),
         "case=submitted edit values preserved: {body}"
     );
     let unchanged = storage
@@ -1179,9 +1173,9 @@ async fn team_detail_edits_policy_renames_uses_member_picker_and_deletes() {
         "case=cost updated"
     );
     assert_eq!(
-        updated.policy().get(&Dimension::TokensTotal),
+        updated.policy().get(&Dimension::CostModel(kimi)),
         None,
-        "case=blank token removed"
+        "case=dimension absent from the form removed"
     );
 
     let blank_add = router
@@ -1278,6 +1272,7 @@ async fn team_detail_edits_policy_renames_uses_member_picker_and_deletes() {
 
 #[tokio::test]
 async fn member_quota_editor_prefills_cost_and_keeps_inline_errors_and_history() {
+    let kimi = ocp_kernel_quota::ModelId::new("kimi-k3").expect("model id");
     let (router, storage, live) = harness_with_live(VerdictKind::Admin).await;
     let user = UserId::new("user-1");
     storage
@@ -1285,7 +1280,10 @@ async fn member_quota_editor_prefills_cost_and_keeps_inline_errors_and_history()
             &user,
             Some(QuotaPolicy::from_dimensions(BTreeMap::from([
                 (Dimension::CostTotal, QuotaBound::Finite(50_000_000)),
-                (Dimension::TokensTotal, QuotaBound::Finite(2_000_000)),
+                (
+                    Dimension::CostModel(kimi.clone()),
+                    QuotaBound::Finite(2_000_000),
+                ),
             ]))),
         )
         .await
@@ -1304,8 +1302,6 @@ async fn member_quota_editor_prefills_cost_and_keeps_inline_errors_and_history()
     for (needle, case) in [
         (r#"id="cost-total""#, "cost field"),
         (r#"value="50""#, "cost prefilled"),
-        (r#"id="tokens-total""#, "token field"),
-        (r#"value="2000000""#, "token prefilled"),
         ("$50", "cost cap summary in dollars"),
         ("kimi-k3", "request history shown"),
     ] {
@@ -1316,7 +1312,7 @@ async fn member_quota_editor_prefills_cost_and_keeps_inline_errors_and_history()
         .clone()
         .oneshot(htmx_post(
             "/admin/members/user-1/quota",
-            "cost_total_dollars=abc&tokens_total=2000000",
+            "cost_total_dollars=abc",
         ))
         .await
         .expect("invalid");
@@ -1388,9 +1384,9 @@ async fn member_quota_editor_prefills_cost_and_keeps_inline_errors_and_history()
         "case=cost saved"
     );
     assert_eq!(
-        stored.get(&Dimension::TokensTotal),
+        stored.get(&Dimension::CostModel(kimi)),
         None,
-        "case=blank token dimension removed"
+        "case=dimension absent from the form removed"
     );
 }
 

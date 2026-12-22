@@ -29,26 +29,12 @@ fn member_status(enabled: bool) -> View {
 }
 
 fn member_row(row: &AdminMemberRow) -> View {
-    let cost_primary = row.cost_progress.limit.is_some();
-    let progress = if cost_primary {
-        row.cost_progress
-    } else {
-        row.progress
-    };
+    let progress = row.cost_progress;
     let percent = progress.percent;
-    let label = if cost_primary {
-        let limit = progress
-            .limit
-            .map(fmt::quota_cost)
-            .unwrap_or_else(|| "∞".to_owned());
-        format!("{} / {} cost", fmt::quota_cost(progress.used), limit)
-    } else {
-        let limit = progress
-            .limit
-            .map(fmt::tokens)
-            .unwrap_or_else(|| "∞".to_owned());
-        format!("{} / {} tokens", fmt::tokens(progress.used), limit)
-    };
+    let limit = progress
+        .limit
+        .map_or_else(|| "∞".to_owned(), fmt::quota_cost);
+    let label = format!("{} / {} cost", fmt::quota_cost(progress.used), limit);
     let meter = member_meter(percent, label);
     let role_pill = match row.role {
         ocp_kernel_accounts::Role::Admin => {

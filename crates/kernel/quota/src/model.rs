@@ -32,12 +32,10 @@ impl ModelId {
 }
 
 /// One quota dimension measured over a UTC calendar month.
+///
+/// Quota is cost-only; tokens are metered as statistics, never limited.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Dimension {
-    /// All input and output tokens across all models.
-    TokensTotal,
-    /// All input and output tokens for one exact model.
-    TokensModel(ModelId),
     /// Estimated cost in micro-USD across all models.
     CostTotal,
     /// Estimated cost in micro-USD for one exact model.
@@ -48,20 +46,18 @@ impl Dimension {
     /// Returns whether a request for `model` can consume this dimension.
     pub(crate) fn applies_to(&self, model: &ModelId) -> bool {
         match self {
-            Self::TokensTotal | Self::CostTotal => true,
-            Self::TokensModel(id) | Self::CostModel(id) => id == model,
+            Self::CostTotal => true,
+            Self::CostModel(id) => id == model,
         }
     }
 
-    /// Returns the stable wire key of this dimension (`tokens.total`,
-    /// `tokens.models.<id>`, `cost.total`, `cost.models.<id>`), matching the
-    /// quota-policy serialization of `docs/specs/console/02-quota.md` so
-    /// error messages name the exact dimension operators set.
+    /// Returns the stable wire key of this dimension (`cost.total`,
+    /// `cost.models.<id>`), matching the quota-policy serialization of
+    /// `docs/specs/console/02-quota.md` so error messages name the exact
+    /// dimension operators set.
     pub fn wire_key(&self) -> String {
         match self {
-            Self::TokensTotal => "tokens.total".to_owned(),
             Self::CostTotal => "cost.total".to_owned(),
-            Self::TokensModel(id) => format!("tokens.models.{}", id.as_str()),
             Self::CostModel(id) => format!("cost.models.{}", id.as_str()),
         }
     }

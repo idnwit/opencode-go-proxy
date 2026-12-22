@@ -10,9 +10,18 @@ use ocp_metrics_engine::{Aggregation, LabelMatcher, MetricName, RangeQuery, Reso
 use ocp_storage_contract::{OpsCheckpointStore, TimeSeriesStore};
 use ocp_storage_inmem::InMemoryStorage;
 
-use super::{EXPECTED_BOUNDS_MS, ingest_ops};
+use super::EXPECTED_BOUNDS_MS;
 
 const NOW: u64 = 1_700_100_000;
+
+/// Ingests with no stored keys: these cases do not assert provider labels.
+async fn ingest_ops(
+    storage: &InMemoryStorage,
+    now_unix_s: u64,
+    request: &PoolSyncRequest,
+) -> Result<(), crate::error::AccountError> {
+    super::ingest_ops(storage, now_unix_s, &[], request).await
+}
 
 fn bounds() -> Vec<u64> {
     EXPECTED_BOUNDS_MS.to_vec()

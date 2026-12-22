@@ -72,10 +72,13 @@ fn model(value: &str) -> ModelId {
 
 fn private_policy() -> QuotaPolicy {
     let dimensions = BTreeMap::from([
-        (Dimension::TokensTotal, QuotaBound::Unlimited),
         (
-            Dimension::TokensModel(model("model-a")),
+            Dimension::CostModel(model("model-a")),
             QuotaBound::Finite(250),
+        ),
+        (
+            Dimension::CostModel(model("model-c")),
+            QuotaBound::Unlimited,
         ),
         (Dimension::CostTotal, QuotaBound::Finite(1_000_000)),
     ]);
@@ -84,7 +87,7 @@ fn private_policy() -> QuotaPolicy {
 
 fn team_policy() -> QuotaPolicy {
     let dimensions = BTreeMap::from([
-        (Dimension::TokensTotal, QuotaBound::Finite(500)),
+        (Dimension::CostTotal, QuotaBound::Finite(500)),
         (
             Dimension::CostModel(model("model-b")),
             QuotaBound::Unlimited,

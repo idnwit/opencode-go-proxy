@@ -23,42 +23,18 @@ fn quota_meter_card(view: &DashboardView) -> View {
     if let Some(limit) = quota.cost.limit {
         let percent = quota.cost.percent;
         let value = format!("{percent}%");
-        let mut sub = format!(
+        let sub = format!(
             "{} / {} cost · resets in {reset_days}d",
             fmt::quota_cost(quota.cost.used),
             fmt::quota_cost(limit),
         );
-        if let Some(token_limit) = quota.total.limit {
-            sub = format!(
-                "{} / {} cost · {} / {} tokens · resets in {reset_days}d",
-                fmt::quota_cost(quota.cost.used),
-                fmt::quota_cost(limit),
-                fmt::tokens(quota.total.used),
-                fmt::tokens(token_limit),
-            );
-        }
         let is_warn = view.quota.blocked;
         return view! {
             StatCard(label="Quota", value=value, meter=percent, warn=is_warn, sub=sub)
         };
     }
-    match quota.total.limit {
-        Some(limit) => {
-            let percent = quota.total.percent;
-            let value = format!("{percent}%");
-            let is_warn = view.quota.blocked;
-            let sub = format!(
-                "{} / {} tokens · resets in {reset_days}d",
-                fmt::tokens(quota.total.used),
-                fmt::tokens(limit),
-            );
-            view! {
-                StatCard(label="Quota", value=value, meter=percent, warn=is_warn, sub=sub)
-            }
-        }
-        None => view! {
-            StatCard(label="Quota", value="unlimited", sub="no finite cap")
-        },
+    view! {
+        StatCard(label="Quota", value="unlimited", sub="no finite cap")
     }
 }
 
@@ -67,7 +43,7 @@ fn quota_breakdown(view: &DashboardView) -> View {
     for source in &view.quota.sources {
         let mut parts = Vec::new();
         for (dimension, bound) in source.policy.iter() {
-            let amount = fmt::quota_bound(dimension, bound);
+            let amount = fmt::quota_bound(bound);
             parts.push(format!("{} {}", dimension_label(dimension), amount));
         }
         let summary = if parts.is_empty() {
@@ -116,8 +92,6 @@ fn quota_breakdown(view: &DashboardView) -> View {
 pub(crate) fn dimension_label(dimension: &ocp_kernel_quota::Dimension) -> String {
     use ocp_kernel_quota::Dimension;
     match dimension {
-        Dimension::TokensTotal => "total".to_owned(),
-        Dimension::TokensModel(model) => format!("{} tokens", model.as_str()),
         Dimension::CostTotal => "cost".to_owned(),
         Dimension::CostModel(model) => format!("{} cost", model.as_str()),
     }

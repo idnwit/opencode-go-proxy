@@ -167,13 +167,15 @@ async fn virtual_quota_matches_kernel_oracle_across_sources() {
     let service = harness();
     let user = UserId::new("user-1");
     let kimi = ModelId::new("kimi-k3").expect("model id");
+    let glm = ModelId::new("glm-5.3").expect("model id");
     let private = policy(&[
-        (Dimension::TokensTotal, finite(1_000)),
-        (Dimension::TokensModel(kimi.clone()), finite(200)),
+        (Dimension::CostTotal, finite(1_000)),
+        (Dimension::CostModel(kimi.clone()), finite(200)),
+        (Dimension::CostModel(glm.clone()), finite(300)),
     ]);
     let team = policy(&[
-        (Dimension::TokensTotal, finite(2_000)),
-        (Dimension::CostTotal, QuotaBound::Unlimited),
+        (Dimension::CostTotal, finite(2_000)),
+        (Dimension::CostModel(glm.clone()), QuotaBound::Unlimited),
     ]);
     service
         .storage()
@@ -208,12 +210,12 @@ async fn virtual_quota_matches_kernel_oracle_across_sources() {
         );
     }
     assert_eq!(
-        composed.get(&Dimension::TokensTotal),
+        composed.get(&Dimension::CostTotal),
         Some(finite(3_000)),
         "case=finite sums"
     );
     assert_eq!(
-        composed.get(&Dimension::CostTotal),
+        composed.get(&Dimension::CostModel(glm)),
         Some(QuotaBound::Unlimited),
         "case=unlimited dominates"
     );

@@ -6,12 +6,18 @@
 
 use sycamore::prelude::*;
 
+/// htmx runtime configuration. The history cache would write page HTML, which
+/// can hold one-time token plaintext and traced prompts, to `localStorage`;
+/// back navigation reloads from the server instead.
+const HTMX_CONFIG: &str = r#"{"historyCacheSize":0,"refreshOnHistoryMiss":true}"#;
+
 /// The vanilla-JS interaction budget implementation (under 50 lines), copied
 /// verbatim from the design samples: clipboard copy, dialog close, drawer close.
 ///
 /// This is trusted static script text; it is the only raw inner HTML injected
 /// into a template, because script content must not be HTML-escaped.
 pub(crate) const GLOBAL_SCRIPT: &str = r#"
+try { localStorage.removeItem('htmx-history-cache'); } catch (_) {}
 document.addEventListener('DOMContentLoaded', () => { promoteModals(); initFeCharts(); });
 document.addEventListener('htmx:afterSwap', () => { promoteModals(); initFeCharts(); });
 if (document.readyState !== 'loading') { promoteModals(); initFeCharts(); }
@@ -247,6 +253,7 @@ pub(crate) fn DocumentShell(props: DocumentShellProps) -> View {
                 meta(charset="utf-8")
                 meta(name="viewport", content="width=device-width, initial-scale=1")
                 meta(name="color-scheme", content="dark")
+                meta(name="htmx-config", content=HTMX_CONFIG)
                 title { (page_title) }
                 link(rel="preconnect", href="https://fonts.googleapis.com")
                 link(rel="preconnect", href="https://fonts.gstatic.com", crossorigin="anonymous")

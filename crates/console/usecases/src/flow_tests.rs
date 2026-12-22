@@ -452,7 +452,7 @@ async fn team_editing_flows_move_effective_quota() {
         .create_team(
             &admin_identity(),
             "eng".to_owned(),
-            policy(&[(Dimension::TokensTotal, finite(5_000))]),
+            policy(&[(Dimension::CostTotal, finite(5_000))]),
         )
         .await
         .expect("create team");
@@ -465,7 +465,7 @@ async fn team_editing_flows_move_effective_quota() {
         .await
         .expect("compose");
     assert_eq!(
-        composed.get(&Dimension::TokensTotal),
+        composed.get(&Dimension::CostTotal),
         Some(finite(5_000)),
         "case=membership applies at once"
     );
@@ -567,6 +567,37 @@ async fn existing_member_provision_upgrades_but_never_demotes_admin() {
 }
 
 #[tokio::test]
+async fn admin_upgrade_preserves_member_flags() {
+    let service = harness();
+    let directory = SpyDirectory {
+        calls: Arc::new(Mutex::new(0usize)),
+    };
+    let user = UserId::new("user-1");
+    let storage = service.storage();
+    crate::provision_member(storage, &directory, &member_identity())
+        .await
+        .expect("first sign-in provisions");
+    storage
+        .set_member_trace_enabled(&user, true)
+        .await
+        .expect("trace on");
+    let promoted = ConsoleIdentity::new(user.clone(), Role::Admin, "sess-1".to_owned());
+    let member = crate::provision_member(storage, &directory, &promoted)
+        .await
+        .expect("upgrade");
+    let stored = storage
+        .find_member(&user)
+        .await
+        .expect("find")
+        .expect("row");
+    for (case, member) in [("returned", &member), ("stored", &stored)] {
+        assert_eq!(member.role(), Role::Admin, "case={case} promoted");
+        assert!(member.trace_enabled(), "case={case} trace preserved");
+        assert!(!member.enabled(), "case={case} enablement untouched");
+    }
+}
+
+#[tokio::test]
 async fn bootstrap_admin_provisions_enabled() {
     let service = harness();
     let directory = SpyDirectory {
@@ -587,7 +618,7 @@ async fn team_name_uniqueness_conflicts_on_create() {
         .create_team(
             &admin_identity(),
             "eng".to_owned(),
-            policy(&[(Dimension::TokensTotal, finite(5_000))]),
+            policy(&[(Dimension::CostTotal, finite(5_000))]),
         )
         .await
         .expect("first team");
@@ -595,7 +626,7 @@ async fn team_name_uniqueness_conflicts_on_create() {
         .create_team(
             &admin_identity(),
             "eng".to_owned(),
-            policy(&[(Dimension::TokensTotal, finite(1_000))]),
+            policy(&[(Dimension::CostTotal, finite(1_000))]),
         )
         .await;
     assert_eq!(
@@ -612,7 +643,7 @@ async fn add_team_member_requires_existing_member_and_team() {
         .create_team(
             &admin_identity(),
             "eng".to_owned(),
-            policy(&[(Dimension::TokensTotal, finite(5_000))]),
+            policy(&[(Dimension::CostTotal, finite(5_000))]),
         )
         .await
         .expect("create team");

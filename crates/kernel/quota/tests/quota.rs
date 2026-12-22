@@ -55,12 +55,12 @@ fn model_id_accepts_exact_upstream_ids() {
 
 #[test]
 fn virtual_quota_sums_finite_dimensions_across_sources() {
-    let private = policy(&[(Dimension::TokensTotal, QuotaBound::Finite(100))]);
-    let team_a = policy(&[(Dimension::TokensTotal, QuotaBound::Finite(50))]);
-    let team_b = policy(&[(Dimension::TokensTotal, QuotaBound::Finite(25))]);
+    let private = policy(&[(Dimension::CostTotal, QuotaBound::Finite(100))]);
+    let team_a = policy(&[(Dimension::CostTotal, QuotaBound::Finite(50))]);
+    let team_b = policy(&[(Dimension::CostTotal, QuotaBound::Finite(25))]);
     let quota = virtual_quota([&private, &team_a, &team_b]);
     assert_eq!(
-        quota.get(&Dimension::TokensTotal),
+        quota.get(&Dimension::CostTotal),
         Some(QuotaBound::Finite(175))
     );
     assert_eq!(quota.source_count(), 3);
@@ -84,16 +84,19 @@ fn virtual_quota_unlimited_in_any_source_wins() {
 
 #[test]
 fn virtual_quota_absent_dimension_contributes_nothing() {
-    let source = policy(&[(Dimension::TokensTotal, QuotaBound::Finite(10))]);
+    let source = policy(&[(
+        Dimension::CostModel(model("glm-5.3")),
+        QuotaBound::Finite(10),
+    )]);
     let quota = virtual_quota([&source]);
     assert_eq!(quota.get(&Dimension::CostTotal), None);
-    assert_eq!(quota.get(&Dimension::TokensModel(model("kimi-k2"))), None);
+    assert_eq!(quota.get(&Dimension::CostModel(model("kimi-k2"))), None);
 }
 
 #[test]
 fn virtual_quota_composition_matches_independent_recompute() {
     // Independent oracle: recompute the dimension-wise sum from scratch.
-    let dim = Dimension::TokensModel(model("claude-sonnet-4-5"));
+    let dim = Dimension::CostModel(model("claude-sonnet-4-5"));
     let amounts = [
         Some(QuotaBound::Finite(7)),
         None,
@@ -125,11 +128,17 @@ fn virtual_quota_composition_matches_independent_recompute() {
 #[test]
 fn enforce_allows_when_usage_below_all_limits() {
     let source = policy(&[
-        (Dimension::TokensTotal, QuotaBound::Finite(1_000)),
         (Dimension::CostTotal, QuotaBound::Finite(5_000)),
+        (
+            Dimension::CostModel(model("kimi-k2")),
+            QuotaBound::Finite(1_000),
+        ),
     ]);
     let quota = virtual_quota([&source]);
-    let totals = usage(&[(Dimension::TokensTotal, 999), (Dimension::CostTotal, 4_999)]);
+    let totals = usage(&[
+        (Dimension::CostTotal, 4_999),
+        (Dimension::CostModel(model("kimi-k2")), 999),
+    ]);
     let decision = enforce(&quota, &totals, &model("kimi-k2"), &jan_2024());
     assert!(
         matches!(decision, QuotaDecision::Allow),
@@ -139,14 +148,14 @@ fn enforce_allows_when_usage_below_all_limits() {
 
 #[test]
 fn enforce_blocks_exhausted_finite_dimension_naming_it_and_reset() {
-    let source = policy(&[(Dimension::TokensTotal, QuotaBound::Finite(1_000))]);
+    let source = policy(&[(Dimension::CostTotal, QuotaBound::Finite(1_000))]);
     let quota = virtual_quota([&source]);
-    let totals = usage(&[(Dimension::TokensTotal, 1_500)]);
+    let totals = usage(&[(Dimension::CostTotal, 1_500)]);
     let decision = enforce(&quota, &totals, &model("kimi-k2"), &jan_2024());
     let QuotaDecision::Exhausted(exhaustion) = decision else {
         panic!("decision={decision:?}");
     };
-    assert_eq!(exhaustion.dimension(), &Dimension::TokensTotal);
+    assert_eq!(exhaustion.dimension(), &Dimension::CostTotal);
     assert_eq!(exhaustion.limit(), 1_000);
     assert_eq!(exhaustion.used(), 1_500);
     assert_eq!(exhaustion.resets_at_unix(), 1_706_745_600);
@@ -167,11 +176,11 @@ fn enforce_blocks_at_exactly_the_limit() {
 #[test]
 fn enforce_model_dimension_applies_only_to_matching_model() {
     let source = policy(&[(
-        Dimension::TokensModel(model("kimi-k2")),
+        Dimension::CostModel(model("kimi-k2")),
         QuotaBound::Finite(10),
     )]);
     let quota = virtual_quota([&source]);
-    let totals = usage(&[(Dimension::TokensModel(model("kimi-k2")), 10)]);
+    let totals = usage(&[(Dimension::CostModel(model("kimi-k2")), 10)]);
 
     let blocked = enforce(&quota, &totals, &model("kimi-k2"), &jan_2024());
     assert!(
@@ -206,9 +215,9 @@ fn enforce_checks_cost_dimensions() {
 
 #[test]
 fn enforce_unlimited_dimension_never_exhausts() {
-    let source = policy(&[(Dimension::TokensTotal, QuotaBound::Unlimited)]);
+    let source = policy(&[(Dimension::CostTotal, QuotaBound::Unlimited)]);
     let quota = virtual_quota([&source]);
-    let totals = usage(&[(Dimension::TokensTotal, u64::MAX - 1)]);
+    let totals = usage(&[(Dimension::CostTotal, u64::MAX - 1)]);
     let decision = enforce(&quota, &totals, &model("kimi-k2"), &jan_2024());
     assert!(
         matches!(decision, QuotaDecision::Allow),
@@ -239,8 +248,11 @@ fn enforce_empty_or_unlimited_sources_are_unmetered_not_blocked() {
         (
             "all-unlimited",
             policy(&[
-                (Dimension::TokensTotal, QuotaBound::Unlimited),
                 (Dimension::CostTotal, QuotaBound::Unlimited),
+                (
+                    Dimension::CostModel(model("kimi-k2")),
+                    QuotaBound::Unlimited,
+                ),
             ]),
         ),
     ] {
@@ -334,11 +346,11 @@ fn error_codes_are_stable() {
 
 #[test]
 fn finite_amounts_saturate_instead_of_overflowing() {
-    let a = policy(&[(Dimension::TokensTotal, QuotaBound::Finite(u64::MAX - 1))]);
-    let b = policy(&[(Dimension::TokensTotal, QuotaBound::Finite(u64::MAX - 1))]);
+    let a = policy(&[(Dimension::CostTotal, QuotaBound::Finite(u64::MAX - 1))]);
+    let b = policy(&[(Dimension::CostTotal, QuotaBound::Finite(u64::MAX - 1))]);
     let quota = virtual_quota([&a, &b]);
     assert_eq!(
-        quota.get(&Dimension::TokensTotal),
+        quota.get(&Dimension::CostTotal),
         Some(QuotaBound::Finite(u64::MAX)),
         "sum must saturate, never wrap"
     );
@@ -348,7 +360,10 @@ fn finite_amounts_saturate_instead_of_overflowing() {
 fn virtual_quota_iteration_is_deterministic() {
     let mut entries = BTreeMap::new();
     entries.insert(Dimension::CostTotal, QuotaBound::Finite(1));
-    entries.insert(Dimension::TokensTotal, QuotaBound::Finite(2));
+    entries.insert(
+        Dimension::CostModel(model("kimi-k2")),
+        QuotaBound::Finite(2),
+    );
     let source = QuotaPolicy::from_dimensions(entries);
     let quota = virtual_quota([&source]);
     let order: Vec<&Dimension> = quota.iter().map(|(d, _)| d).collect();
@@ -360,12 +375,7 @@ fn virtual_quota_iteration_is_deterministic() {
 #[test]
 fn dimension_wire_keys_match_quota_policy_serialization() {
     let cases = [
-        (Dimension::TokensTotal, "tokens.total"),
         (Dimension::CostTotal, "cost.total"),
-        (
-            Dimension::TokensModel(model("muse-large")),
-            "tokens.models.muse-large",
-        ),
         (
             Dimension::CostModel(model("muse-large")),
             "cost.models.muse-large",
@@ -373,5 +383,22 @@ fn dimension_wire_keys_match_quota_policy_serialization() {
     ];
     for (dimension, want) in cases {
         assert_eq!(dimension.wire_key(), want, "case={want}");
+    }
+}
+
+#[test]
+fn model_costs_sum_into_total_and_exact_model() {
+    let totals = UsageTotals::from_model_costs([
+        ("kimi-k2", 30),
+        ("", 5),
+        ("kimi-k2", 12),
+        ("glm-5.3", u64::MAX),
+    ]);
+    for (dimension, want) in [
+        (Dimension::CostTotal, u64::MAX),
+        (Dimension::CostModel(model("kimi-k2")), 42),
+        (Dimension::CostModel(model("other")), 0),
+    ] {
+        assert_eq!(totals.get(&dimension), want, "case={dimension:?}");
     }
 }

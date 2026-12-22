@@ -16,13 +16,16 @@ use ocp_storage_inmem::InMemoryStorage;
 
 use super::validate;
 
-const NOW: u64 = 1_700_100_000; // mid-November 2023 UTC
+pub(super) const NOW: u64 = 1_700_100_000; // mid-November 2023 UTC
 
 fn token_plaintext(seed: u8) -> PlaintextToken {
     PlaintextToken::new(format!("ocp_{seed:032x}")).unwrap()
 }
 
-async fn seed_member_with_token(storage: &InMemoryStorage, seed: u8) -> (UserId, KeyHash) {
+pub(super) async fn seed_member_with_token(
+    storage: &InMemoryStorage,
+    seed: u8,
+) -> (UserId, KeyHash) {
     let user = UserId::new(format!("user-{seed}"));
     let member = Member::new(
         user.clone(),
@@ -50,7 +53,7 @@ async fn seed_member_with_token(storage: &InMemoryStorage, seed: u8) -> (UserId,
     (user, KeyHash::from_bytes(*hash.as_bytes()))
 }
 
-fn finite_policy(dimension: Dimension, limit: u64) -> QuotaPolicy {
+pub(super) fn finite_policy(dimension: Dimension, limit: u64) -> QuotaPolicy {
     let mut dimensions = BTreeMap::new();
     dimensions.insert(dimension, QuotaBound::Finite(limit));
     QuotaPolicy::from_dimensions(dimensions)
@@ -117,7 +120,7 @@ async fn known_enabled_member_without_quota_sources_is_denied() {
     let QuotaVerdict::Deny { dimension, .. } = quota else {
         panic!("case=deny expected for sourceless member");
     };
-    assert_eq!(dimension, "tokens.total", "case=block-dimension");
+    assert_eq!(dimension, "cost.total", "case=block-dimension");
 }
 
 #[tokio::test]
@@ -125,11 +128,11 @@ async fn member_within_limits_is_allowed() {
     let storage = InMemoryStorage::new();
     let (user, hash) = seed_member_with_token(&storage, 2).await;
     storage
-        .set_private_policy(&user, Some(finite_policy(Dimension::TokensTotal, 1_000)))
+        .set_private_policy(&user, Some(finite_policy(Dimension::CostTotal, 1_000)))
         .await
         .unwrap();
     storage
-        .append_usage(usage_record(&user, month_start_ms() + 1, 100, 0))
+        .append_usage(usage_record(&user, month_start_ms() + 1, 100, 100))
         .await
         .unwrap();
     let request = ValidateRequest::new(hash, "muse-large");
@@ -174,11 +177,11 @@ async fn exhausted_total_dimension_is_denied_with_reset() {
     let storage = InMemoryStorage::new();
     let (user, hash) = seed_member_with_token(&storage, 3).await;
     storage
-        .set_private_policy(&user, Some(finite_policy(Dimension::TokensTotal, 100)))
+        .set_private_policy(&user, Some(finite_policy(Dimension::CostTotal, 100)))
         .await
         .unwrap();
     storage
-        .append_usage(usage_record(&user, month_start_ms() + 1, 100, 0))
+        .append_usage(usage_record(&user, month_start_ms() + 1, 100, 100))
         .await
         .unwrap();
     let request = ValidateRequest::new(hash, "muse-large");
@@ -193,7 +196,7 @@ async fn exhausted_total_dimension_is_denied_with_reset() {
     else {
         panic!("case=deny expected, got {quota:?}");
     };
-    assert_eq!(dimension, "tokens.total", "case=dimension");
+    assert_eq!(dimension, "cost.total", "case=dimension");
     assert_eq!(
         resets_at_unix,
         QuotaPeriod::containing(NOW).resets_at_unix(),
@@ -202,15 +205,35 @@ async fn exhausted_total_dimension_is_denied_with_reset() {
 }
 
 #[tokio::test]
+async fn token_usage_without_cost_never_consumes_quota() {
+    let storage = InMemoryStorage::new();
+    let (user, hash) = seed_member_with_token(&storage, 9).await;
+    storage
+        .set_private_policy(&user, Some(finite_policy(Dimension::CostTotal, 100)))
+        .await
+        .unwrap();
+    storage
+        .append_usage(usage_record(&user, month_start_ms() + 1, 1_000_000, 0))
+        .await
+        .unwrap();
+    let request = ValidateRequest::new(hash, "muse-large");
+    let response = validate(&storage, &request, NOW).await.unwrap();
+    let ValidateResponse::Known { quota, .. } = response else {
+        panic!("case=known expected");
+    };
+    assert_eq!(quota, QuotaVerdict::Allow, "case=tokens-are-statistics");
+}
+
+#[tokio::test]
 async fn previous_month_usage_does_not_count() {
     let storage = InMemoryStorage::new();
     let (user, hash) = seed_member_with_token(&storage, 4).await;
     storage
-        .set_private_policy(&user, Some(finite_policy(Dimension::TokensTotal, 100)))
+        .set_private_policy(&user, Some(finite_policy(Dimension::CostTotal, 100)))
         .await
         .unwrap();
     storage
-        .append_usage(usage_record(&user, month_start_ms() - 60_000, 100, 0))
+        .append_usage(usage_record(&user, month_start_ms() - 60_000, 100, 100))
         .await
         .unwrap();
     let request = ValidateRequest::new(hash, "muse-large");
@@ -240,7 +263,7 @@ async fn disabled_member_validates_as_unknown_key() {
     .unwrap();
     storage.upsert_member(&disabled).await.unwrap();
     storage
-        .set_private_policy(&user, Some(finite_policy(Dimension::TokensTotal, 100)))
+        .set_private_policy(&user, Some(finite_policy(Dimension::CostTotal, 100)))
         .await
         .unwrap();
     let request = ValidateRequest::new(hash, "muse-large");
@@ -259,7 +282,7 @@ async fn per_model_dimension_enforces_only_matching_model() {
     let (user, hash) = seed_member_with_token(&storage, 6).await;
     let mut dimensions = BTreeMap::new();
     dimensions.insert(
-        Dimension::TokensModel(ModelId::new("muse-large").unwrap()),
+        Dimension::CostModel(ModelId::new("muse-large").unwrap()),
         QuotaBound::Finite(100),
     );
     storage
@@ -271,7 +294,7 @@ async fn per_model_dimension_enforces_only_matching_model() {
             &user,
             month_start_ms() + 1,
             100,
-            0,
+            100,
             "muse-large",
         ))
         .await
@@ -286,7 +309,7 @@ async fn per_model_dimension_enforces_only_matching_model() {
         panic!("case=deny expected, got {quota:?}");
     };
     assert_eq!(
-        dimension, "tokens.models.muse-large",
+        dimension, "cost.models.muse-large",
         "case=per-model-dimension"
     );
     let response = validate(&storage, &ValidateRequest::new(hash, "other-model"), NOW)
@@ -304,7 +327,7 @@ async fn rollup_usage_enforces_quota_via_query_usage() {
     let storage = InMemoryStorage::new();
     let (user, hash) = seed_member_with_token(&storage, 8).await;
     storage
-        .set_private_policy(&user, Some(finite_policy(Dimension::TokensTotal, 100)))
+        .set_private_policy(&user, Some(finite_policy(Dimension::CostTotal, 100)))
         .await
         .unwrap();
     // NOW = 1_700_100_000 -> 2023-11-16 UTC.
@@ -320,7 +343,7 @@ async fn rollup_usage_enforces_quota_via_query_usage() {
         0,
         10,
         0,
-        0,
+        100,
         0,
     );
     storage
@@ -334,8 +357,8 @@ async fn rollup_usage_enforces_quota_via_query_usage() {
         panic!("case=known expected");
     };
     assert!(
-        matches!(quota, QuotaVerdict::Deny { ref dimension, .. } if dimension == "tokens.total"),
-        "case=rollup-60+30+10=100-denies, got {quota:?}"
+        matches!(quota, QuotaVerdict::Deny { ref dimension, .. } if dimension == "cost.total"),
+        "case=rollup-cost-100-of-100-denies, got {quota:?}"
     );
 }
 

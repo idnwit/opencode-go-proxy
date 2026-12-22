@@ -9,4 +9,4 @@ mod quota_format;
 pub(crate) use detail::{TeamDetailState, render_detail};
 pub(crate) use list::{create_form, create_form_with_error, render_list};
 pub(crate) use members::{member_error_note, members_panel_html};
-pub(crate) use quota_format::{cost_cap_input, tokens_cap_input};
+pub(crate) use quota_format::{cost_cap_input, exact_micro_usd};

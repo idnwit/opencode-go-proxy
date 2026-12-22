@@ -11,6 +11,7 @@ logic, no I/O, no framework types.
 |---|---|---|
 | `POST /proxy/auth/validate` | [`ValidateRequest`] | [`ValidateResponse`] |
 | `POST /proxy/usage/report` | [`UsageReportRequest`] | [`UsageReportResponse`] |
+| `POST /proxy/usage/rollup` | [`UsageRollupRequest`] | [`UsageRollupResponse`] |
 | `POST /proxy/pool/sync` | [`PoolSyncRequest`] | [`PoolSyncResponse`] |
 
 ## Usage
@@ -38,7 +39,7 @@ assert_eq!(response, round_trip);
 - Wire shape mirrors the kernel domain types (`UsageRecord`, `KeyStatus`, quota verdicts) but does not reuse them: kernel types stay free of serde concerns, and the wire evolves additively on its own. Consumers map between wire and domain types; that anti-corruption mapping is deliberate, not duplication.
 - The contract evolves additively in v1: new optional fields may appear, existing fields never change meaning, and every type tolerates unknown fields (serde default).
 - Invariant types have private fields and validated constructors: [`KeyHash`] validates its SHA-256 hex shape, [`MeterSnapshotWire`] validates `percent <= 100`.
-- [`KeyMaterial`] is a secret type: it redacts `Debug` and never implements `Display`. Service tokens are validated to at least 32 characters, redact `Debug`, and compare in constant time. Key material and tokens cross only over TLS or loopback per the spec.
+- [`KeyMaterial`] is a secret type: it redacts `Debug` and never implements `Display`. Service tokens are validated to at least 32 characters, redact `Debug`, and compare in constant time. These types do not enforce transport security: protecting the channel is the deployer's responsibility (`docs/specs/core/06-account-service.md`).
 - Pool sync carries the authoritative model-alias set as an additive optional field: `AliasWire` lists each alias id with weighted `(provider, model)` targets, and a response from a console without alias support still deserializes.
 
 ## Tested behaviors

@@ -12,38 +12,11 @@ fn burn_meter(row: &AdminTeamRow) -> View {
     if let Some(limit) = finite(&row.policy, &Dimension::CostTotal) {
         let percent = burn_percent(row.month_burn_cost_micro_usd, limit);
         let percent_text = format!("{percent}%");
-        let mut label = format!(
+        let label = format!(
             "{} / {} cost · {} tokens",
             fmt::quota_cost(row.month_burn_cost_micro_usd),
             fmt::quota_cost(limit),
             fmt::tokens(row.month_burn_tokens)
-        );
-        if let Some(token_limit) = finite(&row.policy, &Dimension::TokensTotal) {
-            label = format!(
-                "{} / {} cost · {} / {} tokens",
-                fmt::quota_cost(row.month_burn_cost_micro_usd),
-                fmt::quota_cost(limit),
-                fmt::tokens(row.month_burn_tokens),
-                fmt::tokens(token_limit)
-            );
-        }
-        return view! {
-            MiniMeter(
-                percent=percent,
-                percent_text=percent_text,
-                label=label,
-                tone=MeterTone::from_percent(percent)
-            )
-        };
-    }
-    if let Some(limit) = finite(&row.policy, &Dimension::TokensTotal) {
-        let percent = burn_percent(row.month_burn_tokens, limit);
-        let percent_text = format!("{percent}%");
-        let label = format!(
-            "{} / {} tokens · {} est. cost",
-            fmt::tokens(row.month_burn_tokens),
-            fmt::tokens(limit),
-            fmt::cost(row.month_burn_cost_micro_usd)
         );
         return view! {
             MiniMeter(
@@ -155,7 +128,7 @@ pub(crate) fn render_list(rows: &[AdminTeamRow]) -> View {
             }
         }
         div(class="fe-help") {
-            "Each team allocates one policy to every member individually — nothing is shared. Cost caps are the primary quota; token caps are optional hard ceilings. Burn is the sum of current members’ usage, informational only."
+            "Each team allocates one policy to every member individually — nothing is shared. Quota is a monthly cost cap. Burn is the sum of current members’ usage, informational only."
         }
         div(id="team-dialog") {}
     };
@@ -164,7 +137,7 @@ pub(crate) fn render_list(rows: &[AdminTeamRow]) -> View {
 
 /// Renders the create-team dialog fragment.
 pub(crate) fn create_form() -> String {
-    create_form_with_error(None, "", "", "")
+    create_form_with_error(None, "", "")
 }
 
 /// Renders the create-team dialog with inline validation error and preserved
@@ -173,12 +146,10 @@ pub(crate) fn create_form_with_error(
     error: Option<&str>,
     name: &str,
     cost_dollars: &str,
-    tokens: &str,
 ) -> String {
     let error = error.map(str::to_owned);
     let name = name.to_owned();
     let cost_dollars = cost_dollars.to_owned();
-    let tokens = tokens.to_owned();
     ssr::render(move || {
         let cancel_attrs = bare_marker("data-close-dialog");
         let focus_attrs = bare_marker("autofocus");
@@ -231,27 +202,7 @@ pub(crate) fn create_form_with_error(
                             )
                         }
                         div(class="fe-help", id="team-cost-help") {
-                            "Preferred primary quota: weights input, output, and cached tokens by price."
-                        }
-                    }
-                    div(class="fe-field") {
-                        label("for"="team-tokens") {
-                            "Monthly token cap per member (optional)"
-                        }
-                        div(class="fe-input-group") {
-                            input(
-                                class="fe-input fe-input--mono",
-                                id="team-tokens",
-                                name="tokens_total",
-                                inputmode="numeric",
-                                value=tokens,
-                                placeholder="e.g. 12000000 — leave blank for no token cap",
-                                "aria-describedby"="team-tokens-help"
-                            )
-                            span(class="fe-addon fe-addon--suffix", "aria-hidden"="true") { "tokens" }
-                        }
-                        div(class="fe-help", id="team-tokens-help") {
-                            "Leave both blank to create the team with no finite allocation; you can edit team quota later."
+                            "Weights input, output, and cached tokens by price. Leave blank to create the team with no finite allocation; you can edit team quota later."
                         }
                     }
                     div(class="fe-dialog__foot") {

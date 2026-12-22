@@ -195,8 +195,16 @@ where
     S: KeyPoolStore + OpsCheckpointStore + AliasStore,
 {
     apply_reports(storage, registry, request).await?;
-    crate::ops_ingest::ingest_ops(storage, now_unix_s, request).await?;
     let mut stored = storage.list_upstream_keys().await?;
+    // `P1`: telemetry never blocks key disables or alias changes. Counters
+    // are cumulative and the checkpoint advances only atomically with a
+    // successful ingestion, so the next round carries this round's delta.
+    if let Err(error) = crate::ops_ingest::ingest_ops(storage, now_unix_s, &stored, request).await {
+        tracing::warn!(
+            code = error.code(),
+            "ops ingestion failed; next sync round catches up"
+        );
+    }
     stored.sort_by(|a, b| a.id().cmp(b.id()));
     registry.sync_causes(&stored);
     registry.record_authoritative(&stored);
@@ -345,5 +353,7 @@ fn clear_signal(
     true
 }
 
+#[cfg(test)]
+mod ops_isolation_tests;
 #[cfg(test)]
 mod tests;

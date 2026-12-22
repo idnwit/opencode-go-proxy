@@ -20,7 +20,7 @@ use ocp_storage_contract::{KeyPoolStore, TimeSeriesStore};
 
 use crate::live_requests::LiveRequestLog;
 use crate::period::Period;
-use crate::pool::PoolRuntime;
+use crate::pool::{PoolRuntime, effective_status};
 use crate::pool_key_math::{
     MetricSpec, align_named, align_streams, eq_matcher, median, query, ratio, share_percent,
     stream_total, sum_streams,
@@ -56,7 +56,8 @@ pub struct SeriesChart {
 pub struct PoolKeyKpis {
     /// Total upstream requests in the window.
     pub requests: u64,
-    /// Error rate `errors / requests` in the window; `None` with zero traffic.
+    /// Key-level error rate `errors / requests` in the window, never
+    /// model-filtered; `None` with zero traffic.
     pub error_rate: Option<f64>,
     /// Median per-key error rate across the fleet; `None` without fleet traffic.
     pub pool_median_error_rate: Option<f64>,
@@ -64,7 +65,8 @@ pub struct PoolKeyKpis {
     pub rate_limit_incidents: u64,
     /// Failover events in the window.
     pub failovers: u64,
-    /// This key's share of fleet request traffic in percent.
+    /// This key's share of fleet request traffic in percent, never
+    /// model-filtered.
     pub traffic_share_percent: Option<u8>,
 }
 
@@ -147,6 +149,41 @@ pub struct PoolKeyUsageRequest {
     /// caller from the provider catalog, rendered as the difference between
     /// "not supported" and "not yet observed".
     pub supports_balance: bool,
+}
+
+/// Derives the KPI row. Only `requests` follows the model filter: error
+/// counters and fleet totals carry no model dimension, so the rates divide
+/// by the key's unfiltered request total.
+fn derive_kpis(
+    filtered_total: f64,
+    key_total: f64,
+    error_streams: &[TimeSeriesStream],
+    failover_streams: &[TimeSeriesStream],
+    fleet_requests: &[TimeSeriesStream],
+    fleet_errors: &[TimeSeriesStream],
+) -> PoolKeyKpis {
+    let per_key_rates: Vec<f64> = fleet_requests
+        .iter()
+        .filter_map(|requests| {
+            let key_id = requests.labels.get("upstream_key_id")?;
+            let errors = fleet_errors
+                .iter()
+                .find(|stream| stream.labels.get("upstream_key_id") == Some(key_id));
+            ratio(errors.map_or(0.0, stream_total), stream_total(requests))
+        })
+        .collect();
+    PoolKeyKpis {
+        requests: filtered_total as u64,
+        error_rate: ratio(sum_streams(error_streams), key_total),
+        pool_median_error_rate: median(&per_key_rates),
+        rate_limit_incidents: error_streams
+            .iter()
+            .filter(|stream| stream.labels.get("error_class") == Some("rate_limited"))
+            .map(stream_total)
+            .sum::<f64>() as u64,
+        failovers: sum_streams(failover_streams) as u64,
+        traffic_share_percent: share_percent(key_total, sum_streams(fleet_requests)),
+    }
 }
 
 /// Assembles the pool-key usage detail; admin only.
@@ -360,31 +397,14 @@ where
 
     let requests_total = sum_streams(&filtered_requests);
     let errors_total = sum_streams(&error_streams);
-    let fleet_total = sum_streams(&fleet_requests);
-
-    let per_key_rates: Vec<f64> = fleet_requests
-        .iter()
-        .filter_map(|requests| {
-            let key_id = requests.labels.get("upstream_key_id")?;
-            let errors = fleet_errors
-                .iter()
-                .find(|stream| stream.labels.get("upstream_key_id") == Some(key_id));
-            ratio(errors.map_or(0.0, stream_total), stream_total(requests))
-        })
-        .collect();
-
-    let kpis = PoolKeyKpis {
-        requests: requests_total as u64,
-        error_rate: ratio(errors_total, requests_total),
-        pool_median_error_rate: median(&per_key_rates),
-        rate_limit_incidents: error_streams
-            .iter()
-            .filter(|stream| stream.labels.get("error_class") == Some("rate_limited"))
-            .map(stream_total)
-            .sum::<f64>() as u64,
-        failovers: sum_streams(&failover_streams) as u64,
-        traffic_share_percent: share_percent(requests_total, fleet_total),
-    };
+    let kpis = derive_kpis(
+        requests_total,
+        sum_streams(&requests_streams),
+        &error_streams,
+        &failover_streams,
+        &fleet_requests,
+        &fleet_errors,
+    );
 
     let five_xx_by_model: BTreeMap<String, f64> = five_xx_streams
         .iter()
@@ -430,15 +450,9 @@ where
     quota_windows.sort_by(|a, b| a.0.cmp(&b.0));
 
     let statuses = pool.statuses(now);
-    let status = statuses.iter().find(|status| status.key_id() == key);
-    let lifecycle = status.map_or(
-        if record.enabled() {
-            KeyLifecycle::Active
-        } else {
-            KeyLifecycle::Disabled
-        },
-        |status| status.lifecycle(),
-    );
+    let runtime = statuses.iter().find(|status| status.key_id() == key);
+    // The pool list's rule: stored enablement wins over last-known reports.
+    let status = effective_status(record, runtime, now, pool.last_known());
 
     let recent: Vec<RequestRow> = live
         .recent_for_key(key, 10)
@@ -455,14 +469,12 @@ where
         key_id: key.as_str().to_owned(),
         masked: crate::pool::mask_upstream_key(record.secret().expose()),
         added_at_unix: record.created_at_unix(),
-        lifecycle,
+        lifecycle: status.lifecycle(),
         cooldown_remaining_secs: status
-            .and_then(|status| status.cooldown_until_unix())
+            .cooldown_until_unix()
             .map(|until| until.saturating_sub(now)),
-        disabled_reason: status
-            .and_then(|status| status.disabled_reason())
-            .or_else(|| record.disable_cause()),
-        sticky_sessions: status.map_or(0, |status| status.sticky_sessions()),
+        disabled_reason: status.disabled_reason(),
+        sticky_sessions: status.sticky_sessions(),
         period,
         model_filter,
         models_present,
@@ -476,7 +488,7 @@ where
         quota_windows,
         recent,
         priced_models: pool.priced_models(key),
-        availability: status.and_then(|status| status.meters().availability().cloned()),
+        availability: status.meters().availability().cloned(),
         supports_balance: request.supports_balance,
         now_unix: now,
     })

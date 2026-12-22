@@ -176,3 +176,38 @@ async fn disabled_member_is_rejected_resolution() {
         "case=disabled-rejected"
     );
 }
+
+#[tokio::test]
+async fn provisioning_upgrade_changes_only_the_stored_role() {
+    for enabled in [true, false] {
+        let storage = InMemoryStorage::new();
+        let id = UserId::new("late-admin");
+        let stored = Member::new(
+            id.clone(),
+            "clerk-late".to_owned(),
+            "root@example.com".to_owned(),
+            "Stored Name".to_owned(),
+            Role::Member,
+            enabled,
+            None,
+        )
+        .unwrap()
+        .with_trace_enabled(true);
+        storage.upsert_member(&stored).await.unwrap();
+        let core = core_with_bootstrap(storage, vec!["root@example.com".to_owned()]);
+        provision_member(
+            &core,
+            "late-admin",
+            "clerk-late",
+            "root@example.com",
+            "Claim Name",
+        )
+        .await
+        .unwrap();
+        let member = core.storage.find_member(&id).await.unwrap().unwrap();
+        assert_eq!(member.role(), Role::Admin, "case=upgraded");
+        assert_eq!(member.enabled(), enabled, "case=enablement-untouched");
+        assert_eq!(member.display_name(), "Stored Name", "case=profile");
+        assert!(member.trace_enabled(), "case=trace-untouched");
+    }
+}

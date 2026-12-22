@@ -388,8 +388,8 @@ async fn quota_enforcement_rejects_with_dimension_naming_envelope() {
     .await;
     assert!(settled, "case=usage settled before tightening quota");
 
-    // The 17 recorded tokens now exceed a 1-token budget.
-    rig.set_quota(&client, 1).await;
+    // The recorded cost now exceeds a one micro-USD budget.
+    rig.set_quota(&client, "0.000001").await;
     let rejected = anthropic_stream(&client, &rig.edge, &token).await;
     assert_eq!(rejected.status(), 429, "case=quota exceeded rejects");
     let body: serde_json::Value = rejected.json().await.expect("error envelope");
@@ -400,7 +400,7 @@ async fn quota_enforcement_rejects_with_dimension_naming_envelope() {
     );
     let message = body["error"]["message"].as_str().unwrap_or("");
     assert!(
-        message.contains("tokens.total"),
+        message.contains("cost.total"),
         "case=envelope names the exhausted dimension: {message}"
     );
 }

@@ -4,7 +4,7 @@ use ocp_console_usecases::AdminTeamView;
 use sycamore::prelude::*;
 
 use super::members::{add_member_panel, members_panel};
-use super::quota_format::{allocation_summary, cost_cap_input, tokens_cap_input};
+use super::quota_format::{allocation_summary, cost_cap_input};
 
 fn detail_header(view: &AdminTeamView) -> View {
     let name = view.name.clone();
@@ -59,8 +59,6 @@ pub(crate) struct TeamDetailState {
     pub name: Option<String>,
     /// Submitted cost cap text when re-rendering an invalid form.
     pub cost_dollars: Option<String>,
-    /// Submitted token cap text when re-rendering an invalid form.
-    pub tokens: Option<String>,
 }
 
 fn policy_editor_panel(view: &AdminTeamView, state: &TeamDetailState) -> View {
@@ -70,10 +68,6 @@ fn policy_editor_panel(view: &AdminTeamView, state: &TeamDetailState) -> View {
         .cost_dollars
         .clone()
         .unwrap_or_else(|| cost_cap_input(&view.policy));
-    let tokens_value = state
-        .tokens
-        .clone()
-        .unwrap_or_else(|| tokens_cap_input(&view.policy));
     let banner: View = if let Some(error) = &state.error {
         let text = error.clone();
         view! {
@@ -121,7 +115,7 @@ fn policy_editor_panel(view: &AdminTeamView, state: &TeamDetailState) -> View {
                                 "Monthly cost cap per member"
                             }
                             div(class="fe-help", id="team-edit-cost-help") {
-                                "Dollar cap per member per month. Blank leaves the cost dimension unset."
+                                "Dollar cap per member per month. Blank leaves the team without a finite allocation."
                             }
                         }
                         div(class="fe-form-row__control") {
@@ -136,30 +130,6 @@ fn policy_editor_panel(view: &AdminTeamView, state: &TeamDetailState) -> View {
                                     placeholder="e.g. 50 — leave blank for no cost cap",
                                     "aria-describedby"="team-edit-cost-help"
                                 )
-                            }
-                        }
-                    }
-                    div(class="fe-form-row") {
-                        div(class="fe-form-row__label") {
-                            label("for"="team-edit-tokens") {
-                                "Monthly token cap per member (optional)"
-                            }
-                            div(class="fe-help", id="team-edit-tokens-help") {
-                                "Hard ceiling on total tokens. Blank leaves the token dimension unset."
-                            }
-                        }
-                        div(class="fe-form-row__control") {
-                            div(class="fe-input-group") {
-                                input(
-                                    class="fe-input fe-input--mono",
-                                    id="team-edit-tokens",
-                                    name="tokens_total",
-                                    inputmode="numeric",
-                                    value=tokens_value,
-                                    placeholder="e.g. 12000000 — leave blank for no token cap",
-                                    "aria-describedby"="team-edit-tokens-help"
-                                )
-                                span(class="fe-addon fe-addon--suffix", "aria-hidden"="true") { "tokens" }
                             }
                         }
                     }

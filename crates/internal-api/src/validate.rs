@@ -260,7 +260,7 @@ mod tests {
             "key-1".to_owned(),
             true,
             QuotaVerdict::Deny {
-                dimension: "tokens.total".to_owned(),
+                dimension: "cost.total".to_owned(),
                 resets_at_unix: 1_700_000_000,
             },
         );

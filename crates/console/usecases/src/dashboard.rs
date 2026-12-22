@@ -111,8 +111,6 @@ pub struct QuotaSummary {
     pub quota: VirtualQuota,
     /// Month usage totals by dimension.
     pub usage: UsageTotals,
-    /// Total-tokens headline progress.
-    pub total: DimensionProgress,
     /// Total-cost headline progress.
     pub cost: DimensionProgress,
     /// Per-model progresses for models carrying finite caps.
@@ -295,7 +293,6 @@ fn build_quota_summary(
     labeled: Vec<(String, ocp_kernel_quota::QuotaPolicy)>,
     resets_at_unix: u64,
 ) -> QuotaSummary {
-    let total = DimensionProgress::derive(&quota, &usage, &Dimension::TokensTotal);
     let cost = DimensionProgress::derive(&quota, &usage, &Dimension::CostTotal);
     let scan = scan_finite_dimensions(&quota, &usage);
     let sources = labeled
@@ -311,7 +308,6 @@ fn build_quota_summary(
         models: scan.models,
         quota,
         usage,
-        total,
         cost,
         sources,
         resets_at_unix,
@@ -320,7 +316,7 @@ fn build_quota_summary(
 
 /// Threshold scan result over the finite quota dimensions.
 struct DimensionScan {
-    /// Per-model progresses for models carrying finite caps, deduplicated.
+    /// Per-model progresses for models carrying finite caps.
     models: Vec<(String, DimensionProgress)>,
     /// Whether any finite dimension is at 100%.
     blocked: bool,
@@ -343,17 +339,8 @@ fn scan_finite_dimensions(quota: &VirtualQuota, usage: &UsageTotals) -> Dimensio
         let progress = DimensionProgress::derive(quota, usage, dimension);
         scan.blocked |= progress.percent >= 100;
         scan.warn |= progress.percent >= 80;
-        let model = match dimension {
-            Dimension::TokensModel(model) | Dimension::CostModel(model) => model.clone(),
-            Dimension::TokensTotal | Dimension::CostTotal => continue,
-        };
-        let label = model.as_str().to_owned();
-        if !scan
-            .models
-            .iter()
-            .any(|(existing, _): &(String, DimensionProgress)| *existing == label)
-        {
-            scan.models.push((label, progress));
+        if let Dimension::CostModel(model) = dimension {
+            scan.models.push((model.as_str().to_owned(), progress));
         }
     }
     scan

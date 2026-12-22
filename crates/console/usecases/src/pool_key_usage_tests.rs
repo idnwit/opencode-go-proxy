@@ -1,7 +1,9 @@
 //! Derivation-math and assembly tests for the pool-key usage detail.
 
 use ocp_kernel_accounts::{Role, UserId};
-use ocp_kernel_keypool::{KeyId, UnixSeconds};
+use ocp_kernel_keypool::{
+    DisableReason, KeyId, KeyLifecycle, KeyPoolError, KeyStatus, UnixSeconds, UpstreamMeters,
+};
 use ocp_metrics_engine::{
     HistogramValue, IngestPoint, Label, LabelSet, MetricName, SampleValue, SeriesKey,
 };
@@ -525,4 +527,92 @@ fn request_filters_match_upstream_key_additively() {
         0,
         "case=miss"
     );
+}
+
+#[tokio::test]
+async fn model_filter_keeps_key_level_rates_on_key_totals() {
+    // Errors and fleet totals carry no model dimension, so their
+    // denominators and shares stay key-level under a model filter
+    // (`04-usage-views.md` pool-key rule 4).
+    let storage = seeded_storage().await;
+    let view = assemble_on(&storage, Some("glm-5.3".to_owned())).await;
+    assert_eq!(
+        view.kpis.error_rate,
+        Some(0.1),
+        "case=10 errors of 100 key requests"
+    );
+    assert_eq!(
+        view.kpis.traffic_share_percent,
+        Some(50),
+        "case=100 of 200 fleet requests"
+    );
+}
+
+/// A last-known registry still reporting the key as active.
+struct LastKnownActive;
+
+impl crate::PoolRuntime for LastKnownActive {
+    fn statuses(&self, _now: UnixSeconds) -> Vec<KeyStatus> {
+        vec![KeyStatus::new(
+            KeyId::new(KEY),
+            KeyLifecycle::Active,
+            3,
+            UpstreamMeters::new(None, None, None),
+        )]
+    }
+    fn set_enabled(&self, _key: &KeyId, _enabled: bool) -> Result<(), KeyPoolError> {
+        Ok(())
+    }
+    fn set_free_models_enabled(&self, _key: &KeyId, _enabled: bool) -> Result<(), KeyPoolError> {
+        Ok(())
+    }
+    fn add_key(&self, _key: &KeyId) -> Result<(), KeyPoolError> {
+        Ok(())
+    }
+    fn remove_key(&self, _key: &KeyId) -> Result<(), KeyPoolError> {
+        Ok(())
+    }
+    fn update_meters(&self, _key: &KeyId, _meters: UpstreamMeters) {}
+    fn last_known(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn just_disabled_key_shows_disabled_before_the_next_sync() {
+    let storage = InMemoryStorage::new();
+    let record = StoredUpstreamKey::new(
+        KeyId::new(KEY),
+        UpstreamKeySecret::new(SECRET.to_owned()),
+        false,
+        NOW - 86_400,
+    );
+    storage
+        .upsert_upstream_key(&record)
+        .await
+        .expect("seed key");
+    let request = crate::pool_key_usage::PoolKeyUsageRequest {
+        key: KeyId::new(KEY),
+        period: Period::Hours24,
+        model: None,
+        supports_balance: false,
+    };
+    let view = crate::pool_key_usage::assemble(
+        &storage,
+        &storage,
+        &LastKnownActive,
+        &crate::NullLiveRequestLog,
+        &admin(),
+        &request,
+        NOW,
+    )
+    .await
+    .expect("assemble");
+    assert_eq!(view.lifecycle, KeyLifecycle::Disabled, "case=stored wins");
+    assert_eq!(
+        view.disabled_reason,
+        Some(DisableReason::Manual),
+        "case=cause matches the pool list"
+    );
+    assert_eq!(view.sticky_sessions, 3, "case=runtime observation kept");
 }

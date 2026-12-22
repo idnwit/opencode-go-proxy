@@ -49,10 +49,18 @@ fn detail_header(view: &AdminMemberView) -> View {
     }
 }
 
-fn history_section(recent: &[RequestRow]) -> View {
-    let history_meta = match recent.len() {
-        1 => "1 request".to_owned(),
-        n => format!("{n} requests"),
+/// Renders the history panel; `None` means the history read failed, which
+/// must stay distinguishable from an empty history.
+fn history_section(recent: Option<&[RequestRow]>) -> View {
+    let history_meta = match recent.map(<[RequestRow]>::len) {
+        None => "unavailable".to_owned(),
+        Some(1) => "1 request".to_owned(),
+        Some(n) => format!("{n} requests"),
+    };
+    let empty_message = if recent.is_some() {
+        "No requests this month."
+    } else {
+        "Request history could not be loaded. Reload to try again."
     };
     view! {
         section(class="fe-panel") {
@@ -62,9 +70,9 @@ fn history_section(recent: &[RequestRow]) -> View {
             }
             div(class="fe-panel__body fe-panel__body--flush") {
                 RequestTable(
-                    rows=recent.to_vec(),
+                    rows=recent.unwrap_or_default().to_vec(),
                     cost_heading="Cost",
-                    empty_message="No requests this month."
+                    empty_message=empty_message
                 )
             }
         }
@@ -80,7 +88,7 @@ fn history_section(recent: &[RequestRow]) -> View {
 /// below it.
 pub(crate) fn render_detail(
     view: &AdminMemberView,
-    recent: &[RequestRow],
+    recent: Option<&[RequestRow]>,
     now_unix: u64,
     state: &MemberDetailState,
 ) -> View {

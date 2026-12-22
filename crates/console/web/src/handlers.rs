@@ -4,14 +4,14 @@ use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Response};
 
-use ocp_console_usecases::{ConsoleIdentity, Period, RequestFilters};
+use ocp_console_usecases::{ConsoleIdentity, Period, RequestFilters, TokenCreation};
 use ocp_kernel_accounts::{DownstreamKeyId, TokenName};
 use ocp_kernel_metering::UsageStatus;
 
 use crate::ops::ConsoleOperations;
 use crate::pages;
 use crate::routes::{
-    Shared, authenticate, fragment_or_error, internal_error, is_htmx, redirect_or_hx,
+    Shared, authenticate, fragment_or_error, internal_error, is_htmx, no_store, redirect_or_hx,
     require_admin, respond,
 };
 use crate::shell;
@@ -88,15 +88,6 @@ pub(crate) fn identity_clone(identity: &ConsoleIdentity) -> ConsoleIdentity {
     )
     .with_email(identity.email().map(str::to_owned))
     .with_org_role(identity.org_role().map(str::to_owned))
-}
-
-pub(crate) async fn sign_in_page<B: ConsoleOperations>(
-    State(state): State<Shared<B>>,
-) -> Html<String> {
-    Html(shell::sign_in_page(
-        state.config.sign_in_url(),
-        state.config.dev_auth(),
-    ))
 }
 
 pub(crate) async fn dashboard<B: ConsoleOperations>(
@@ -188,6 +179,28 @@ pub(crate) struct TokenForm {
     name: String,
 }
 
+/// Renders the one-time reveal for a freshly minted token.
+///
+/// The plaintext is unrecoverable once dropped (`03-member-tokens.md`
+/// lifecycle rule 1), so a failed list refresh only omits the table update.
+async fn creation_reveal<B: ConsoleOperations>(
+    state: &Shared<B>,
+    identity: &ConsoleIdentity,
+    creation: &TokenCreation,
+) -> Response {
+    let html = match state.ops.list_tokens(identity_clone(identity)).await {
+        Ok(rows) => pages::tokens::creation_response(creation, &rows),
+        Err(error) => {
+            tracing::warn!(
+                code = error.code(),
+                "console: token list refresh failed after minting"
+            );
+            pages::tokens::reveal(creation)
+        }
+    };
+    no_store(html)
+}
+
 pub(crate) async fn create_token<B: ConsoleOperations>(
     State(state): State<Shared<B>>,
     headers: HeaderMap,
@@ -229,12 +242,7 @@ pub(crate) async fn create_token<B: ConsoleOperations>(
         }
         Err(_) => return Err(internal_error()),
     };
-    let rows = state
-        .ops
-        .list_tokens(identity_clone(&identity))
-        .await
-        .map_err(|_| internal_error())?;
-    Ok(Html(pages::tokens::creation_response(&creation, &rows)).into_response())
+    Ok(creation_reveal(&state, &identity, &creation).await)
 }
 
 pub(crate) async fn revoke_token<B: ConsoleOperations>(
@@ -249,17 +257,30 @@ pub(crate) async fn revoke_token<B: ConsoleOperations>(
         .ops
         .revoke_token(identity_clone(&identity), token_id.clone())
         .await
-        .map_err(|_| StatusCode::NOT_FOUND.into_response())?;
-    let rows = state
-        .ops
-        .list_tokens(identity_clone(&identity))
-        .await
-        .map_err(|_| internal_error())?;
-    let row = rows
+        .map_err(|error| match error {
+            ocp_console_usecases::ConsoleError::NotFound => StatusCode::NOT_FOUND.into_response(),
+            _ => internal_error(),
+        })?;
+    // The revocation is persisted from here on, so the response is always a
+    // success. An empty body makes htmx remove the row: correct for a token
+    // outside the visible window, and safer than a stale active row when the
+    // refresh fails.
+    let rows = match state.ops.list_tokens(identity_clone(&identity)).await {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(
+                code = error.code(),
+                "console: token list refresh failed after revocation"
+            );
+            Vec::new()
+        }
+    };
+    let html = rows
         .iter()
         .find(|row| row.id == token_id)
-        .ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
-    Ok(Html(pages::tokens::row_html(row)).into_response())
+        .map(pages::tokens::row_html)
+        .unwrap_or_default();
+    Ok(Html(html).into_response())
 }
 
 pub(crate) async fn regenerate_token<B: ConsoleOperations>(
@@ -279,12 +300,7 @@ pub(crate) async fn regenerate_token<B: ConsoleOperations>(
             ocp_console_usecases::ConsoleError::Conflict => StatusCode::CONFLICT.into_response(),
             _ => internal_error(),
         })?;
-    let rows = state
-        .ops
-        .list_tokens(identity_clone(&identity))
-        .await
-        .map_err(|_| internal_error())?;
-    Ok(Html(pages::tokens::creation_response(&creation, &rows)).into_response())
+    Ok(creation_reveal(&state, &identity, &creation).await)
 }
 
 async fn set_token_trace<B: ConsoleOperations>(
@@ -408,7 +424,7 @@ pub(crate) async fn request_drawer<B: ConsoleOperations>(
     headers: HeaderMap,
     uri: Uri,
     Path(id): Path<String>,
-) -> Result<Html<String>, Response> {
+) -> Result<Response, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
     let row = state
         .ops
@@ -416,7 +432,7 @@ pub(crate) async fn request_drawer<B: ConsoleOperations>(
         .await
         .map_err(|_| internal_error())?
         .ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
-    Ok(Html(pages::requests::drawer(&row)))
+    Ok(no_store(pages::requests::drawer(&row)))
 }
 
 pub(crate) async fn admin_usage<B: ConsoleOperations>(
@@ -440,36 +456,4 @@ pub(crate) async fn admin_usage<B: ConsoleOperations>(
         shell::Nav::AdminUsage,
         || pages::admin_usage::render(&view, period),
     ))
-}
-
-/// Clerk cookie names the console clears on sign-out.
-///
-/// `docs/specs/console/01-identity.md` sign-out rule 1 names `__session`;
-/// the client-state cookies are cleared alongside it so a later handshake
-/// cannot resurrect stale Clerk state.
-const CLERK_COOKIES: [&str; 3] = ["__session", "__client_uat", "__clerk_db_jwt"];
-
-pub(crate) async fn logout<B: ConsoleOperations>(
-    State(state): State<Shared<B>>,
-    headers: HeaderMap,
-    uri: Uri,
-) -> Response {
-    if let Ok(identity) = authenticate(&state, &headers, &uri).await {
-        // Best-effort backend revocation; failure still clears the cookie
-        // because token lifetime is bounded to ~60 seconds regardless.
-        let _ = state
-            .ops
-            .revoke_session(identity.session_id().to_owned())
-            .await;
-    }
-    let mut response = redirect_or_hx(&headers, "/sign-in");
-    for name in CLERK_COOKIES {
-        let value = format!("{name}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
-        if let Ok(value) = axum::http::HeaderValue::from_str(&value) {
-            response
-                .headers_mut()
-                .append(axum::http::header::SET_COOKIE, value);
-        }
-    }
-    response
 }

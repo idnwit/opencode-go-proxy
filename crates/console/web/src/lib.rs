@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod alias_tests;
 mod components;
+#[cfg(test)]
+mod degraded_tests;
 mod fmt;
 mod handlers;
 mod handlers_admin;
@@ -10,6 +12,7 @@ mod handlers_alias_target_form;
 mod handlers_aliases;
 mod handlers_pool;
 mod handlers_pool_key;
+mod handlers_session;
 mod handlers_teams;
 mod handlers_token;
 mod ops;

@@ -8,7 +8,7 @@ use ocp_kernel_accounts::UserId;
 use ocp_kernel_quota::{Dimension, QuotaPolicy, UsageTotals, VirtualQuota};
 use ocp_storage_contract::{AccountStore, QuotaStore, UsageGroup, UsageQuery, UsageStore};
 
-use crate::quota_view::{DimensionProgress, build_usage_totals, compose_virtual_quota};
+use crate::quota_view::{DimensionProgress, build_usage_totals, compose_virtual_quota, sum_tokens};
 use crate::{ConsoleError, ModelRow, Totals};
 
 /// One per-member ranked fleet row.
@@ -88,8 +88,8 @@ pub struct AdminMemberView {
     pub quota: VirtualQuota,
     /// Month usage totals.
     pub usage: UsageTotals,
-    /// Total-tokens progress.
-    pub total: DimensionProgress,
+    /// Month tokens used, a statistic only.
+    pub month_tokens: u64,
     /// Total-cost progress.
     pub cost: DimensionProgress,
     /// Quota sources with labels.
@@ -265,7 +265,7 @@ where
     let (quota, labeled) = compose_virtual_quota(storage, user)
         .await
         .map_err(|_| ConsoleError::Backend)?;
-    let total = DimensionProgress::derive(&quota, &usage, &Dimension::TokensTotal);
+    let month_tokens = sum_tokens(&rows);
     let cost = DimensionProgress::derive(&quota, &usage, &Dimension::CostTotal);
     let sources = labeled
         .into_iter()
@@ -301,7 +301,7 @@ where
         private_policy,
         quota,
         usage,
-        total,
+        month_tokens,
         cost,
         sources,
         tokens,
@@ -329,8 +329,6 @@ pub struct AdminMemberRow {
     pub teams: Vec<String>,
     /// Month tokens used.
     pub month_tokens: u64,
-    /// Effective total-tokens progress.
-    pub progress: DimensionProgress,
     /// Effective total-cost progress.
     pub cost_progress: DimensionProgress,
 }
@@ -367,11 +365,10 @@ where
             .await
             .map_err(|_| ConsoleError::Backend)?;
         let usage = build_usage_totals(&usage_rows);
-        let month_tokens = usage.get(&Dimension::TokensTotal);
+        let month_tokens = sum_tokens(&usage_rows);
         let (quota, labeled) = compose_virtual_quota(storage, user)
             .await
             .map_err(|_| ConsoleError::Backend)?;
-        let progress = DimensionProgress::derive(&quota, &usage, &Dimension::TokensTotal);
         let cost_progress = DimensionProgress::derive(&quota, &usage, &Dimension::CostTotal);
         let private_policy = storage
             .private_policy(user)
@@ -392,7 +389,6 @@ where
                 .map(|(label, _)| label.clone())
                 .collect(),
             month_tokens,
-            progress,
             cost_progress,
         });
     }

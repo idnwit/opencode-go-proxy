@@ -48,9 +48,8 @@ pub struct TeamMemberUsageRow {
     pub cost_micro_usd: u64,
     /// Share of team window tokens in percent.
     pub share_percent: u8,
-    /// Month burn against the team's own granted cap in percent — cost when
-    /// the policy carries a finite cost cap, else tokens; `None` when the
-    /// policy grants no finite dimension.
+    /// Month burn against the team's own granted cap in percent; `None`
+    /// when the policy carries no finite total cost cap.
     pub grant_used_percent: Option<u8>,
 }
 
@@ -78,7 +77,6 @@ pub struct TeamUsage {
 /// Month burn inputs the management panel already computed, keyed by member.
 pub(crate) struct MemberBurn {
     pub user_id: UserId,
-    pub month_tokens: u64,
     pub month_cost_micro_usd: u64,
 }
 
@@ -91,20 +89,15 @@ fn percent_cap(used: u64, limit: u64) -> u8 {
         .map_or(100, |value| u8::try_from(value.min(100)).unwrap_or(100))
 }
 
-/// Grant-used percent against the team's own policy face value: cost is the
-/// primary dimension when finite, tokens otherwise
+/// Grant-used percent against the team's own policy face value
 /// (`05-teams.md` model rule 5).
 fn grant_used_percent(
     policy: &ocp_kernel_quota::QuotaPolicy,
-    month_tokens: u64,
     month_cost_micro_usd: u64,
 ) -> Option<u8> {
     use ocp_kernel_quota::{Dimension, QuotaBound};
     if let Some(QuotaBound::Finite(limit)) = policy.get(&Dimension::CostTotal) {
         return Some(percent_cap(month_cost_micro_usd, limit));
-    }
-    if let Some(QuotaBound::Finite(limit)) = policy.get(&Dimension::TokensTotal) {
-        return Some(percent_cap(month_tokens, limit));
     }
     None
 }
@@ -242,11 +235,7 @@ where
             tokens: tokens_sum,
             cost_micro_usd: cost,
             share_percent: share,
-            grant_used_percent: grant_used_percent(
-                policy,
-                burn.month_tokens,
-                burn.month_cost_micro_usd,
-            ),
+            grant_used_percent: grant_used_percent(policy, burn.month_cost_micro_usd),
         });
     }
     members.sort_by_key(|row| std::cmp::Reverse(row.tokens));

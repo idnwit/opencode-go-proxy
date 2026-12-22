@@ -12,7 +12,7 @@ use util::block_on;
 
 fn policy(amount: u64) -> QuotaPolicy {
     let mut dimensions = BTreeMap::new();
-    dimensions.insert(Dimension::TokensTotal, QuotaBound::Finite(amount));
+    dimensions.insert(Dimension::CostTotal, QuotaBound::Finite(amount));
     QuotaPolicy::from_dimensions(dimensions)
 }
 
@@ -40,7 +40,7 @@ fn set_private_policy_roundtrips_and_replaces() {
         .expect("read")
         .expect("present");
     assert_eq!(
-        got.get(&Dimension::TokensTotal),
+        got.get(&Dimension::CostTotal),
         Some(QuotaBound::Finite(100))
     );
 
@@ -49,7 +49,7 @@ fn set_private_policy_roundtrips_and_replaces() {
         .expect("read")
         .expect("present");
     assert_eq!(
-        got.get(&Dimension::TokensTotal),
+        got.get(&Dimension::CostTotal),
         Some(QuotaBound::Finite(200))
     );
 }
@@ -82,7 +82,7 @@ fn team_policies_follow_memberships() {
     assert_eq!(alice_policies.len(), 2, "both team allocations apply");
     let totals: Vec<u64> = alice_policies
         .iter()
-        .filter_map(|p| match p.get(&Dimension::TokensTotal) {
+        .filter_map(|p| match p.get(&Dimension::CostTotal) {
             Some(QuotaBound::Finite(v)) => Some(v),
             _ => None,
         })
@@ -125,7 +125,7 @@ fn upsert_team_replaces_policy() {
     block_on(storage.upsert_team(&team("red", 99))).expect("replace team");
     let policies = block_on(storage.team_policies_for_member(&alice)).expect("policies");
     assert_eq!(
-        policies[0].get(&Dimension::TokensTotal),
+        policies[0].get(&Dimension::CostTotal),
         Some(QuotaBound::Finite(99)),
         "replaced policy is visible"
     );
@@ -148,7 +148,7 @@ fn find_team_roundtrips_name_policy_and_created_at() {
     assert_eq!(found.name(), "team-red");
     assert_eq!(found.created_at_unix(), 1_000);
     assert_eq!(
-        found.policy().get(&Dimension::TokensTotal),
+        found.policy().get(&Dimension::CostTotal),
         Some(QuotaBound::Finite(10))
     );
 }
@@ -244,7 +244,7 @@ fn duplicate_team_name_conflicts_without_mutation() {
         .expect("read")
         .expect("red exists");
     assert_eq!(
-        red.policy().get(&Dimension::TokensTotal),
+        red.policy().get(&Dimension::CostTotal),
         Some(QuotaBound::Finite(99)),
         "case=same-id-update-applied"
     );
@@ -258,7 +258,7 @@ fn duplicate_team_name_conflicts_without_mutation() {
         .expect("blue exists");
     assert_eq!(blue.name(), "Blue", "case=rejected-rename-preserved");
     assert_eq!(
-        blue.policy().get(&Dimension::TokensTotal),
+        blue.policy().get(&Dimension::CostTotal),
         Some(QuotaBound::Finite(20)),
         "case=rejected-rename-policy-preserved"
     );

@@ -5,7 +5,10 @@
 //! warning rather than failing ingestion — a malformed upstream model id
 //! must never take down metering of everything else.
 
+use std::collections::HashMap;
+
 use ocp_metrics_engine::{IngestPoint, Label, LabelSet, MetricName, SampleValue, SeriesKey};
+use ocp_storage_contract::StoredUpstreamKey;
 
 const MAX_LABEL_VALUE_LEN: usize = 128;
 
@@ -56,6 +59,33 @@ pub(crate) fn push_point(
         timestamp_unix_s,
         value,
     });
+}
+
+/// Provider label of a key id absent from storage.
+///
+/// A deleted key keeps reporting until the proxy applies the next sync
+/// response, and requests in flight may finish later still. Those events are
+/// real, so they are kept, but attributing them to any real provider would be
+/// a guess.
+const UNKNOWN_PROVIDER: &str = "unknown";
+
+/// Key id to provider lookup over one round's single key listing.
+pub(crate) struct KeyProviders<'a>(HashMap<&'a str, &'a str>);
+
+impl<'a> KeyProviders<'a> {
+    pub(crate) fn new(stored: &'a [StoredUpstreamKey]) -> Self {
+        Self(
+            stored
+                .iter()
+                .map(|key| (key.id().as_str(), key.provider()))
+                .collect(),
+        )
+    }
+
+    /// Returns the stored provider of one key, or [`UNKNOWN_PROVIDER`].
+    pub(crate) fn of(&self, key_id: &str) -> &'a str {
+        self.0.get(key_id).copied().unwrap_or(UNKNOWN_PROVIDER)
+    }
 }
 
 /// Pushes one counter point; zero deltas carry no information and are skipped.

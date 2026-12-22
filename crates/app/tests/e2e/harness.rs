@@ -79,19 +79,19 @@ impl Rig {
             .await
             .expect("dashboard response");
         assert_eq!(page.status(), 200, "case=dashboard provisions dev member");
-        self.set_quota(client, 1_000_000_000).await;
+        self.set_quota(client, "1000").await;
         create_token(client, &self.console).await
     }
 
-    /// Replaces the dev member's private token quota through the console
+    /// Replaces the dev member's private cost quota through the console
     /// htmx quota form.
-    pub async fn set_quota(&self, client: &reqwest::Client, tokens_total: u64) {
+    pub async fn set_quota(&self, client: &reqwest::Client, cost_dollars: &str) {
         let response = client
             .post(format!(
                 "{}/admin/members/{}/quota",
                 self.console, self.dev_user_id
             ))
-            .form(&[("tokens_total", tokens_total.to_string())])
+            .form(&[("cost_total_dollars", cost_dollars)])
             .send()
             .await
             .expect("quota response");

@@ -390,7 +390,7 @@ fn fresh_meters(meters: &UpstreamMeters, now: UnixSeconds) -> UpstreamMeters {
 /// runtime observations — sticky sessions, cooldown, meters — while stored
 /// enablement and disable causes render immediately after a mutation,
 /// before the next proxy sync round reports back.
-fn effective_status(
+pub(crate) fn effective_status(
     record: &StoredUpstreamKey,
     runtime: Option<&KeyStatus>,
     now: UnixSeconds,
