@@ -9,12 +9,14 @@ mod data;
 mod modal;
 mod primitives;
 mod requests;
+mod trace_chat;
 
 pub(crate) use chart::{ChartKind, ChartSpec, UPlotChart, uplot_palette};
 pub(crate) use data::{MeterTone, MiniMeter, RankList};
 pub(crate) use modal::Modal;
 pub(crate) use primitives::{EmptyState, PeriodPills, PillTone, StatCard, StatusPill};
 pub(crate) use requests::{RequestRowView, RequestStatusPill, RequestTable};
+pub(crate) use trace_chat::trace_chat_view;
 
 use sycamore::prelude::*;
 use sycamore::web::{BoolAttribute, SetAttribute};
