@@ -5,8 +5,7 @@ Server-rendered htmx console HTTP adapter.
 ## Quick start
 
 Composition roots construct a concrete service implementing
-[`ConsoleOperations`] — [`ConsoleWeb`] in-process for dev/test or `LocalConsole`
-over the account core in the combined console binary — and pass it to
+[`ConsoleOperations`] — [`ConsoleWeb`] in every composition — and pass it to
 [`console_router`] or [`serve_console`].
 [`ConsoleOperations`] extends the narrower [`ConsoleAliasOperations`] capability
 so alias operations can live in `src/ops_aliases.rs` without partial-impl macros.

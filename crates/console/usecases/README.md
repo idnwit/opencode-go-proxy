@@ -76,7 +76,7 @@ Token lifecycle:
 - duplicate active names conflict per member
 - revocation is ownership-checked: foreign members get not-found
 - admins may revoke any member's token through the same ownership-checked path; members cannot use the admin path
-- lazy provisioning fetches the identity-backend profile only on the first request for a member
+- lazy provisioning fetches the identity-backend profile only for a new member whose claims carry no valid email; admin comes only from the bootstrap email list, never from the claimed role
 - revoked tokens stay visible inside the 30-day window, dimmed
 
 History and pagination:

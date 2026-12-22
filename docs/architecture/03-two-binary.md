@@ -23,14 +23,14 @@ flowchart LR
 1. Two binaries: `proxy` and `console`. Single-process composition with in-memory adapters remains the dev/test path — both roles in one process.
 2. The proxy process holds no storage adapter at all; its only stateful runtime objects are the key pool state machine, sticky mappings, meter cache, alias table, ops counters, usage rollup accumulator, and in-flight report delivery tasks.
 3. The console service owns the storage port exclusively; it is the single writer for every persisted record type. Its account core and web UI share one process.
-4. Console UI handlers call account core use cases in process; no HTTP client or internal service token sits between them.
+4. Console UI handlers call console use cases in process; the composition root builds them over the account core's storage, live requests, and pool registry; no HTTP client or internal service token sits between them.
 
 ## Crate impact
 
 | Change | Consequence |
 |---|---|
 | `bins/account/` removed | `crates/app/` exposes proxy and console-service compositions; `bins/console` boots UI plus account core plus SQL storage |
-| `crates/account/` becomes the account core | owns storage use cases, the pool runtime registry, and `/proxy/*` handlers; no `/internal/console/` or machine admin surface |
+| `crates/account/` becomes the account core | owns validation, usage ingestion, the pool runtime registry, and `/proxy/*` handlers; no `/internal/console/` or machine admin surface |
 | machine admin edge crate removed | `crates/edge/` serves inference only; all admin actions live in htmx `/admin/*` routes |
 | `crates/internal-api/` + `crates/edge/client/` | carry only the proxy-facing `/proxy/*` wire types and HTTP clients |
 | `crates/console/` | serves member and admin htmx routes, including `/admin/*`; calls account core in process |

@@ -1312,7 +1312,6 @@ name = "ocp-account"
 version = "0.2.0"
 dependencies = [
  "axum",
- "ocp-console-usecases",
  "ocp-internal-api",
  "ocp-kernel-accounts",
  "ocp-kernel-keypool",

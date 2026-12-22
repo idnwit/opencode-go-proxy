@@ -2,8 +2,9 @@
 //!
 //! The console service owns the htmx UI, the account core, durable SQL
 //! storage, and the proxy-facing `/proxy/*` API on one listener
-//! (`docs/architecture/03-two-binary.md`). UI handlers call account core use
-//! cases in process through [`LocalConsole`]; no internal console HTTP API or
+//! (`docs/architecture/03-two-binary.md`). UI handlers call console use cases in
+//! process through [`ConsoleWeb`], over the account core's storage, live
+//! requests, and last-known pool state; no internal console HTTP API or
 //! trusted member header exists. Identity verification stays local because
 //! Clerk JWTs and dev-mode are provider adapter concerns.
 
@@ -12,14 +13,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use ocp_account::{
-    AccountCore, ClockSource, LiveRequestEntry, RequestRingBuffer, SharedRandomness, proxy_router,
-};
+use ocp_account::{AccountCore, ClockSource, LiveRequestEntry, RequestRingBuffer, proxy_router};
 use ocp_console_clerk::{ClerkClient, DevAuth};
-use ocp_console_usecases::{LiveRequest, LiveRequestLog};
-use ocp_console_web::{WebConfig, console_router as build_console_router};
+use ocp_console_usecases::{IdentityDirectory, LiveRequest, LiveRequestLog, SessionVerifier};
+use ocp_console_web::{ConsoleWeb, WebConfig, console_router as build_console_router};
 use ocp_internal_api::ServiceToken;
 use ocp_kernel_accounts::UserId;
+use ocp_storage_contract::{AccountStore, KeyPoolStore, QuotaStore, UsageStore};
 use ocp_storage_sql::SqlStorage;
 
 use crate::AppError;
@@ -28,7 +28,8 @@ use crate::config::{
     parse_database_url, parse_optional_upstream_keys, parse_service_token,
 };
 use crate::env::optional;
-use crate::local_ops::LocalConsole;
+use crate::null_upstream::NullUpstream;
+use crate::registry_pool::RegistryPoolInspector;
 use crate::seeding::seed_boot_keys;
 use crate::system::{now_unix_seconds, secure_random_bytes};
 
@@ -143,19 +144,15 @@ pub async fn build_console(config: &ConsoleBinConfig) -> Result<ConsoleServices,
         .await
         .map_err(|_| AppError::Adapter("account storage initialization failed"))?;
     seed_boot_keys(&config.upstream_keys, &storage).await?;
-    let randomness: SharedRandomness = Arc::new(secure_random_bytes);
     let clock: ClockSource = Arc::new(now_unix_seconds);
-    let mut core = AccountCore::new(storage.clone(), randomness, clock)
-        .with_bootstrap_admins(config.auth.bootstrap_admin_emails().to_vec())
-        .with_provider_catalog(Arc::new(crate::provider_registry::StaticProviderCatalog));
-    let live_requests = Arc::new(AccountRingBufferAdapter(Arc::clone(core.ring_buffer())));
-    core = core.with_live_requests(live_requests);
-    let core = Arc::new(core);
+    let core = Arc::new(AccountCore::new(storage.clone(), clock));
+    let bootstrap = config.auth.bootstrap_admin_emails();
     let web_config = copy_web_config(&config.web)?;
     let console = match &config.auth {
         ConsoleAuth::Clerk(clerk_config) => {
             let verifier = ClerkClient::new(copy_clerk_config(clerk_config)?);
-            build_console_router(LocalConsole::new(Arc::clone(&core), verifier), web_config)
+            let web = console_web(&core, verifier, bootstrap, copy_web_config(&config.web)?);
+            build_console_router(web, web_config)
         }
         ConsoleAuth::Dev(dev) => {
             // `docs/specs/console/01-identity.md` dev-mode rule 2: boot
@@ -165,7 +162,8 @@ pub async fn build_console(config: &ConsoleBinConfig) -> Result<ConsoleServices,
                 "DEV AUTH ACTIVE: console skips Clerk verification; every request is the dev member; never use in production"
             );
             let verifier = DevAuth::new(copy_dev_config(dev)?);
-            build_console_router(LocalConsole::new(Arc::clone(&core), verifier), web_config)
+            let web = console_web(&core, verifier, bootstrap, copy_web_config(&config.web)?);
+            build_console_router(web, web_config)
         }
     };
     let proxy = proxy_router(config.proxy_token.clone(), Arc::clone(&core));
@@ -174,6 +172,35 @@ pub async fn build_console(config: &ConsoleBinConfig) -> Result<ConsoleServices,
         storage,
         bind: config.web.bind().to_owned(),
     })
+}
+
+/// Builds the console transport over the account core: the pool page renders
+/// last-known sync state and never reaches an upstream.
+pub(crate) fn console_web<S, V>(
+    core: &AccountCore<S>,
+    identity: V,
+    bootstrap_admins: &[String],
+    web_config: WebConfig,
+) -> ConsoleWeb<S, NullUpstream, V>
+where
+    S: AccountStore + UsageStore + QuotaStore + KeyPoolStore + Clone + Send + Sync + 'static,
+    V: SessionVerifier + IdentityDirectory,
+{
+    let clock = Arc::clone(&core.clock);
+    ConsoleWeb::new(
+        core.storage.clone(),
+        NullUpstream,
+        identity,
+        web_config,
+        Box::new(secure_random_bytes),
+        Box::new(move || clock()),
+        Box::new(RegistryPoolInspector::new(core.registry.clone())),
+    )
+    .with_bootstrap_admins(bootstrap_admins.to_vec())
+    .with_provider_catalog(Arc::new(crate::provider_registry::StaticProviderCatalog))
+    .with_live_requests(Arc::new(AccountRingBufferAdapter(Arc::clone(
+        core.ring_buffer(),
+    ))))
 }
 
 /// Runs the console binary until ctrl-c or SIGTERM.
@@ -192,7 +219,7 @@ pub async fn run_console(config: ConsoleBinConfig) -> Result<(), AppError> {
 }
 
 /// Adapts [`RequestRingBuffer`] to [`LiveRequestLog`] for console use cases.
-pub(crate) struct AccountRingBufferAdapter(pub(crate) Arc<RequestRingBuffer>);
+struct AccountRingBufferAdapter(Arc<RequestRingBuffer>);
 
 impl AccountRingBufferAdapter {
     fn map_entry(entry: LiveRequestEntry) -> LiveRequest {

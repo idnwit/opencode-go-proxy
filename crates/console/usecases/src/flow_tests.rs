@@ -490,6 +490,16 @@ async fn team_editing_flows_move_effective_quota() {
     );
 }
 
+fn roots() -> Vec<String> {
+    vec!["root@example.com".to_owned()]
+}
+
+/// A member-role claim whose verified email is bootstrap-listed.
+fn root_identity(user: &str) -> ConsoleIdentity {
+    ConsoleIdentity::new(UserId::new(user), Role::Member, "sess-1".to_owned())
+        .with_email(Some("root@example.com".to_owned()))
+}
+
 struct SpyDirectory {
     calls: Arc<Mutex<usize>>,
 }
@@ -516,10 +526,10 @@ async fn lazy_provisioning_skips_backend_once_member_exists() {
         calls: Arc::clone(&calls),
     };
     let identity = member_identity();
-    crate::provision_member(service.storage(), &directory, &identity)
+    crate::provision_member(service.storage(), &directory, &[], &identity)
         .await
         .expect("first sign-in provisions");
-    crate::provision_member(service.storage(), &directory, &identity)
+    crate::provision_member(service.storage(), &directory, &[], &identity)
         .await
         .expect("second request provisions lazily");
     assert_eq!(
@@ -536,9 +546,10 @@ async fn existing_member_provision_upgrades_but_never_demotes_admin() {
     let directory = SpyDirectory {
         calls: Arc::clone(&calls),
     };
-    let member = crate::provision_member(service.storage(), &directory, &member_identity())
-        .await
-        .expect("first sign-in provisions");
+    let member =
+        crate::provision_member(service.storage(), &directory, &roots(), &member_identity())
+            .await
+            .expect("first sign-in provisions");
     assert_eq!(member.role(), Role::Member, "case=member role");
     assert!(!member.enabled(), "case=non-admin starts disabled");
     assert_eq!(
@@ -547,8 +558,8 @@ async fn existing_member_provision_upgrades_but_never_demotes_admin() {
         "case=initial-directory"
     );
 
-    let promoted = ConsoleIdentity::new(UserId::new("user-1"), Role::Admin, "sess-1".to_owned());
-    let member = crate::provision_member(service.storage(), &directory, &promoted)
+    let promoted = root_identity("user-1");
+    let member = crate::provision_member(service.storage(), &directory, &roots(), &promoted)
         .await
         .expect("role refresh provisions");
     assert_eq!(member.role(), Role::Admin, "case=promoted");
@@ -560,9 +571,10 @@ async fn existing_member_provision_upgrades_but_never_demotes_admin() {
 
     // Provisioning never demotes a stored admin: admin-set and
     // bootstrap-granted roles persist until an admin revokes them.
-    let demoted = crate::provision_member(service.storage(), &directory, &member_identity())
-        .await
-        .expect("member refresh provisions");
+    let demoted =
+        crate::provision_member(service.storage(), &directory, &roots(), &member_identity())
+            .await
+            .expect("member refresh provisions");
     assert_eq!(demoted.role(), Role::Admin, "case=admin never demoted");
 }
 
@@ -574,15 +586,15 @@ async fn admin_upgrade_preserves_member_flags() {
     };
     let user = UserId::new("user-1");
     let storage = service.storage();
-    crate::provision_member(storage, &directory, &member_identity())
+    crate::provision_member(storage, &directory, &roots(), &member_identity())
         .await
         .expect("first sign-in provisions");
     storage
         .set_member_trace_enabled(&user, true)
         .await
         .expect("trace on");
-    let promoted = ConsoleIdentity::new(user.clone(), Role::Admin, "sess-1".to_owned());
-    let member = crate::provision_member(storage, &directory, &promoted)
+    let promoted = root_identity("user-1");
+    let member = crate::provision_member(storage, &directory, &roots(), &promoted)
         .await
         .expect("upgrade");
     let stored = storage
@@ -603,8 +615,8 @@ async fn bootstrap_admin_provisions_enabled() {
     let directory = SpyDirectory {
         calls: Arc::new(Mutex::new(0usize)),
     };
-    let identity = ConsoleIdentity::new(UserId::new("root"), Role::Admin, "sess-1".to_owned());
-    let member = crate::provision_member(service.storage(), &directory, &identity)
+    let identity = root_identity("root");
+    let member = crate::provision_member(service.storage(), &directory, &roots(), &identity)
         .await
         .expect("admin sign-in provisions");
     assert_eq!(member.role(), Role::Admin, "case=admin role");

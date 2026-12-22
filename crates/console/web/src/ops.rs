@@ -2,8 +2,7 @@
 //!
 //! Each operation is a `+ Send` RPITIT method: generic transport code can
 //! require `Send` without type-erasing the service into boxed closures.
-//! [`crate::ConsoleWeb`] implements this port in-process, and the console
-//! binary's local adapter implements it over the account core.
+//! [`crate::ConsoleWeb`] is the production implementation.
 
 use std::future::Future;
 

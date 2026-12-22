@@ -141,6 +141,7 @@ where
 {
     usecases: ConsoleUseCases<S, U>,
     identity: V,
+    bootstrap_admin_emails: Vec<String>,
 }
 
 impl<S, U, V> ConsoleWeb<S, U, V>
@@ -162,12 +163,20 @@ where
         Self {
             usecases: ConsoleUseCases::new(storage, upstream, randomness, clock, pool),
             identity,
+            bootstrap_admin_emails: Vec::new(),
         }
     }
 
     /// Returns console use cases.
     pub fn usecases(&self) -> &ConsoleUseCases<S, U> {
         &self.usecases
+    }
+
+    /// Sets the emails that enter as admins at provisioning; without them no
+    /// sign-in grants the admin role.
+    pub fn with_bootstrap_admins(mut self, emails: Vec<String>) -> Self {
+        self.bootstrap_admin_emails = emails;
+        self
     }
 
     /// Attaches a live in-memory request log for `/requests`, dashboard recent
@@ -185,6 +194,10 @@ where
         self.usecases.set_provider_catalog(catalog);
         self
     }
+    pub(crate) fn bootstrap_admin_emails(&self) -> &[String] {
+        &self.bootstrap_admin_emails
+    }
+
     /// Returns the identity adapter implementation.
     pub(crate) fn identity(&self) -> &V {
         &self.identity
@@ -194,8 +207,7 @@ where
 /// Builds the axum router over a concrete [`ConsoleOperations`] service;
 /// exposed for in-process testing.
 ///
-/// Composition roots pass a concrete [`ConsoleWeb`] or a split-binary
-/// operations service directly; axum state erases only the router state
+/// Composition roots pass a concrete [`ConsoleWeb`]; axum state erases only the router state
 /// type, never the service's futures.
 pub fn console_router<B: ConsoleOperations>(ops: B, config: WebConfig) -> axum::Router {
     routes::build(ops, config)

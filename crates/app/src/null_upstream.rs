@@ -3,9 +3,9 @@
 //! The console service never opens upstream exchanges: it is provider-neutral
 //! by spec rule 1, and meter snapshots arrive through pool sync rather than
 //! upstream polling (`06-account-service.md` pool-sync rule 6). This stub
-//! exists only because the reused console use-case assemblies are generic
+//! exists only because the console use-case assemblies are generic
 //! over the upstream port; every method fails `Unreachable` and no console
-//! endpoint served here exercises it.
+//! endpoint exercises it.
 
 use ocp_upstream_contract::{
     ModelCatalog, UpstreamClient, UpstreamCredential, UpstreamError, UpstreamExchange,
@@ -13,10 +13,10 @@ use ocp_upstream_contract::{
 };
 
 /// An upstream client that never reaches anything.
-pub struct NullUpstream;
+pub(crate) struct NullUpstream;
 
 /// An exchange that never carries a byte.
-pub struct NullExchange;
+pub(crate) struct NullExchange;
 
 impl UpstreamExchange for NullExchange {
     async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, UpstreamError> {

@@ -23,8 +23,7 @@ const TOKEN: &str = "test-service-token-of-32-characters-or-more!";
 
 fn test_router(storage: InMemoryStorage) -> axum::Router {
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| NOW);
-    let randomness: Arc<dyn Fn() -> [u8; 32] + Send + Sync> = Arc::new(|| [7u8; 32]);
-    let core = Arc::new(AccountCore::new(storage, randomness, clock));
+    let core = Arc::new(AccountCore::new(storage, clock));
     proxy_router(ServiceToken::new(TOKEN).unwrap(), core)
 }
 
@@ -135,8 +134,7 @@ async fn validate_unknown_key_roundtrip() {
 #[tokio::test]
 async fn report_populates_ring_buffer_and_deduplicates() {
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| NOW);
-    let randomness: Arc<dyn Fn() -> [u8; 32] + Send + Sync> = Arc::new(|| [7u8; 32]);
-    let core = Arc::new(AccountCore::new(InMemoryStorage::new(), randomness, clock));
+    let core = Arc::new(AccountCore::new(InMemoryStorage::new(), clock));
     let router = proxy_router(ServiceToken::new(TOKEN).unwrap(), Arc::clone(&core));
 
     let record = json!({

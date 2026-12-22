@@ -47,6 +47,7 @@ where
         let member = ocp_console_usecases::provision_member(
             self.usecases().storage(),
             self.identity(),
+            self.bootstrap_admin_emails(),
             &identity,
         )
         .await?;
