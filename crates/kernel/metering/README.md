@@ -21,3 +21,8 @@ Record construction:
 - Missing models reject.
 - Invalid observed costs propagate as invalid usage costs.
 - Metering error codes remain stable.
+
+Usage sums:
+- One record counts by status, known cost, and observed first byte; failed exchanges keep their usage but not a request.
+- Merging counters adds every field and saturates.
+- UTC day keys follow the calendar across leap days and year ends.

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use ocp_kernel_accounts::{DownstreamKeyId, DownstreamToken, Member, Team, TeamId, UserId};
 use ocp_kernel_keypool::KeyId;
-use ocp_kernel_metering::UsageRecord;
+use ocp_kernel_metering::{UsageCounters, UsageRecord};
 use ocp_kernel_quota::QuotaPolicy;
 use ocp_metrics_engine::{Resolution, SampleValue, SeriesKey};
 use ocp_storage_contract::{AliasAuditEntry, StoredAlias, StoredUpstreamKey};
@@ -25,27 +25,6 @@ pub(crate) type RollupKey = (
     &'static str,
 );
 
-/// Accumulated counters for one usage rollup bucket.
-#[derive(Default)]
-pub(crate) struct RollupTotals {
-    pub(crate) requests: u64,
-    pub(crate) incomplete_requests: u64,
-    pub(crate) failed_requests: u64,
-    pub(crate) input_tokens: u64,
-    pub(crate) output_tokens: u64,
-    pub(crate) reasoning_tokens: u64,
-    pub(crate) cache_read_tokens: u64,
-    pub(crate) cache_write_tokens: u64,
-    pub(crate) cost_micro_usd: u64,
-    pub(crate) allowance: u64,
-    pub(crate) first_byte_ms_sum: u64,
-    pub(crate) first_byte_count: u64,
-    pub(crate) total_ms_sum: u64,
-    pub(crate) gen_ms_sum: u64,
-    pub(crate) gen_output_tokens: u64,
-    pub(crate) cost_known_requests: u64,
-}
-
 /// Mutable storage state owned behind one lock inside [`crate::InMemoryStorage`].
 pub(crate) struct State {
     pub(crate) members: BTreeMap<UserId, Member>,
@@ -55,7 +34,7 @@ pub(crate) struct State {
     /// Append-only usage records in insertion order; eviction drops the oldest.
     pub(crate) usage: VecDeque<UsageRecord>,
     /// Pre-aggregated usage rollups keyed by `(utc_day, user_id, downstream_key_id, provider, model, protocol)`.
-    pub(crate) usage_rollups: BTreeMap<RollupKey, RollupTotals>,
+    pub(crate) usage_rollups: BTreeMap<RollupKey, UsageCounters>,
     /// Applied rollup batch ids for idempotency.
     pub(crate) usage_rollup_batches: HashSet<String>,
     pub(crate) private_policies: BTreeMap<UserId, QuotaPolicy>,

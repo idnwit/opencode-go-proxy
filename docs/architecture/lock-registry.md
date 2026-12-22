@@ -74,7 +74,7 @@ All locks are `parking_lot` types per `.rules/architecture.md` §Ownership rule 
 
 ### 9. Usage rollup accumulator — `crates/edge/client/src/report.rs`
 
-- **Lock**: one `parking_lot::Mutex<HashMap<RollupKey, RollupCounters>>` — write-frequent: one record per completed request.
+- **Lock**: one `parking_lot::Mutex<HashMap<RollupKey, UsageCounters>>` — write-frequent: one record per completed request.
 - **State protected**: pre-aggregated 60-second rollup buckets on the proxy edge.
 - **Call sites**: `record` inside the synchronous fire-and-forget `UsageSink` closure (including from `Drop` paths); `drain_batch` from `UsageRollupFlusher::flush`, driven by the app's rollup loop and its final shutdown flush. An unacknowledged batch waits in the flusher's loop-owned pending slot, outside this lock.
 - **Why a lock**: `record` must be callable from synchronous, possibly non-async contexts — the usage sink runs at stream finalization where no `.await` is available. A channel `send().await` is impossible there, and `try_send` would silently drop usage data under burst load, violating metering durability expectations.
