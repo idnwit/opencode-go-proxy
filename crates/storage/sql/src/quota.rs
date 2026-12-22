@@ -53,6 +53,24 @@ fn membership_from_row(row: MembershipRow) -> TeamMembership {
     )
 }
 
+/// Reads one member's memberships.
+///
+/// SQL narrows the rows; the exact comparison stays because MySQL's default
+/// collation compares ids case-insensitively, and one member must never
+/// inherit another's teams.
+async fn memberships_of(
+    executor: &mut dyn toasty::Executor,
+    user: &UserId,
+) -> Result<Vec<MembershipRow>, StorageError> {
+    let mut rows = MembershipRow::all()
+        .filter(MembershipRow::fields().user_id().eq(user.as_str()))
+        .exec(executor)
+        .await
+        .map_err(map_error)?;
+    rows.retain(|row| row.user_id == user.as_str());
+    Ok(rows)
+}
+
 impl QuotaStore for SqlStorage {
     async fn private_policy(&self, user: &UserId) -> Result<Option<QuotaPolicy>, StorageError> {
         let mut db = self.db();
@@ -89,19 +107,23 @@ impl QuotaStore for SqlStorage {
         user: &UserId,
     ) -> Result<Vec<QuotaPolicy>, StorageError> {
         let mut db = self.db();
-        let mut teams = TeamRow::all().exec(&mut db).await.map_err(map_error)?;
-        teams.sort_by(|left, right| left.id.cmp(&right.id));
-        let memberships = MembershipRow::all()
+        let team_ids: Vec<String> = memberships_of(&mut db, user)
+            .await?
+            .into_iter()
+            .map(|row| row.team_id)
+            .collect();
+        if team_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut teams = TeamRow::all()
+            .filter(TeamRow::fields().id().in_list(team_ids.clone()))
             .exec(&mut db)
             .await
             .map_err(map_error)?;
+        teams.retain(|team| team_ids.contains(&team.id));
+        teams.sort_by(|left, right| left.id.cmp(&right.id));
         teams
             .into_iter()
-            .filter(|team| {
-                memberships.iter().any(|membership| {
-                    membership.user_id == user.as_str() && membership.team_id == team.id
-                })
-            })
             .map(|team| codec::decode_policy(&team.policy))
             .collect()
     }
@@ -250,13 +272,7 @@ impl QuotaStore for SqlStorage {
         user: &UserId,
     ) -> Result<Vec<TeamMembership>, StorageError> {
         let mut db = self.db();
-        let mut rows: Vec<MembershipRow> = MembershipRow::all()
-            .exec(&mut db)
-            .await
-            .map_err(map_error)?
-            .into_iter()
-            .filter(|row| row.user_id == user.as_str())
-            .collect();
+        let mut rows = memberships_of(&mut db, user).await?;
         rows.sort_by(|left, right| {
             left.team_id
                 .cmp(&right.team_id)
@@ -270,13 +286,11 @@ impl QuotaStore for SqlStorage {
         team: &TeamId,
     ) -> Result<Vec<TeamMembership>, StorageError> {
         let mut db = self.db();
-        let mut rows: Vec<MembershipRow> = MembershipRow::all()
+        let mut rows = MembershipRow::filter_by_team_id(team.as_str())
             .exec(&mut db)
             .await
-            .map_err(map_error)?
-            .into_iter()
-            .filter(|row| row.team_id == team.as_str())
-            .collect();
+            .map_err(map_error)?;
+        rows.retain(|row| row.team_id == team.as_str());
         rows.sort_by(|left, right| {
             left.user_id
                 .cmp(&right.user_id)
@@ -318,5 +332,46 @@ mod tests {
             matches!(listed, Err(StorageError::Unavailable)),
             "case=corrupt_team_list"
         );
+    }
+
+    #[tokio::test]
+    async fn membership_reads_never_load_unrelated_rows() {
+        let storage = SqlStorage::in_memory().await.expect("schema");
+        for (team, user) in [("red", "alice"), ("blue", "bob")] {
+            let row = Team::new(
+                TeamId::new(team),
+                format!("Team {team}"),
+                QuotaPolicy::empty(),
+                1_000,
+            )
+            .expect("valid team");
+            storage.upsert_team(&row).await.expect("seed team");
+            storage
+                .upsert_membership(&TeamMembership::new(
+                    TeamId::new(team),
+                    UserId::new(user),
+                    1_000,
+                ))
+                .await
+                .expect("seed membership");
+        }
+        // Unreadable rows prove whether the adapter materializes them.
+        let mut db = storage.db();
+        for sql in [
+            "UPDATE teams SET created_at_unix = 'unreadable' WHERE id = 'blue'",
+            "UPDATE memberships SET created_at_unix = 'unreadable' WHERE team_id = 'blue'",
+        ] {
+            toasty::sql::query(sql)
+                .exec(&mut db)
+                .await
+                .expect("corrupt unrelated row");
+        }
+        let alice = UserId::new("alice");
+        let policies = storage.team_policies_for_member(&alice).await;
+        assert_eq!(policies.expect("policies").len(), 1, "case=policies");
+        let by_member = storage.memberships_for_member(&alice).await;
+        assert_eq!(by_member.expect("memberships").len(), 1, "case=by-member");
+        let by_team = storage.memberships_for_team(&TeamId::new("red")).await;
+        assert_eq!(by_team.expect("memberships").len(), 1, "case=by-team");
     }
 }

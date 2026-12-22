@@ -14,6 +14,9 @@ mod ops;
 mod ops_schema;
 mod quota;
 mod remote_migrate;
+#[cfg(feature = "sqlite")]
+mod rollup_recovery;
+mod row_lock;
 mod schema;
 mod setup;
 mod storage;

@@ -79,50 +79,53 @@ impl TimeSeriesStore for InMemoryStorage {
         now_unix_s: u64,
         points: &[IngestPoint],
     ) -> Result<bool, StorageError> {
-        let mut state = self.write()?;
-        if state.ts_batches.contains_key(batch_id) {
-            return Ok(false);
-        }
+        self.write(|state| {
+            if state.ts_batches.contains_key(batch_id) {
+                return Ok(false);
+            }
 
-        let staged = stage_batch(&state, points)?;
-        for (canonical, series) in staged.series {
-            state.ts_series.entry(canonical).or_insert(series);
-        }
-        for (key, value) in staged.samples {
-            state.ts_samples.insert(key, value);
-        }
-        state.ts_batches.insert(batch_id.to_owned(), now_unix_s);
-        Ok(true)
+            let staged = stage_batch(state, points)?;
+            for (canonical, series) in staged.series {
+                state.ts_series.entry(canonical).or_insert(series);
+            }
+            for (key, value) in staged.samples {
+                state.ts_samples.insert(key, value);
+            }
+            state.ts_batches.insert(batch_id.to_owned(), now_unix_s);
+            Ok(true)
+        })
     }
 
     async fn query_range(&self, query: &RangeQuery) -> Result<Vec<TimeSeriesStream>, StorageError> {
         validate_query(query)?;
-        let state = self.read()?;
-        let resolution = query
-            .resolution
-            .unwrap_or_else(|| auto_resolution(query.to_unix_s - query.from_unix_s));
+        self.read(|state| {
+            let resolution = query
+                .resolution
+                .unwrap_or_else(|| auto_resolution(query.to_unix_s - query.from_unix_s));
 
-        let matching = matching_series(&state, query)?;
-        if matching.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        // Bucket start timestamps are matched directly against the half-open [from_unix_s, to_unix_s) window.
-        let lower = (resolution, query.from_unix_s, String::new());
-        let upper = (resolution, query.to_unix_s, String::new());
-        let mut grouped: BTreeMap<&LabelSet, BTreeMap<u64, Vec<&SampleValue>>> = BTreeMap::new();
-        for ((_, bucket_ts, canonical), sample) in state.ts_samples.range(lower..upper) {
-            if let Some(projected) = matching.get(canonical.as_str()) {
-                grouped
-                    .entry(projected)
-                    .or_default()
-                    .entry(*bucket_ts)
-                    .or_default()
-                    .push(sample);
+            let matching = matching_series(state, query)?;
+            if matching.is_empty() {
+                return Ok(Vec::new());
             }
-        }
 
-        build_streams(grouped, query, resolution)
+            // Bucket start timestamps are matched directly against the half-open [from_unix_s, to_unix_s) window.
+            let lower = (resolution, query.from_unix_s, String::new());
+            let upper = (resolution, query.to_unix_s, String::new());
+            let mut grouped: BTreeMap<&LabelSet, BTreeMap<u64, Vec<&SampleValue>>> =
+                BTreeMap::new();
+            for ((_, bucket_ts, canonical), sample) in state.ts_samples.range(lower..upper) {
+                if let Some(projected) = matching.get(canonical.as_str()) {
+                    grouped
+                        .entry(projected)
+                        .or_default()
+                        .entry(*bucket_ts)
+                        .or_default()
+                        .push(sample);
+                }
+            }
+
+            build_streams(grouped, query, resolution)
+        })
     }
 
     async fn compact_and_prune(
@@ -130,25 +133,26 @@ impl TimeSeriesStore for InMemoryStorage {
         now_unix_s: u64,
         batch_ttl_s: u64,
     ) -> Result<CompactionReport, StorageError> {
-        let mut state = self.write()?;
-        let mut overlay = CompactionOverlay::new();
-        let mut report = CompactionReport::default();
+        self.write(|state| {
+            let mut overlay = CompactionOverlay::new();
+            let mut report = CompactionReport::default();
 
-        for step in plan_compaction(now_unix_s) {
-            let rolled = rollup_stage(
-                &state,
-                &mut overlay,
-                step.source,
-                step.target,
-                step.cutoff_unix_s,
-            )?;
-            report.rolled_up = report.rolled_up.saturating_add(rolled);
-            report.pruned_samples = report.pruned_samples.saturating_add(rolled);
-        }
+            for step in plan_compaction(now_unix_s) {
+                let rolled = rollup_stage(
+                    state,
+                    &mut overlay,
+                    step.source,
+                    step.target,
+                    step.cutoff_unix_s,
+                )?;
+                report.rolled_up = report.rolled_up.saturating_add(rolled);
+                report.pruned_samples = report.pruned_samples.saturating_add(rolled);
+            }
 
-        overlay.apply(&mut state);
-        report.pruned_batches = prune_expired_batches(&mut state, now_unix_s, batch_ttl_s);
-        Ok(report)
+            overlay.apply(state);
+            report.pruned_batches = prune_expired_batches(state, now_unix_s, batch_ttl_s);
+            Ok(report)
+        })
     }
 }
 

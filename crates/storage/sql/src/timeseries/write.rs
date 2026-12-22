@@ -12,19 +12,27 @@ use super::codec::{decode_sample, encode_labels, encode_sample, series_id_for};
 use super::compact::FoldedPoints;
 use crate::error::map_error;
 use crate::models::{TsBatchRow, TsSampleRow, TsSeriesRow};
+use crate::row_lock::lock_row;
 
 const MAX_BATCH_ID_LEN: usize = 128;
 
-pub(super) async fn upsert_sample(
+/// Reads one sample for a merge, holding its row lock where the backend has one.
+async fn read_sample_locked(
     tx: &mut dyn toasty::Executor,
     resolution: Resolution,
     bucket_ts: u64,
     series_id: &str,
-    incoming: &SampleValue,
-    merge_error_status: StorageError,
-) -> Result<(), StorageError> {
+) -> Result<Option<TsSampleRow>, StorageError> {
+    let key = [
+        ("resolution", resolution.as_str().into()),
+        ("bucket_ts", bucket_ts.into()),
+        ("series_id", series_id.into()),
+    ];
+    if !lock_row(tx, "ts_samples", &key).await? {
+        return Ok(None);
+    }
     let fields = TsSampleRow::fields();
-    let existing = TsSampleRow::all()
+    TsSampleRow::all()
         .filter(
             fields
                 .resolution()
@@ -35,8 +43,18 @@ pub(super) async fn upsert_sample(
         .first()
         .exec(tx)
         .await
-        .map_err(map_error)?;
-    match existing {
+        .map_err(map_error)
+}
+
+pub(super) async fn upsert_sample(
+    tx: &mut dyn toasty::Executor,
+    resolution: Resolution,
+    bucket_ts: u64,
+    series_id: &str,
+    incoming: &SampleValue,
+    merge_error_status: StorageError,
+) -> Result<(), StorageError> {
+    match read_sample_locked(tx, resolution, bucket_ts, series_id).await? {
         Some(mut row) => {
             let current = decode_sample(&row)?;
             let merged = merge_sample(&current, incoming).map_err(|err| match err {
@@ -73,18 +91,18 @@ pub(super) async fn upsert_sample(
 
 fn fold_points(points: &[IngestPoint]) -> Result<FoldedPoints<'_>, StorageError> {
     let mut series_by_id: BTreeMap<String, &SeriesKey> = BTreeMap::new();
-    let mut folded: BTreeMap<(String, u64), SampleValue> = BTreeMap::new();
+    let mut folded: BTreeMap<(u64, String), SampleValue> = BTreeMap::new();
     for point in points {
         let sid = series_id_for(&point.series);
         series_by_id.entry(sid.clone()).or_insert(&point.series);
         let bucket_ts = align_bucket_start(point.timestamp_unix_s, Resolution::Minute);
-        match folded.get_mut(&(sid.clone(), bucket_ts)) {
+        match folded.get_mut(&(bucket_ts, sid.clone())) {
             Some(existing) => {
                 *existing =
                     merge_sample(existing, &point.value).map_err(|_| StorageError::InvalidInput)?;
             }
             None => {
-                folded.insert((sid, bucket_ts), point.value.clone());
+                folded.insert((bucket_ts, sid), point.value.clone());
             }
         }
     }
@@ -152,7 +170,7 @@ pub(crate) async fn ingest_batch_tx(
 
     ensure_series_rows(tx, &series_by_id).await?;
 
-    for ((sid, bucket_ts), value) in folded {
+    for ((bucket_ts, sid), value) in folded {
         upsert_sample(
             tx,
             Resolution::Minute,

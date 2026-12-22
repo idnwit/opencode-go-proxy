@@ -22,15 +22,18 @@ async fn run() -> Result<(), StorageError> {
 
 The adapter uses toasty 0.7 with URI-based backend selection (`sqlite:`, `postgres://`, `postgresql://`, `mysql://`).
 SQLite uses one pooled connection; PostgreSQL and MySQL use Toasty's connection pool.
-Multi-step writes run inside one transaction.
+Multi-step writes run inside one transaction, except compaction, which commits per bounded chunk so auth reads are not blocked. Each roll-up commits together with the deletion of its sources.
+PostgreSQL and MySQL write transactions run at READ COMMITTED. Counter merges lock their rows first, and idempotent batch writes retry a bounded number of times on `Conflict`.
+Opening an old SQLite file finishes a provider-key rebuild that an earlier release left interrupted. When `usage_rollups` and `usage_rollups_new` hold different rows, open fails closed with both tables untouched; reconcile them by hand before reopening.
 An absent SQLite file path creates a fresh file; a fresh schema creates all tables.
 Existing databases validate tables, columns, nullability, primary keys, and unique constraints before use.
 Partial, foreign, malformed, or constraint-missing databases fail closed with `StorageError::Unavailable`.
 Fresh SQLite files use mode `0600` on Unix. Existing SQLite files must already deny group and other permission bits; open fails closed when they do not. Run `chmod 600 <path>` on an existing database before reopening.
 TBD: how should schema evolution beyond the initial schema be applied? Toasty 0.7 migrations are not applied automatically.
-TBD: what usage retention policy applies? Appended records are kept without eviction.
+The production console persists usage as rollups through `upsert_usage_rollups`; it never calls `append_usage`, so no per-request rows accumulate.
+TBD: what usage retention policy applies? Rollup rows and any appended records are kept without eviction.
 Token hashes persist as lowercase hex; only digests are stored.
-Quota policies persist as canonical tab-separated text in dimension order.
+Quota policies persist as canonical tab-separated text in dimension order. Legacy token dimensions are checked for shape, ignored on read, and dropped at the next policy write.
 Empty policies persist as present entries with an empty encoding.
 Downstream token plaintext never reaches the file; only the hex hash is stored.
 Disable causes persist as encoded nullable text with fail-closed decoding.
@@ -58,4 +61,9 @@ Secrets never enter adapter logs, errors, or `Debug` output.
 - Reopening a file preserves all data, enablement, and disable causes; malformed or non-file paths fail closed, foreign or partial schemas and missing unique constraints fail closed, and absent paths create fresh files.
 - Downstream token plaintext never appears in the database file; fresh files use mode `0600` on Unix, and existing files with group or other permission bits fail closed.
 - Alias definitions and audit entries persist targets as JSON, revalidate on every write, order deterministically, and fail closed as `StorageError::Unavailable` on corrupt rows.
-- Alias ids compare case-sensitively on every backend: MySQL alias id columns are forced to `utf8mb4_bin` (the default collation is case-insensitive), while SQLite and PostgreSQL text comparison is exact. No MySQL service runs in the test harness; the SQLite suite proves alias behavior and the MySQL DDL compiles under the `mysql` feature.
+- Alias ids compare case-sensitively on every backend: MySQL alias id columns are forced to `utf8mb4_bin` (the default collation is case-insensitive), while SQLite and PostgreSQL text comparison is exact. The default test run starts no MySQL service; the SQLite suite proves alias behavior and the MySQL DDL compiles under the `mysql` feature.
+- Interrupted rollup rebuilds recover without losing rows, and ambiguous leftovers fail closed.
+- Range, quota, and membership reads load only matching rows.
+- A failed compaction keeps earlier chunks and conserves samples.
+- Concurrent increments are never lost on PostgreSQL and MySQL. These tests are ignored by default; set `OCP_TEST_POSTGRES_URL` and `OCP_TEST_MYSQL_URL` to empty databases to run them.
+- Legacy token quota dimensions are ignored on read; malformed ones fail closed.

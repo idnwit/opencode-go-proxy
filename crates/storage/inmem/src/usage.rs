@@ -250,30 +250,32 @@ fn fold_rollups(state: &State, query: &UsageQuery, groups: &mut BTreeMap<String,
 
 impl UsageStore for InMemoryStorage {
     async fn append_usage(&self, record: UsageRecord) -> Result<(), StorageError> {
-        let mut state = self.write()?;
-        if state
-            .usage
-            .iter()
-            .any(|existing| existing.id() == record.id())
-        {
-            return Err(StorageError::Conflict);
-        }
-        if state.usage.len() >= MAX_USAGE_RECORDS {
-            state.usage.pop_front();
-        }
-        state.usage.push_back(record);
-        Ok(())
+        self.write(|state| {
+            if state
+                .usage
+                .iter()
+                .any(|existing| existing.id() == record.id())
+            {
+                return Err(StorageError::Conflict);
+            }
+            if state.usage.len() >= MAX_USAGE_RECORDS {
+                state.usage.pop_front();
+            }
+            state.usage.push_back(record);
+            Ok(())
+        })
     }
 
     async fn query_usage(&self, query: &UsageQuery) -> Result<Vec<UsageAggregate>, StorageError> {
-        let state = self.read()?;
-        let mut groups: BTreeMap<String, Accumulator> = BTreeMap::new();
-        fold_records(&state, query, &mut groups);
-        fold_rollups(&state, query, &mut groups);
-        Ok(groups
-            .into_iter()
-            .map(|(group, acc)| acc.into_row(group))
-            .collect())
+        self.read(|state| {
+            let mut groups: BTreeMap<String, Accumulator> = BTreeMap::new();
+            fold_records(state, query, &mut groups);
+            fold_rollups(state, query, &mut groups);
+            Ok(groups
+                .into_iter()
+                .map(|(group, acc)| acc.into_row(group))
+                .collect())
+        })
     }
 
     async fn member_usage(
@@ -281,22 +283,24 @@ impl UsageStore for InMemoryStorage {
         user: &UserId,
         limit: usize,
     ) -> Result<Vec<UsageRecord>, StorageError> {
-        let state = self.read()?;
-        // Records append at completion but carry the request-start timestamp,
-        // so insertion order is not timestamp order: newest-first must sort
-        // explicitly. The record id is the deterministic tiebreak.
-        let mut matching: Vec<&UsageRecord> = state
-            .usage
-            .iter()
-            .filter(|record| record.attribution().user_id() == user)
-            .collect();
-        matching
-            .sort_by(|a, b| (b.timestamp_unix_ms(), b.id()).cmp(&(a.timestamp_unix_ms(), a.id())));
-        Ok(matching
-            .into_iter()
-            .take(limit)
-            .map(rebuild::usage_record)
-            .collect())
+        self.read(|state| {
+            // Records append at completion but carry the request-start timestamp,
+            // so insertion order is not timestamp order: newest-first must sort
+            // explicitly. The record id is the deterministic tiebreak.
+            let mut matching: Vec<&UsageRecord> = state
+                .usage
+                .iter()
+                .filter(|record| record.attribution().user_id() == user)
+                .collect();
+            matching.sort_by(|a, b| {
+                (b.timestamp_unix_ms(), b.id()).cmp(&(a.timestamp_unix_ms(), a.id()))
+            });
+            Ok(matching
+                .into_iter()
+                .take(limit)
+                .map(rebuild::usage_record)
+                .collect())
+        })
     }
 
     async fn upsert_usage_rollups(
@@ -304,55 +308,56 @@ impl UsageStore for InMemoryStorage {
         batch_id: &str,
         deltas: &[UsageRollupDelta],
     ) -> Result<bool, StorageError> {
-        let mut state = self.write()?;
-        if !state.usage_rollup_batches.insert(batch_id.to_owned()) {
-            return Ok(false);
-        }
-        for delta in deltas {
-            let key: RollupKey = (
-                delta.utc_day().to_owned(),
-                delta.user_id().clone(),
-                delta.downstream_key_id().clone(),
-                delta.provider().to_owned(),
-                delta.model().unwrap_or_default().to_owned(),
-                protocol_key(delta.protocol()),
-            );
-            let entry = state.usage_rollups.entry(key).or_default();
-            entry.requests = entry.requests.saturating_add(delta.requests());
-            entry.incomplete_requests = entry
-                .incomplete_requests
-                .saturating_add(delta.incomplete_requests());
-            entry.failed_requests = entry
-                .failed_requests
-                .saturating_add(delta.failed_requests());
-            entry.input_tokens = entry.input_tokens.saturating_add(delta.input_tokens());
-            entry.output_tokens = entry.output_tokens.saturating_add(delta.output_tokens());
-            entry.reasoning_tokens = entry
-                .reasoning_tokens
-                .saturating_add(delta.reasoning_tokens());
-            entry.cache_read_tokens = entry
-                .cache_read_tokens
-                .saturating_add(delta.cache_read_tokens());
-            entry.cache_write_tokens = entry
-                .cache_write_tokens
-                .saturating_add(delta.cache_write_tokens());
-            entry.cost_micro_usd = entry.cost_micro_usd.saturating_add(delta.cost_micro_usd());
-            entry.allowance = entry.allowance.saturating_add(delta.allowance());
-            entry.first_byte_ms_sum = entry
-                .first_byte_ms_sum
-                .saturating_add(delta.first_byte_ms_sum());
-            entry.first_byte_count = entry
-                .first_byte_count
-                .saturating_add(delta.first_byte_count());
-            entry.total_ms_sum = entry.total_ms_sum.saturating_add(delta.total_ms_sum());
-            entry.gen_ms_sum = entry.gen_ms_sum.saturating_add(delta.gen_ms_sum());
-            entry.gen_output_tokens = entry
-                .gen_output_tokens
-                .saturating_add(delta.gen_output_tokens());
-            entry.cost_known_requests = entry
-                .cost_known_requests
-                .saturating_add(delta.cost_known_requests());
-        }
-        Ok(true)
+        self.write(|state| {
+            if !state.usage_rollup_batches.insert(batch_id.to_owned()) {
+                return Ok(false);
+            }
+            for delta in deltas {
+                let key: RollupKey = (
+                    delta.utc_day().to_owned(),
+                    delta.user_id().clone(),
+                    delta.downstream_key_id().clone(),
+                    delta.provider().to_owned(),
+                    delta.model().unwrap_or_default().to_owned(),
+                    protocol_key(delta.protocol()),
+                );
+                let entry = state.usage_rollups.entry(key).or_default();
+                entry.requests = entry.requests.saturating_add(delta.requests());
+                entry.incomplete_requests = entry
+                    .incomplete_requests
+                    .saturating_add(delta.incomplete_requests());
+                entry.failed_requests = entry
+                    .failed_requests
+                    .saturating_add(delta.failed_requests());
+                entry.input_tokens = entry.input_tokens.saturating_add(delta.input_tokens());
+                entry.output_tokens = entry.output_tokens.saturating_add(delta.output_tokens());
+                entry.reasoning_tokens = entry
+                    .reasoning_tokens
+                    .saturating_add(delta.reasoning_tokens());
+                entry.cache_read_tokens = entry
+                    .cache_read_tokens
+                    .saturating_add(delta.cache_read_tokens());
+                entry.cache_write_tokens = entry
+                    .cache_write_tokens
+                    .saturating_add(delta.cache_write_tokens());
+                entry.cost_micro_usd = entry.cost_micro_usd.saturating_add(delta.cost_micro_usd());
+                entry.allowance = entry.allowance.saturating_add(delta.allowance());
+                entry.first_byte_ms_sum = entry
+                    .first_byte_ms_sum
+                    .saturating_add(delta.first_byte_ms_sum());
+                entry.first_byte_count = entry
+                    .first_byte_count
+                    .saturating_add(delta.first_byte_count());
+                entry.total_ms_sum = entry.total_ms_sum.saturating_add(delta.total_ms_sum());
+                entry.gen_ms_sum = entry.gen_ms_sum.saturating_add(delta.gen_ms_sum());
+                entry.gen_output_tokens = entry
+                    .gen_output_tokens
+                    .saturating_add(delta.gen_output_tokens());
+                entry.cost_known_requests = entry
+                    .cost_known_requests
+                    .saturating_add(delta.cost_known_requests());
+            }
+            Ok(true)
+        })
     }
 }
