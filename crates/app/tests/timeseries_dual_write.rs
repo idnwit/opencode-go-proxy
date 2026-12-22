@@ -11,6 +11,7 @@ use axum::Router;
 use ocp_app::{ConsoleBinConfig, build_console};
 use ocp_internal_api::{ProtocolWire, UsageRollupEntryWire, UsageRollupRequest};
 use ocp_kernel_accounts::UserId;
+use ocp_kernel_metering::parse_utc_day_ms;
 use ocp_metrics_engine::{Aggregation, LabelMatcher, MetricName, RangeQuery, Resolution};
 use ocp_storage_contract::{TimeSeriesStore, UsageGroup, UsageQuery, UsageStore};
 
@@ -47,18 +48,6 @@ impl Drop for TempDb {
         let _ = std::fs::remove_file(format!("{}-wal", self.path.display()));
         let _ = std::fs::remove_file(format!("{}-shm", self.path.display()));
     }
-}
-
-fn utc_day_start_unix_s(year: i64, month: u32, day: u32) -> u64 {
-    let m = i64::from(month);
-    let d = i64::from(day);
-    let y = year - if m <= 2 { 1 } else { 0 };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    u64::try_from(days * 86_400).expect("valid post-epoch UTC day")
 }
 
 fn console_config(database_url: &str) -> ConsoleBinConfig {
@@ -239,7 +228,7 @@ async fn proxy_usage_rollup_dual_writes_and_dedupes_replayed_batch() {
     let client = reqwest::Client::new();
 
     let user_id = "user-ts-1";
-    let day_start_s = utc_day_start_unix_s(2026, 12, 17);
+    let day_start_s = parse_utc_day_ms("2026-12-17").expect("valid day") / 1_000;
     let day_end_s = day_start_s + 86_400;
 
     let entry = UsageRollupEntryWire::new(

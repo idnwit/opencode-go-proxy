@@ -3,27 +3,10 @@
 
 use std::collections::BTreeMap;
 
+use ocp_kernel_metering::parse_utc_day_ms;
 use ocp_storage_contract::UsageAggregate;
 
 use crate::dashboard::{DAY_MS, DaySeriesRow};
-
-/// Parses a `YYYY-MM-DD` UTC day string into unix milliseconds.
-pub(crate) fn parse_utc_day_ms(day: &str) -> Option<u64> {
-    let mut parts = day.split('-');
-    let year: i64 = parts.next()?.parse().ok()?;
-    let month: i64 = parts.next()?.parse().ok()?;
-    let dom: i64 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    let y = year - i64::from(month <= 2);
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + dom - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    u64::try_from(days).ok().map(|d| d * DAY_MS)
-}
 
 /// Builds the padded ascending day series from day×model rollup rows.
 pub(crate) fn day_series(rows: &[UsageAggregate], from_ms: u64, to_ms: u64) -> Vec<DaySeriesRow> {

@@ -25,4 +25,4 @@ Record construction:
 Usage sums:
 - One record counts by status, known cost, and observed first byte; failed exchanges keep their usage but not a request.
 - Merging counters adds every field and saturates.
-- UTC day keys follow the calendar across leap days and year ends.
+- UTC day keys follow the calendar across leap days and year ends, parse back to midnight, and reject malformed days.

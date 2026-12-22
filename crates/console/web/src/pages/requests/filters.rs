@@ -1,10 +1,8 @@
 //! Request-history filter bar and its canonical query string.
 
 use ocp_console_usecases::{HistoryPage, RequestFilters};
-use ocp_kernel_metering::UsageStatus;
+use ocp_kernel_metering::{UsageStatus, utc_day_key};
 use sycamore::prelude::*;
-
-use crate::fmt;
 
 fn option(value: &str, label: &str, selected: bool) -> View {
     let value = value.to_owned();
@@ -66,13 +64,10 @@ fn status_options(filters: &RequestFilters) -> Vec<View> {
 fn date_bounds(filters: &RequestFilters) -> (String, String) {
     // The `to` bound is stored exclusive one day past the picked date, so
     // the input renders the day before the stored midnight.
-    let from = filters
-        .from_ms
-        .map(fmt::date_input_value)
-        .unwrap_or_default();
+    let from = filters.from_ms.map(utc_day_key).unwrap_or_default();
     let to = filters
         .to_ms
-        .map(|ms| fmt::date_input_value(ms.saturating_sub(86_400_000)))
+        .map(|ms| utc_day_key(ms.saturating_sub(86_400_000)))
         .unwrap_or_default();
     (from, to)
 }
@@ -182,13 +177,10 @@ pub(crate) fn canonical_url(filters: &RequestFilters) -> String {
         parts.push(format!("status={}", status_value(Some(status))));
     }
     if let Some(from) = filters.from_ms {
-        parts.push(format!("from={}", fmt::date_input_value(from)));
+        parts.push(format!("from={}", utc_day_key(from)));
     }
     if let Some(to) = filters.to_ms {
-        parts.push(format!(
-            "to={}",
-            fmt::date_input_value(to.saturating_sub(86_400_000))
-        ));
+        parts.push(format!("to={}", utc_day_key(to.saturating_sub(86_400_000))));
     }
     if parts.is_empty() {
         "/requests".to_owned()

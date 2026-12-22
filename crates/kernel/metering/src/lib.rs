@@ -13,7 +13,7 @@ use ocp_pipeline_core::ProtocolFamily;
 
 pub use cost::normalize_cost;
 pub use counters::UsageCounters;
-pub use day::utc_day_key;
+pub use day::{parse_utc_day_ms, utc_date, utc_day_key};
 pub use record::record_from_observation;
 
 /// Integer micro-USD; floating point never enters metering or quota paths.
