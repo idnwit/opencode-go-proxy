@@ -6,8 +6,7 @@ use std::collections::VecDeque;
 
 use ocp_pipeline_translate::ChatStreamTranslator;
 use ocp_upstream_contract::{UpstreamError, UpstreamExchange};
-
-use crate::error::classify_transport_error;
+use ocp_upstream_http::RawExchange;
 
 /// One live local-openai response body stream.
 pub enum LocalOpenAiExchange {
@@ -19,50 +18,6 @@ pub enum LocalOpenAiExchange {
     /// A provider-boundary synthesized response body, used when request
     /// translation rejects before any upstream connection opens.
     Canned(Option<Vec<u8>>),
-}
-
-/// The raw response stream over one upstream HTTP response.
-pub struct RawExchange {
-    response: Option<reqwest::Response>,
-    finished: bool,
-}
-
-impl RawExchange {
-    pub(crate) fn new(response: reqwest::Response) -> Self {
-        Self {
-            response: Some(response),
-            finished: false,
-        }
-    }
-
-    async fn next_raw_chunk(&mut self) -> Result<Option<Vec<u8>>, UpstreamError> {
-        if self.finished {
-            return Ok(None);
-        }
-        let Some(response) = self.response.as_mut() else {
-            self.finished = true;
-            return Ok(None);
-        };
-        match response.chunk().await {
-            Ok(Some(bytes)) => Ok(Some(bytes.to_vec())),
-            Ok(None) => {
-                self.finished = true;
-                self.response = None;
-                Ok(None)
-            }
-            Err(error) => {
-                self.finished = true;
-                self.response = None;
-                Err(classify_transport_error(&error))
-            }
-        }
-    }
-
-    async fn cancel_raw(mut self) -> Result<(), UpstreamError> {
-        self.response = None;
-        self.finished = true;
-        Ok(())
-    }
 }
 
 /// Incremental translation wrapper. Because one upstream chunk can expand
@@ -89,7 +44,7 @@ impl TranslatingExchange {
 impl UpstreamExchange for LocalOpenAiExchange {
     async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, UpstreamError> {
         match self {
-            Self::Raw(raw) => raw.next_raw_chunk().await,
+            Self::Raw(raw) => raw.next_chunk().await,
             Self::Canned(body) => Ok(body.take()),
             Self::Translating(exchange) => exchange.next_translated_chunk().await,
         }
@@ -97,8 +52,8 @@ impl UpstreamExchange for LocalOpenAiExchange {
 
     async fn cancel(self) -> Result<(), UpstreamError> {
         match self {
-            Self::Raw(raw) => raw.cancel_raw().await,
-            Self::Translating(exchange) => exchange.raw.cancel_raw().await,
+            Self::Raw(raw) => raw.cancel().await,
+            Self::Translating(exchange) => exchange.raw.cancel().await,
             Self::Canned(_) => Ok(()),
         }
     }
@@ -113,7 +68,7 @@ impl TranslatingExchange {
             if self.finished {
                 return Ok(None);
             }
-            match self.raw.next_raw_chunk().await {
+            match self.raw.next_chunk().await {
                 Ok(Some(bytes)) => {
                     let emitted = self
                         .translator

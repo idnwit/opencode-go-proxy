@@ -1,0 +1,60 @@
+use ocp_upstream_contract::{UpstreamError, UpstreamExchange};
+
+use crate::error::classify_transport_error;
+
+/// One live response body stream.
+///
+/// Body bytes pass through untouched: SSE framing and event translation are
+/// the pipeline layer's job, never the adapter's.
+pub struct RawExchange {
+    response: Option<reqwest::Response>,
+    finished: bool,
+}
+
+impl RawExchange {
+    /// Creates an exchange over an already-accepted streaming response.
+    pub fn new(response: reqwest::Response) -> Self {
+        Self {
+            response: Some(response),
+            finished: false,
+        }
+    }
+
+    /// Returns whether the stream has reached end-of-body or terminated.
+    pub fn finished(&self) -> bool {
+        self.finished
+    }
+}
+
+impl UpstreamExchange for RawExchange {
+    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, UpstreamError> {
+        if self.finished {
+            return Ok(None);
+        }
+        let Some(response) = self.response.as_mut() else {
+            self.finished = true;
+            return Ok(None);
+        };
+        match response.chunk().await {
+            Ok(Some(bytes)) => Ok(Some(bytes.to_vec())),
+            Ok(None) => {
+                self.finished = true;
+                self.response = None;
+                Ok(None)
+            }
+            Err(error) => {
+                self.finished = true;
+                self.response = None;
+                Err(classify_transport_error(&error))
+            }
+        }
+    }
+
+    async fn cancel(mut self) -> Result<(), UpstreamError> {
+        // Dropping the response aborts the underlying connection read; there
+        // is no upstream-facing cancel handshake for these endpoints.
+        self.response = None;
+        self.finished = true;
+        Ok(())
+    }
+}

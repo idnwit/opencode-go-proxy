@@ -35,6 +35,7 @@ One adapter crate exposes four things:
 2. `edge` and `kernel` depend only on the provider-neutral port types. Provider crates depend on `pipeline` primitives; nothing in `pipeline` or `kernel` depends on a provider crate.
 3. Key pools are separate `KeyPool` instances per provider — the pure state machine in `kernel/keypool` is instantiated per partition unchanged, satisfying horizontal growth: multi-provider adds no logic to the machine.
 4. The edge handler port carries an explicit catalog-access validation hook separate from provider catalog bytes. The provider router authenticates catalog discovery through one registered partition — every partition shares the same downstream account/quota validator — then renders only the alias table. Provider catalog payloads never fan out to downstream discovery.
+5. Adapters share transport mechanics through `crates/upstream/http`: client construction, structural config checks, header pass-through, bounded reads, the raw exchange, and transport-error classes. Status classification, managed headers, credentials, paths, and timeouts stay in each adapter.
 
 ## Transform-chain assembly
 

@@ -10,7 +10,6 @@ mod client;
 mod error;
 mod exchange;
 mod usage_ext;
-mod wire;
 
 pub mod config;
 

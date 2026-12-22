@@ -21,14 +21,15 @@ use ocp_upstream_contract::{
     ModelCatalog, PricedModel, UpstreamClient, UpstreamCredential, UpstreamError, UpstreamHeader,
     UpstreamRequest, UpstreamResponseHead, UpstreamUsage,
 };
-use reqwest::header::{ACCEPT_ENCODING, HeaderMap, HeaderName, HeaderValue, USER_AGENT};
+use ocp_upstream_http::{
+    RawExchange, build_client, catalog_from_json, chained_user_agent, endpoint_url, finish_headers,
+    is_valid_user_agent, normalize_base_url, pass_through_headers, read_bounded_body,
+    read_bounded_meter_body, response_head, send,
+};
 
 use crate::LocalOpenAiExchange;
-use crate::error::{classify_error_status, classify_transport_error};
-use crate::exchange::{RawExchange, TranslatingExchange};
-
-/// Connect timeout for upstream TCP/TLS setup.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+use crate::error::classify_error_status;
+use crate::exchange::TranslatingExchange;
 
 /// Total request timeout for the non-streaming `GET /v1/models` endpoint.
 /// Inference streams carry no total timeout: response streams are long-lived.
@@ -80,26 +81,13 @@ impl LocalOpenAiConfig {
     /// Creates validated client configuration. Validation is structural
     /// only: local deployments commonly use cleartext HTTP on trusted networks.
     pub fn new(base_url: String, user_agent: String) -> Result<Self, LocalOpenAiConfigError> {
-        let Ok(url) = reqwest::Url::parse(&base_url) else {
-            return Err(LocalOpenAiConfigError::InvalidBaseUrl);
-        };
-        let scheme_ok = matches!(url.scheme(), "http" | "https");
-        let surprises = !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some();
-        if !scheme_ok || url.host_str().is_none() || surprises {
-            return Err(LocalOpenAiConfigError::InvalidBaseUrl);
-        }
-        if user_agent.is_empty()
-            || !user_agent
-                .bytes()
-                .all(|b| (0x20..=0x7e).contains(&b) || b >= 0x80)
-        {
+        let base_url =
+            normalize_base_url(&base_url).ok_or(LocalOpenAiConfigError::InvalidBaseUrl)?;
+        if !is_valid_user_agent(&user_agent) {
             return Err(LocalOpenAiConfigError::InvalidUserAgent);
         }
         Ok(Self {
-            base_url: base_url.trim_end_matches('/').to_string(),
+            base_url,
             user_agent,
         })
     }
@@ -132,24 +120,12 @@ pub struct LocalOpenAiClient {
 impl LocalOpenAiClient {
     /// Creates a client handle; no network connection is opened eagerly.
     pub fn new(config: LocalOpenAiConfig) -> Result<Self, LocalOpenAiConfigError> {
-        let http = reqwest::Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .use_rustls_tls()
-            .build()
-            .map_err(|_| LocalOpenAiConfigError::TransportInit)?;
+        let http = build_client().map_err(|_| LocalOpenAiConfigError::TransportInit)?;
         Ok(Self { config, http })
     }
 
     fn endpoint(&self, path: &str) -> String {
-        let (path, query) = path
-            .split_once('?')
-            .map_or((path, None), |(path, query)| (path, Some(query)));
-        let suffix = query.map_or_else(String::new, |query| format!("?{query}"));
-        format!(
-            "{}{}{suffix}",
-            self.config.base_url(),
-            map_downstream_path(path)
-        )
+        endpoint_url(self.config.base_url(), path, map_downstream_path)
     }
 
     /// Applies wire headers per the provider spec: no credential is ever
@@ -160,33 +136,9 @@ impl LocalOpenAiClient {
         headers: &[UpstreamHeader],
         user_agent: &str,
     ) -> Result<reqwest::RequestBuilder, UpstreamError> {
-        let mut map = HeaderMap::new();
-        for header in headers {
-            if MANAGED_HEADERS.contains(&header.name().to_ascii_lowercase().as_str()) {
-                continue;
-            }
-            let name = HeaderName::try_from(header.name())
-                .map_err(|_| UpstreamError::MalformedResponse)?;
-            let value = HeaderValue::from_str(header.value())
-                .map_err(|_| UpstreamError::MalformedResponse)?;
-            map.append(name, value);
-        }
-        let agent =
-            HeaderValue::from_str(user_agent).map_err(|_| UpstreamError::MalformedResponse)?;
-        map.insert(USER_AGENT, agent);
-        // Nothing on this path decompresses, and usage metering reads the body
-        // as it passes, so the client's own encoding preference never applies.
-        // `insert` replaces any pass-through value.
-        map.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+        let mut map = pass_through_headers(headers, &MANAGED_HEADERS)?;
+        finish_headers(&mut map, user_agent)?;
         Ok(builder.headers(map))
-    }
-
-    fn chained_user_agent(&self, request: &UpstreamRequest) -> String {
-        if request.user_agent().is_empty() {
-            self.config.user_agent().to_string()
-        } else {
-            format!("{} {}", self.config.user_agent(), request.user_agent())
-        }
     }
 }
 
@@ -197,15 +149,12 @@ impl LocalOpenAiClient {
         body: Vec<u8>,
     ) -> Result<reqwest::Response, UpstreamError> {
         let builder = self.http.post(self.endpoint(request.path())).body(body);
-        let agent = self.chained_user_agent(request);
+        let agent = chained_user_agent(self.config.user_agent(), request);
         let builder = Self::apply_headers(builder, request.headers(), &agent)?;
-        let mut response = builder
-            .send()
-            .await
-            .map_err(|e| classify_transport_error(&e))?;
+        let mut response = send(builder).await?;
         let status = response.status().as_u16();
         if matches!(status, 401 | 403 | 429 | 500..=599) {
-            let _body = crate::wire::read_bounded_body(&mut response).await;
+            let _body = read_bounded_body(&mut response).await;
             if let Some(error) = classify_error_status(status) {
                 return Err(error);
             }
@@ -273,9 +222,9 @@ impl UpstreamClient for LocalOpenAiClient {
         let mut response = self.send_inference(&request, body).await?;
         let status = response.status().as_u16();
         let streaming = is_sse_response(&response);
-        let head = crate::wire::response_head(&response);
+        let head = response_head(&response);
         if translated && (400..=499).contains(&status) {
-            let bytes = crate::wire::read_bounded_body(&mut response).await;
+            let bytes = read_bounded_body(&mut response).await;
             let body = protocol
                 .map(|protocol| chat_error_to_protocol(protocol, &bytes))
                 .unwrap_or(bytes);
@@ -309,20 +258,14 @@ impl UpstreamClient for LocalOpenAiClient {
             .get(self.endpoint("/v1/models"))
             .timeout(CATALOG_ENDPOINT_TIMEOUT);
         let builder = Self::apply_headers(builder, &[], self.config.user_agent())?;
-        let mut response = builder
-            .send()
-            .await
-            .map_err(|e| classify_transport_error(&e))?;
+        let mut response = send(builder).await?;
         let status = response.status().as_u16();
         if !(200..=299).contains(&status) {
-            let _body = crate::wire::read_bounded_body(&mut response).await;
+            let _body = read_bounded_body(&mut response).await;
             return Err(classify_error_status(status).unwrap_or(UpstreamError::MalformedResponse));
         }
-        let bytes = crate::wire::read_bounded_meter_body(&mut response).await?;
-        if serde_json::from_slice::<serde_json::Value>(&bytes).is_err() {
-            return Err(UpstreamError::MalformedResponse);
-        }
-        Ok(ModelCatalog::from_bytes(bytes))
+        let bytes = read_bounded_meter_body(&mut response).await?;
+        catalog_from_json(bytes)
     }
 
     async fn usage(

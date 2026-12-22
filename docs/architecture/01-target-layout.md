@@ -31,6 +31,7 @@ workspace
 │  └─ sql/             durable SQLite/PostgreSQL/MySQL adapter for the console service
 ├─ crates/upstream/     provider boundary
 │  ├─ contract/        streaming, catalog, meter ports
+│  ├─ http/            HTTP transport mechanics shared by the provider adapters
 │  ├─ opencode-go/     first provider adapter — reference implementation of `07-provider-plugging.md`
 │  ├─ deepseek/        DeepSeek adapter with price-list cost completion
 │  ├─ local-openai/    local OpenAI-compatible adapter with protocol translation
