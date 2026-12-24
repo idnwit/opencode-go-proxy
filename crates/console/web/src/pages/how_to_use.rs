@@ -3,6 +3,36 @@
 
 use sycamore::prelude::*;
 
+mod agents;
+mod claude;
+mod parts;
+
+use parts::{panel, reference_table};
+
+/// Errors a member can act on, by the text the agent shows.
+const TROUBLESHOOTING: &[(&str, &str)] = &[
+    (
+        "missing or unknown downstream key",
+        "The token is wrong, revoked, or not exported in the shell that runs the agent.",
+    ),
+    (
+        "model must be a configured alias",
+        "The model name is not an alias. List the valid ids with the model catalog path above.",
+    ),
+    (
+        "no available target for model alias",
+        "Every upstream key behind the alias is cooling down or exhausted. Retry later or tell your operator.",
+    ),
+    (
+        "Responses does not support stop sequences",
+        "The upstream cannot apply stop sequences for this model. Ask your operator to turn off Native stop on the alias target.",
+    ),
+    (
+        "Auto mode is unavailable: its safety check does not run",
+        "Claude Code expected the server-side check. See Claude Code auto mode above.",
+    ),
+];
+
 /// Renders the full page content for the given edge base URL display value.
 ///
 /// `edge` is either the operator-configured `OCP_EDGE_PUBLIC_URL` or the
@@ -27,14 +57,17 @@ pub(crate) fn render(edge: &str, configured: bool) -> View {
             }
         }
     };
-    let claude_cmd = format!(
-        "export ANTHROPIC_BASE_URL=\"{edge}/anthropic\"\nexport ANTHROPIC_AUTH_TOKEN=\"<token>\""
+    let claude = claude::connection(edge);
+    let auto_mode = claude::auto_mode();
+    let codex = agents::codex(edge);
+    let opencode = agents::opencode(edge);
+    let pi = agents::pi(edge);
+    let generic = agents::hermes_and_generic(edge);
+    let sessions = sessions();
+    let troubleshooting = panel(
+        "Troubleshooting",
+        reference_table(["Message", "What to do"], TROUBLESHOOTING),
     );
-    let codex_conf = format!(
-        "model = \"<alias>\"\nmodel_provider = \"ocp\"\nmodel_providers.ocp = {{ name = \"ocp\", base_url = \"{edge}/openai/v1\", wire_api = \"responses\", env_key = \"OCP_API_KEY\" }}"
-    );
-    let codex_env = "export OCP_API_KEY=\"<token>\"";
-    let openai_hint = format!("{edge}/openai/v1");
     let content = view! {
         header(class="fe-pagehead") {
             h1(class="fe-pagehead__title") { "How to use" }
@@ -109,7 +142,7 @@ pub(crate) fn render(edge: &str, configured: bool) -> View {
                             tr {
                                 td { "OpenAI Chat Completions" }
                                 td(class="id") { (chat_url.clone()) }
-                                td { "Pi, Hermes, generic tooling" }
+                                td { "OpenCode, Pi, Hermes, generic tooling" }
                             }
                             tr {
                                 td { "Model catalog" }
@@ -122,76 +155,44 @@ pub(crate) fn render(edge: &str, configured: bool) -> View {
             }
         }
 
-        section(class="fe-panel") {
-            div(class="fe-panel__head") {
-                h2(class="fe-panel__title") { "3 · Claude Code" }
-            }
-            div(class="fe-panel__body fe-stack") {
-                p {
-                    "Point the Anthropic SDK environment at the edge and start Claude Code with one "
-                    "catalog alias, for example "
-                    span(class="fe-inline-code") { "claude --model <alias> -p \"hello\"" }
-                    ":"
-                }
-                div(class="fe-codeblock") {
-                    pre(class="fe-code") { code { (claude_cmd) } }
-                }
-            }
-        }
-
-        section(class="fe-panel") {
-            div(class="fe-panel__head") {
-                h2(class="fe-panel__title") { "4 · Codex" }
-            }
-            div(class="fe-panel__body fe-stack") {
-                p {
-                    "Register a custom provider in "
-                    span(class="fe-inline-code") { "~/.codex/config.toml" }
-                    " speaking the Responses API, and export the token under the referenced env key:"
-                }
-                div(class="fe-codeblock") {
-                    pre(class="fe-code") { code { (codex_conf) } }
-                }
-                div(class="fe-codeblock") {
-                    pre(class="fe-code") { code { (codex_env) } }
-                }
-            }
-        }
-
-        section(class="fe-panel") {
-            div(class="fe-panel__head") {
-                h2(class="fe-panel__title") { "5 · OpenAI-compatible harnesses" }
-            }
-            div(class="fe-panel__body fe-stack") {
-                p {
-                    "Pi, Hermes, and any tool that accepts an OpenAI base URL can use chat "
-                    "completions directly. Configure the base URL "
-                    span(class="fe-inline-code") { (openai_hint) }
-                    " and the token as the API key; consult the harness documentation for where "
-                    "custom providers are registered. Set the harness model to one alias id from the "
-                    "catalog."
-                }
-            }
-        }
-
-        section(class="fe-panel") {
-            div(class="fe-panel__head") {
-                h2(class="fe-panel__title") { "Sessions and observability" }
-            }
-            div(class="fe-panel__body fe-stack") {
-                p {
-                    "Send a stable session id with every request of one conversation via "
-                    span(class="fe-inline-code") { "x-opencode-session" }
-                    " so the pool pins the conversation to one upstream key and reuses its cache. "
-                    "When absent, the proxy synthesizes one per token and hour — correct but not sticky."
-                }
-                p(class="fe-muted") {
-                    "Enable trace on a token from the tokens page while debugging a harness: the "
-                    "requests ledger then captures request and response bodies for that token. "
-                    "Leave it off in steady state — bodies may contain sensitive content."
-                }
-            }
-        }
+        (claude)
+        (auto_mode)
+        (codex)
+        (opencode)
+        (pi)
+        (generic)
+        (sessions)
+        (troubleshooting)
     };
     crate::shell::main_column(content)
+}
+
+/// Session stickiness and request tracing.
+fn sessions() -> View {
+    let claude_session = parts::code_block(
+        "Claude Code, one id per shell:",
+        "export ANTHROPIC_CUSTOM_HEADERS=\"x-opencode-session: $(uuidgen)\"".to_owned(),
+    );
+    let codex_session = parts::code_block(
+        "Codex, with the provider configuration above:",
+        "export OCP_SESSION=\"$(uuidgen)\"".to_owned(),
+    );
+    panel(
+        "Sessions and observability",
+        view! {
+            p {
+                "Send a stable session id with every request of one conversation via "
+                span(class="fe-inline-code") { "x-opencode-session" }
+                " so the pool pins the conversation to one upstream key and reuses its cache. "
+                "When absent, the proxy synthesizes one per token and hour — correct but not sticky."
+            }
+            (claude_session)
+            (codex_session)
+            p(class="fe-muted") {
+                "Enable trace on a token from the tokens page while debugging a harness: the "
+                "requests ledger then captures request and response bodies for that token. "
+                "Leave it off in steady state — bodies may contain sensitive content."
+            }
+        },
+    )
 }
