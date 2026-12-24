@@ -149,6 +149,7 @@ Timeouts, exhaustion, and response shape:
 Model aliases (`docs/specs/core/10-model-aliases.md`):
 
 - aliases are the only admitted downstream models; unaliased upstream ids, provider-prefixed strings, unknown names, and missing models reject `ValidationError` before provider contact, while the surgical rewrite preserves every unrelated request byte and the upstream body carries only the selected target model id, never the alias
+- stop-sequence emulation removes only the `stop_sequences` member, truncates streamed and complete Anthropic responses at the match, leaves metered usage unchanged, passes errors through, and fails closed on oversized bodies; native targets stay byte-identical.
 - quota validation and usage records carry the resolved model id
 - unavailable targets (missing provider, known catalog without the model, no eligible key) are filtered; a session re-resolves when its target's keys all cool
 - zero-weight targets are never selected; selection is deterministic per affinity key and its frequency over many keys approximates the weights

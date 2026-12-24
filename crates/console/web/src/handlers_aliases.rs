@@ -143,7 +143,7 @@ pub(crate) async fn alias_detail<B: ConsoleOperations>(
 }
 
 /// Re-renders the detail page with inline state, or maps absence to 404.
-async fn detail_response<B: ConsoleOperations>(
+pub(super) async fn detail_response<B: ConsoleOperations>(
     state: &Shared<B>,
     headers: &HeaderMap,
     identity: &ConsoleIdentity,
@@ -181,7 +181,7 @@ fn parse_weight(raw: &str) -> Result<u32, &'static str> {
         .map_err(|_| "Weight must be a whole number between 0 and 4294967295.")
 }
 
-fn target_error_message(error: &ConsoleError) -> &'static str {
+pub(super) fn target_error_message(error: &ConsoleError) -> &'static str {
     match error {
         ConsoleError::Conflict => "That (provider, model) target is already on this alias.",
         ConsoleError::InvalidInput => {
@@ -197,6 +197,8 @@ pub(crate) struct TargetForm {
     provider: String,
     model: String,
     weight: String,
+    /// An unchecked checkbox submits nothing, so absence means off.
+    native_stop: Option<String>,
 }
 
 pub(crate) async fn add_alias_target<B: ConsoleOperations>(
@@ -208,6 +210,7 @@ pub(crate) async fn add_alias_target<B: ConsoleOperations>(
 ) -> Result<Response, Response> {
     let identity = authenticate(&state, &headers, &uri).await?;
     require_admin(&identity)?;
+    let native_stop = form.native_stop.is_some();
     let weight = match parse_weight(&form.weight) {
         Ok(weight) => weight,
         Err(message) => {
@@ -215,6 +218,7 @@ pub(crate) async fn add_alias_target<B: ConsoleOperations>(
                 target_error: Some(message.to_owned()),
                 provider: Some(form.provider),
                 weight: form.weight,
+                stop_emulated: !native_stop,
                 ..Default::default()
             };
             return detail_response(&state, &headers, &identity, &id, detail_state).await;
@@ -228,6 +232,7 @@ pub(crate) async fn add_alias_target<B: ConsoleOperations>(
             form.provider.clone(),
             form.model.clone(),
             weight,
+            native_stop,
         )
         .await
     {
@@ -242,6 +247,7 @@ pub(crate) async fn add_alias_target<B: ConsoleOperations>(
                 target_error: Some(target_error_message(&error).to_owned()),
                 provider: Some(form.provider),
                 weight: form.weight,
+                stop_emulated: !native_stop,
                 ..Default::default()
             };
             detail_response(&state, &headers, &identity, &id, detail_state).await

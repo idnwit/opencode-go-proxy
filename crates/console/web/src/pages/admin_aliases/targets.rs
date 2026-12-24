@@ -60,6 +60,42 @@ fn weight_cell(alias_id: &str, target: &AliasTargetRow) -> View {
     }
 }
 
+/// Switch posting the opposite native-stop state, like the alias enable switch.
+fn native_stop_cell(alias_id: &str, target: &AliasTargetRow) -> View {
+    let segment = url_encode(alias_id);
+    let url = format!("/admin/aliases/{segment}/targets/native-stop");
+    let provider = target.provider.clone();
+    let model = target.model.clone();
+    let native_stop = target.native_stop;
+    let next = if native_stop { "false" } else { "true" };
+    let label = format!(
+        "Native stop sequences for {} {}",
+        target.provider, target.model
+    );
+    let note = if native_stop {
+        "upstream"
+    } else {
+        "proxy emulates"
+    };
+    view! {
+        form(
+            class="fe-switch-form",
+            "hx-post"=url,
+            "hx-trigger"="change",
+            "hx-target"="main",
+            "hx-swap"="outerHTML"
+        ) {
+            input(r#type="hidden", name="provider", value=provider)
+            input(r#type="hidden", name="model", value=model)
+            input(r#type="hidden", name="native_stop", value=next)
+            label(class="fe-switch fe-switch--ok") {
+                input(r#type="checkbox", checked=native_stop, "aria-label"=label)
+            }
+        }
+        div(class="fe-help") { (note) }
+    }
+}
+
 fn remove_cell(alias_id: &str, target: &AliasTargetRow) -> View {
     let segment = url_encode(alias_id);
     let remove_url = format!("/admin/aliases/{segment}/targets/remove");
@@ -92,6 +128,7 @@ fn target_row_view(alias_id: &str, target: &AliasTargetRow) -> View {
     let note = target.availability_note;
     let pinned = pinned_text(target.pinned_sessions);
     let weight = weight_cell(alias_id, target);
+    let native_stop = native_stop_cell(alias_id, target);
     let remove = remove_cell(alias_id, target);
     view! {
         tr {
@@ -103,6 +140,7 @@ fn target_row_view(alias_id: &str, target: &AliasTargetRow) -> View {
                 (availability)
                 div(class="fe-help") { (note) }
             }
+            td { (native_stop) }
             td(class="num") { (pinned) }
             td(class="fe-table__actions fe-table__actions--visible") { (remove) }
         }
@@ -121,7 +159,7 @@ pub(crate) fn targets_table(view: &AdminAliasView) -> View {
         };
         view! {
             tr {
-                td(class="fe-table__empty", colspan="7") { (empty) }
+                td(class="fe-table__empty", colspan="8") { (empty) }
             }
         }
     } else {
@@ -142,6 +180,7 @@ pub(crate) fn targets_table(view: &AdminAliasView) -> View {
                             th(class="num") { "Weight" }
                             th(class="num") { "Effective share" }
                             th { "Availability now" }
+                            th { "Native stop" }
                             th(class="num") { "Pinned (partition)" }
                             th(class="fe-table__actions", "aria-label"="Actions") {}
                         }

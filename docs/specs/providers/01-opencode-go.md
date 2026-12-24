@@ -76,6 +76,7 @@ Base URL: `https://opencode.ai/inference/go`
 |---|---|
 | `reasoning_content` must round-trip in conversation history | DeepSeek V4 family |
 | Reasoning mandatory, hidden output | Muse Spark family |
+| Anthropic Messages requests with `stop_sequences` fail `400` `stop: Responses does not support stop sequences` (observed 2026-12-22) | `muse-ember-1.1`; other Responses-native models `TBD:` |
 | Reasoning effort levels vary (`low`…`max`) | per catalog entry |
 
 ## Open questions

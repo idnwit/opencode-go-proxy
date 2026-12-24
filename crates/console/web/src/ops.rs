@@ -57,6 +57,17 @@ pub trait ConsoleAliasOperations: Send + Sync + 'static {
         provider: String,
         model: String,
         weight: u32,
+        native_stop: bool,
+    ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
+
+    /// Sets whether one target's upstream applies stop sequences.
+    fn set_alias_target_native_stop(
+        &self,
+        identity: ConsoleIdentity,
+        id: String,
+        provider: String,
+        model: String,
+        native_stop: bool,
     ) -> impl Future<Output = Result<(), ConsoleError>> + Send;
 
     /// Replaces one target's weight.

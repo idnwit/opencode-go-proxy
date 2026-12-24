@@ -48,6 +48,7 @@ assert_eq!(response, round_trip);
 - secret-bearing key material, token, and key-hash debug output is redacted; service tokens compare in constant time.
 - meter percent and invalid-credential observation invariants reject malformed wire input.
 - absent optional pool-sync fields stay absent for legacy peers; the authoritative alias set round-trips, and present-empty aliases serialize explicitly.
+- a target without the native-stop flag reads as on, and an explicit off survives the round trip.
 - priced-model catalog entries and provider/default behavior survive wire round-trips.
 
 ## Errors

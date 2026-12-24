@@ -8,7 +8,7 @@ use ocp_upstream_contract::UpstreamClient;
 
 use crate::aliases::{
     AdminAliasView, AdminAliasesView, add_target, alias_detail, aliases_view, create_alias,
-    delete_alias, remove_target, set_enabled, set_target_weight, shadowed_ids,
+    delete_alias, edit_target, remove_target, set_enabled, shadowed_ids,
 };
 use crate::{ConsoleError, ConsoleIdentity};
 
@@ -137,10 +137,12 @@ where
         provider: &str,
         model: &str,
         weight: u32,
+        native_stop: bool,
     ) -> Result<(), ConsoleError> {
         require_admin(identity)?;
-        let target =
-            AliasTarget::new(provider, model, weight).map_err(|_| ConsoleError::InvalidInput)?;
+        let target = AliasTarget::new(provider, model, weight)
+            .map_err(|_| ConsoleError::InvalidInput)?
+            .with_native_stop(native_stop);
         let result = add_target(
             self.storage(),
             &*self.pool,
@@ -165,13 +167,37 @@ where
         weight: u32,
     ) -> Result<(), ConsoleError> {
         require_admin(identity)?;
-        let result = set_target_weight(
+        let result = edit_target(
             self.storage(),
             identity.user_id(),
             id,
             provider,
             model,
-            weight,
+            |target| target.with_weight(weight),
+            &self.alias_audit_id(),
+            self.now_unix(),
+        )
+        .await;
+        self.after_alias_change(result).await
+    }
+
+    /// Sets whether one target's upstream applies stop sequences; admin only.
+    pub async fn set_alias_target_native_stop(
+        &self,
+        identity: &ConsoleIdentity,
+        id: &str,
+        provider: &str,
+        model: &str,
+        native_stop: bool,
+    ) -> Result<(), ConsoleError> {
+        require_admin(identity)?;
+        let result = edit_target(
+            self.storage(),
+            identity.user_id(),
+            id,
+            provider,
+            model,
+            |target| target.with_native_stop(native_stop),
             &self.alias_audit_id(),
             self.now_unix(),
         )

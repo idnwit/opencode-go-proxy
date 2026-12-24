@@ -283,9 +283,18 @@ async fn mutations_append_audit_entries_and_delete_audits_removal() {
     )
     .await
     .expect("add");
-    set_target_weight(&storage, &admin(), "fast", "p", "m", 9, "a3", 12)
-        .await
-        .expect("weight");
+    edit_target(
+        &storage,
+        &admin(),
+        "fast",
+        "p",
+        "m",
+        |target| target.with_weight(9),
+        "a3",
+        12,
+    )
+    .await
+    .expect("weight");
     remove_target(&storage, &admin(), "fast", "p", "m", "a4", 13)
         .await
         .expect("remove");
@@ -513,9 +522,18 @@ async fn stale_target_edit_conflicts_instead_of_overwriting() {
 
     // One editor commits; a second still holds the version it read before.
     let stale = storage.find_alias("fast").await.unwrap().unwrap();
-    set_target_weight(&storage, &admin(), "fast", "p", "m", 9, "a1", 10)
-        .await
-        .expect("first editor wins");
+    edit_target(
+        &storage,
+        &admin(),
+        "fast",
+        "p",
+        "m",
+        |target| target.with_weight(9),
+        "a1",
+        10,
+    )
+    .await
+    .expect("first editor wins");
     let result = persist_targets(
         &storage,
         &stale,

@@ -58,7 +58,8 @@ impl ConsoleAliasOperations for FaultyOps {
         alias_detail(ConsoleIdentity, String) -> AdminAliasView;
         alias_shadowed(ConsoleIdentity, String) -> Vec<String>;
         create_alias(ConsoleIdentity, String) -> ();
-        add_alias_target(ConsoleIdentity, String, String, String, u32) -> ();
+        add_alias_target(ConsoleIdentity, String, String, String, u32, bool) -> ();
+        set_alias_target_native_stop(ConsoleIdentity, String, String, String, bool) -> ();
         set_alias_target_weight(ConsoleIdentity, String, String, String, u32) -> ();
         remove_alias_target(ConsoleIdentity, String, String, String) -> ();
         set_alias_enabled(ConsoleIdentity, String, bool) -> ();

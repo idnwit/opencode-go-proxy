@@ -33,6 +33,7 @@ fn target_rows(targets: &[AliasTarget], runtime: &RuntimeContext) -> Vec<AliasTa
             provider: target.provider().to_owned(),
             model: target.model().to_owned(),
             weight: target.weight(),
+            native_stop: target.native_stop(),
             effective_share: effective_share(target.weight(), availability, total),
             availability,
             availability_note: note,

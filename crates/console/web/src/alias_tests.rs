@@ -300,6 +300,25 @@ async fn alias_weight_and_remove_round_trip() {
         .find(|target| target.provider() == "opencode-go")
         .expect("target");
     assert_eq!(target.weight(), 55, "case=weight persisted");
+    assert!(target.native_stop(), "case=native stop starts on");
+
+    let switched = router
+        .clone()
+        .oneshot(authed_post(
+            "/admin/aliases/fast/targets/native-stop",
+            "provider=opencode-go&model=kimi-k3&native_stop=false",
+        ))
+        .await
+        .expect("native-stop response");
+    assert_eq!(switched.status(), StatusCode::SEE_OTHER);
+    let stored = storage.find_alias("fast").await.unwrap().unwrap();
+    let target = stored
+        .targets()
+        .iter()
+        .find(|target| target.provider() == "opencode-go")
+        .expect("target");
+    assert!(!target.native_stop(), "case=native stop persisted");
+    assert_eq!(target.weight(), 55, "case=weight kept");
 
     let removed = router
         .oneshot(authed_post(
@@ -317,8 +336,8 @@ async fn alias_weight_and_remove_round_trip() {
     assert_eq!(stored.targets().len(), 1, "case=one target left");
     assert_eq!(
         storage.list_alias_audit("fast").await.unwrap().len(),
-        3,
-        "case=seed plus weight plus remove audited"
+        4,
+        "case=seed plus weight plus native stop plus remove audited"
     );
 }
 

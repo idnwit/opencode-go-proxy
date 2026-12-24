@@ -37,6 +37,10 @@ pub(crate) fn alias_routes<B: ConsoleOperations>() -> axum::Router<Shared<B>> {
             post(handlers_aliases::set_alias_target_weight::<B>),
         )
         .route(
+            "/admin/aliases/{id}/targets/native-stop",
+            post(handlers_alias_target_form::set_alias_target_native_stop::<B>),
+        )
+        .route(
             "/admin/aliases/{id}/targets/remove",
             post(handlers_aliases::remove_alias_target::<B>),
         )

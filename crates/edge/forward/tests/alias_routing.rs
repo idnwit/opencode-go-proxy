@@ -260,3 +260,100 @@ async fn session_re_resolves_when_its_target_keys_all_cool() {
     assert_eq!(probe_b.attempt_count(), 1, "case=second target served");
     assert_eq!(probe_a.attempt_count(), 1, "case=first target not retried");
 }
+
+fn stop_request(stream: bool) -> InferenceRequest {
+    InferenceRequest::new(
+        ProtocolFamily::AnthropicMessages,
+        "/anthropic/v1/messages".to_owned(),
+        vec![],
+        format!(
+            r#"{{"model":"classifier","max_tokens":64,"stop_sequences":["</block>"],"stream":{stream},"messages":[]}}"#
+        )
+        .into_bytes(),
+        DownstreamCredential::new(TEST_TOKEN.to_owned()),
+        Some("session-1".to_owned()),
+    )
+    .expect("valid request")
+}
+
+const STOP_STREAM: &str = concat!(
+    "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":11,\"output_tokens\":0}}}\n\n",
+    "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+    "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"<block>no</bl\"}}\n\n",
+    "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ock>LEAK\"}}\n\n",
+    "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+    "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":11,\"output_tokens\":7}}\n\n",
+    "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+);
+const STOP_BODY: &str = r#"{"type":"message","content":[{"type":"text","text":"<block>no</block>LEAK"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":11,"output_tokens":7}}"#;
+
+/// Runs one stop-carrying request and returns the upstream request body, the
+/// downstream bytes, and the metered `(input, output)` tokens.
+async fn run_stop_exchange(
+    native_stop: bool,
+    stream: bool,
+) -> (serde_json::Value, String, (Option<u64>, Option<u64>)) {
+    let (content_type, payload) = if stream {
+        ("text/event-stream", STOP_STREAM)
+    } else {
+        ("application/json", STOP_BODY)
+    };
+    let upstream = FakeUpstream::new(vec![Script::Respond {
+        status: 200,
+        content_type: Some(content_type),
+        chunks: payload.as_bytes().chunks(37).map(<[u8]>::to_vec).collect(),
+        terminal_error: None,
+    }]);
+    let probe = upstream.clone();
+    let storage = seed_storage(Some(1_000_000)).await;
+    let records = Arc::new(Mutex::new(Vec::<UsageRecord>::new()));
+    let captured = Arc::clone(&records);
+    let sink: UsageSink = Arc::new(move |record, _trace| {
+        captured.lock().expect("records lock").push(record);
+    });
+    let service = forwarder_with_sink(upstream, Arc::clone(&storage), &["key-a"], sink);
+    let aliases = SharedAliases::new();
+    aliases.replace_all(&[AliasWire::new(
+        "classifier",
+        vec![AliasTargetWire::new("default", "m", 1).with_native_stop(native_stop)],
+    )]);
+    let router = ProviderRouter::new()
+        .with_provider("default", Arc::new(service))
+        .with_aliases(aliases);
+    let mut exchange = router.open(stop_request(stream)).await.expect("opens");
+    let downstream = String::from_utf8(drain(&mut exchange).await).expect("utf8");
+    drop(exchange);
+    let sent = serde_json::from_slice(&probe.attempt_bodies()[0]).expect("json");
+    let records = records.lock().expect("records lock");
+    assert_eq!(records.len(), 1, "case=one usage record");
+    let tokens = (records[0].input_tokens(), records[0].output_tokens());
+    (sent, downstream, tokens)
+}
+
+#[tokio::test]
+async fn stop_emulation_truncates_without_changing_metered_usage() {
+    for (stream, payload) in [(true, STOP_STREAM), (false, STOP_BODY)] {
+        let (sent, native, native_tokens) = run_stop_exchange(true, stream).await;
+        assert_eq!(
+            sent["stop_sequences"][0], "</block>",
+            "case=native forwards"
+        );
+        assert_eq!(native, payload, "case=native is byte-identical");
+        assert_eq!(native_tokens, (Some(11), Some(7)));
+
+        let (sent, emulated, tokens) = run_stop_exchange(false, stream).await;
+        assert!(sent.get("stop_sequences").is_none(), "case=member removed");
+        assert_eq!(sent["max_tokens"], 64, "case=other members kept");
+        assert!(
+            !emulated.contains("LEAK"),
+            "case=text past the stop withheld"
+        );
+        assert!(emulated.contains("<block>no"), "case=text before kept");
+        assert!(emulated.contains(r#""stop_reason":"stop_sequence""#));
+        assert!(emulated.contains(r#""stop_sequence":"</block>""#));
+        assert_eq!(
+            tokens, native_tokens,
+            "case=usage unchanged stream={stream}"
+        );
+    }
+}

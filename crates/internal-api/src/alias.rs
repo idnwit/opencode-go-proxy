@@ -14,6 +14,13 @@ pub struct AliasTargetWire {
     provider: String,
     model: String,
     weight: u32,
+    /// Additive: absent means the upstream route applies stop sequences.
+    #[serde(default = "native_stop_default")]
+    native_stop: bool,
+}
+
+fn native_stop_default() -> bool {
+    true
 }
 
 impl AliasTargetWire {
@@ -23,7 +30,14 @@ impl AliasTargetWire {
             provider: provider.into(),
             model: model.into(),
             weight,
+            native_stop: true,
         }
+    }
+
+    /// Sets whether the upstream route applies stop sequences itself.
+    pub fn with_native_stop(mut self, native_stop: bool) -> Self {
+        self.native_stop = native_stop;
+        self
     }
 
     /// Returns the provider id.
@@ -37,6 +51,10 @@ impl AliasTargetWire {
     /// Returns the relative integer weight; zero drains the target.
     pub fn weight(&self) -> u32 {
         self.weight
+    }
+    /// Returns whether the upstream route applies stop sequences itself.
+    pub fn native_stop(&self) -> bool {
+        self.native_stop
     }
 }
 

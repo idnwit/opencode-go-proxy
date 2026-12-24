@@ -242,6 +242,7 @@ where
                     .iter()
                     .map(|target| {
                         AliasTargetWire::new(target.provider(), target.model(), target.weight())
+                            .with_native_stop(target.native_stop())
                     })
                     .collect(),
             )),

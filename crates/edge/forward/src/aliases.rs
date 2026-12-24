@@ -101,7 +101,10 @@ fn definition_from_wire(wire: &AliasWire) -> Result<AliasDefinition, StorageErro
     let targets = wire
         .targets()
         .iter()
-        .map(|target| AliasTarget::new(target.provider(), target.model(), target.weight()))
+        .map(|target| {
+            AliasTarget::new(target.provider(), target.model(), target.weight())
+                .map(|valid| valid.with_native_stop(target.native_stop()))
+        })
         .collect::<Result<Vec<_>, _>>()?;
     AliasDefinition::new(wire.id(), targets)
 }

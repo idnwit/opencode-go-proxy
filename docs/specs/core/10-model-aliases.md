@@ -13,6 +13,7 @@ Abstract: A model alias is the only client-facing inference model id. An alias r
 | Target | One `(provider id, upstream model id)` pair an alias can resolve to |
 | Target weight | Relative integer weight of one target within an alias |
 | Affinity key | Stable per-session input to deterministic target selection |
+| Native stop | Per-target flag: the target's upstream route accepts custom stop sequences |
 | Effective share | Target weight divided by the weight sum of available targets |
 
 ## Resolution order
@@ -29,7 +30,7 @@ flowchart TD
 
 1. An exact alias id match is the only admissible inference model, case-sensitively.
 2. A missing, non-string, unknown, unaliased upstream, or provider-prefixed model id rejects `ValidationError` before downstream credential validation and before any upstream call. There is no direct provider-prefix or default-provider client routing.
-3. Resolution rewrites the body `model` field to the selected target's upstream model id before the request enters the provider partition. This surgical rewrite preserves every unrelated request byte exactly — whitespace, key order, escapes, nested fields, and numeric lexemes — because byte-identical pass-through remains the default outside the declared model-field transform.
+3. Resolution rewrites the body `model` field to the selected target's upstream model id before the request enters the provider partition. This surgical rewrite preserves every unrelated request byte exactly — whitespace, key order, escapes, nested fields, and numeric lexemes — because byte-identical pass-through remains the default outside the declared model-field transform and stop-sequence emulation below.
 4. The resolved model id is the routed model identity: quota validation and usage records carry it, never the alias.
 5. The alias never crosses the upstream boundary; upstream sees only the target model id.
 6. A legacy or corrupt alias whose id equals a registered provider id is ignored, so that id also rejects as a non-alias.
@@ -41,6 +42,19 @@ flowchart TD
 3. At least one target carries a positive weight, else the alias is invalid at configuration time.
 4. Selection renormalizes over available targets only; a zero-weight target is excluded even when available.
 5. The console shows weight and effective share; effective share uses last-known runtime availability and is labeled as such.
+
+## Stop-sequence emulation
+
+Some upstream routes reject custom stop sequences (`../providers/01-opencode-go.md` Known model quirks). A target with native stop off makes the proxy apply them itself.
+
+1. Native stop is on by default; a target without the flag has it on. Emulation runs only when the selected target has native stop off, the request is Anthropic Messages, and its `stop_sequences` is an array of strings with at least one non-empty entry. Every other exchange is unchanged, including malformed `stop_sequences`, which upstream rejects as today.
+2. The request loses its top-level `stop_sequences` member and nothing else; every remaining byte is preserved.
+3. Matching covers visible text blocks only, never thinking or tool input. The match that completes first wins; if several complete at the same character, the longest wins. The result never depends on how upstream splits its deltas.
+4. The matched sequence and everything after it are withheld. The response ends with `stop_reason: "stop_sequence"` and the matched `stop_sequence`, both truthful because the proxy performed the stop.
+5. Streaming holds back only text that may still begin a match. After a match the proxy closes the open block, drops later content, and reads upstream to its end, because the terminal event carries usage. Tokens generated past the stop are therefore metered and billed.
+6. A non-streaming body buffers up to 1 MiB; a larger one fails `UpstreamUnreachableError` rather than returning text past the stop.
+7. Without a match, a non-streaming body and every stream event that held nothing back forward byte-identical. Upstream error responses always do.
+8. Usage extraction and traces read the upstream bytes, before emulation.
 
 ## Availability
 
@@ -94,6 +108,8 @@ available(target) =
 | Quota validation and usage records carry the resolved model id | integration test |
 | Zero-weight targets are never selected | property test |
 | Selection is deterministic for a fixed affinity key, target set, and weights | property test |
+| Emulated output is identical for every split of the same upstream text | exhaustive split test |
+| Emulation never changes metered usage | integration test |
 | Selection frequency over many affinity keys approximates effective shares | property test |
 
 ## Open questions

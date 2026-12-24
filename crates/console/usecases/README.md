@@ -110,5 +110,6 @@ Key pool:
 - existing-member provisioning refreshes role changes from freshly verified inputs without another identity-directory call
 - alias views renormalize effective shares over last-known availability and render `—` (never zero) when runtime data is missing
 - alias mutations reject invalid ids, provider-id collisions, unknown catalog models, duplicate targets, and more than 16 targets; every change appends an audit entry
+- one target edit replaces the weight or the native-stop flag and leaves the rest of the target unchanged
 - admin upgrade changes only the stored role
 - pool-key error rate and traffic share stay key-level under a model filter, and a just-disabled key shows disabled before the next sync

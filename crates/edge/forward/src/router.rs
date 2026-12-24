@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod rewrite;
+mod stop;
 
 use crate::aliases::{SharedAliases, affinity_key, select_target};
 use crate::upstream_req::extract_model;
@@ -27,6 +28,7 @@ use ocp_edge_api::{
 };
 use ocp_storage_contract::AliasTarget;
 use rewrite::rewrite_model;
+use stop::StopStage;
 
 /// Provider-dispatching inference handler.
 ///
@@ -47,6 +49,8 @@ struct Resolved<'a, H> {
     handler: &'a Arc<H>,
     /// Replacement body `model` value.
     upstream_model: String,
+    /// Whether the target's upstream route applies stop sequences itself.
+    native_stop: bool,
 }
 
 impl<H> Default for ProviderRouter<H>
@@ -137,6 +141,7 @@ where
         Ok(Resolved {
             handler,
             upstream_model: target.model().to_owned(),
+            native_stop: target.native_stop(),
         })
     }
 }
@@ -198,18 +203,29 @@ where
         let Resolved {
             handler,
             upstream_model,
+            native_stop,
         } = self.resolve(model.as_deref(), &affinity)?;
-        let upstream_body = rewrite_model(request.body(), &upstream_model)?;
+        let mut upstream_body = rewrite_model(request.body(), &upstream_model)?;
+        let stops = if native_stop {
+            None
+        } else {
+            stop::take_stop_sequences(request.protocol(), &mut upstream_body)
+        };
         let request = request.map_body(|_| upstream_body);
         let exchange = handler.open(request).await?;
-        Ok(RoutedExchange { inner: exchange })
+        let stop = stops.and_then(|stops| StopStage::for_response(exchange.head(), stops));
+        Ok(RoutedExchange {
+            inner: exchange,
+            stop,
+        })
     }
 }
 
-/// The routed exchange: a newtype only because the router must name one
-/// exchange type across providers.
+/// The routed exchange: names one exchange type across providers and applies
+/// stop-sequence emulation when the selected target needs it.
 pub struct RoutedExchange<E> {
     inner: E,
+    stop: Option<StopStage>,
 }
 
 impl<E> InferenceExchange for RoutedExchange<E>
@@ -221,7 +237,19 @@ where
     }
 
     async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, ProxyError> {
-        self.inner.next_chunk().await
+        let Some(stage) = self.stop.as_mut() else {
+            return self.inner.next_chunk().await;
+        };
+        // Withheld text yields no bytes, so keep pulling: an empty chunk would
+        // be noise, and upstream must reach its end for usage to be metered.
+        while let Some(chunk) = self.inner.next_chunk().await? {
+            let out = stage.accept(&chunk)?;
+            if !out.is_empty() {
+                return Ok(Some(out));
+            }
+        }
+        let rest = stage.finish();
+        Ok((!rest.is_empty()).then_some(rest))
     }
 
     async fn cancel(self) -> Result<(), ProxyError> {

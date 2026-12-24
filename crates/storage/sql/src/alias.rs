@@ -29,6 +29,7 @@ fn encode_targets(targets: &[AliasTarget]) -> String {
                 "provider": target.provider(),
                 "model": target.model(),
                 "weight": target.weight(),
+                "native_stop": target.native_stop(),
             })
         })
         .collect();
@@ -55,7 +56,14 @@ fn decode_targets(raw: &str) -> Result<Vec<AliasTarget>, StorageError> {
                 .and_then(Value::as_u64)
                 .and_then(|weight| u32::try_from(weight).ok())
                 .ok_or(StorageError::Unavailable)?;
-            AliasTarget::new(provider, model, weight).map_err(|_| StorageError::Unavailable)
+            // Rows written before the flag existed read as native.
+            let native_stop = match entry.get("native_stop") {
+                None => true,
+                Some(value) => value.as_bool().ok_or(StorageError::Unavailable)?,
+            };
+            AliasTarget::new(provider, model, weight)
+                .map(|target| target.with_native_stop(native_stop))
+                .map_err(|_| StorageError::Unavailable)
         })
         .collect()
 }
@@ -303,6 +311,23 @@ mod tests {
             .exec(&mut db)
             .await
             .expect("raw corrupting update");
+    }
+
+    #[test]
+    fn native_stop_round_trips_and_defaults_on_for_older_rows() {
+        let off = AliasTarget::new("p", "m", 1)
+            .expect("target")
+            .with_native_stop(false);
+        let decoded = decode_targets(&encode_targets(std::slice::from_ref(&off)));
+        assert_eq!(decoded, Ok(vec![off]), "case=round-trip");
+
+        let older = decode_targets(r#"[{"provider":"p","model":"m","weight":1}]"#).expect("older");
+        assert!(older[0].native_stop(), "case=absent reads as native");
+        assert_eq!(
+            decode_targets(r#"[{"provider":"p","model":"m","weight":1,"native_stop":1}]"#),
+            Err(StorageError::Unavailable),
+            "case=corrupt flag fails closed"
+        );
     }
 
     #[tokio::test]

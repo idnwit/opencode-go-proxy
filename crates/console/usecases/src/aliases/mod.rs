@@ -14,7 +14,7 @@ mod types;
 mod views;
 
 pub(crate) use mutations::{
-    add_target, create_alias, delete_alias, remove_target, set_enabled, set_target_weight,
+    add_target, create_alias, delete_alias, edit_target, remove_target, set_enabled,
 };
 pub use types::{
     AdminAliasView, AdminAliasesView, AliasAuditRow, AliasRow, AliasTargetRow, ProviderModels,

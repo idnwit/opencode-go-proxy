@@ -36,6 +36,11 @@ flowchart LR
 3. Malformed or unknown frames forward untouched and emit nothing — forwarding never depends on parse success.
 4. Parsed output feeds usage extraction in `../specs/core/04-metering.md`.
 
+## Stop-emulation stage (downstream direction)
+
+1. `StopSequenceEmulation` implements `../specs/core/10-model-aliases.md` §Stop-sequence emulation. It is an editing stage, active only when the selected alias target has native stop off.
+2. The provider router owns it because only the router knows the selected target. It wraps the provider partition's exchange, so metering and traces see upstream bytes and the stage cannot affect usage.
+
 ## Why sync and pure
 
 1. Deterministic tests: every transform is table-driven — bytes in, actions out — no async harness needed.
@@ -50,7 +55,7 @@ flowchart LR
 | Metering output never changes forwarded bytes | shadow-copy property test |
 | Transforms are sync: no async in their signatures | compile-time lint |
 
-The byte-identical invariant scopes to pass-through exchanges: translated exchanges (cross-protocol, `07-provider-plugging.md`) replace frames wholesale by design.
+The byte-identical invariant scopes to pass-through exchanges: translated exchanges (cross-protocol, `07-provider-plugging.md`) replace frames wholesale by design. Stop-emulated exchanges replace only the frames the match affects.
 
 ## Open questions
 

@@ -47,5 +47,6 @@ Rendering:
 - rendered pages and fragments carry no sycamore hydration markers; user text and attributes escape tags, quotes, and ampersands; typed components cover stat cards, period pills, ranks, meters, status pills, request tables, modals, and shell
 - responsive stylesheet breakpoints and focus-visible treatments ship from the web crate; modal promotion script and shell script budget stay in the document shell
 - alias list and detail pages render drafts, target pills, availability, pinned counts, and audit history behind the admin guard; create, add, weight, remove, and delete round-trip through the htmx routes; overlap confirmation is bound to the exact displayed alias id
+- the native-stop switch persists per target through its own audited route and keeps the weight
 - the htmx history cache is disabled and purged; token plaintext and request detail responses are `no-store`
 - revoking any owned token reports success, and minted plaintext survives a failed list refresh
