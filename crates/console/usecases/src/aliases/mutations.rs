@@ -165,18 +165,18 @@ where
     persist_targets(storage, &alias, targets, audit_id, admin, now).await
 }
 
-/// Replaces one target's weight.
+/// Applies one edit to the target matching `(provider, model)`.
 #[allow(
     clippy::too_many_arguments,
-    reason = "target identity, new weight, storage, identity, audit, and clock inputs"
+    reason = "target identity, edit, storage, identity, audit, and clock inputs"
 )]
-pub(crate) async fn set_target_weight<S>(
+pub(crate) async fn edit_target<S>(
     storage: &S,
     admin: &UserId,
     id: &str,
     provider: &str,
     model: &str,
-    weight: u32,
+    edit: impl Fn(&AliasTarget) -> AliasTarget,
     audit_id: &str,
     now: u64,
 ) -> Result<(), ConsoleError>
@@ -191,7 +191,7 @@ where
         .map(|target| {
             if target.provider() == provider && target.model() == model {
                 found = true;
-                target.with_weight(weight)
+                edit(target)
             } else {
                 target.clone()
             }

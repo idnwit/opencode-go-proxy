@@ -30,6 +30,7 @@ pub struct AliasTarget {
     provider: String,
     model: String,
     weight: u32,
+    native_stop: bool,
 }
 
 impl AliasTarget {
@@ -51,6 +52,7 @@ impl AliasTarget {
             provider,
             model,
             weight,
+            native_stop: true,
         })
     }
 
@@ -72,9 +74,22 @@ impl AliasTarget {
     /// Returns the same target with a replaced weight.
     pub fn with_weight(&self, weight: u32) -> Self {
         Self {
-            provider: self.provider.clone(),
-            model: self.model.clone(),
             weight,
+            ..self.clone()
+        }
+    }
+
+    /// Returns whether the upstream route applies stop sequences itself; when
+    /// off, the proxy emulates them. New targets start on.
+    pub fn native_stop(&self) -> bool {
+        self.native_stop
+    }
+
+    /// Returns the same target with a replaced native-stop flag.
+    pub fn with_native_stop(&self, native_stop: bool) -> Self {
+        Self {
+            native_stop,
+            ..self.clone()
         }
     }
 }

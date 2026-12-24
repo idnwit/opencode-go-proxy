@@ -146,7 +146,7 @@ fn skip_nested_value(tokens: &mut JsonTokens<'_>) {
 }
 
 /// One lexical token sufficient for top-level JSON object scanning.
-enum ScanToken {
+pub(super) enum ScanToken {
     Punct(u8),
     String { start: usize, end: usize },
     Atom,
@@ -155,17 +155,22 @@ enum ScanToken {
 /// A lossless-enough JSON tokenizer: strings carry exact source spans, atoms
 /// only need to be skipped, and escapes keep structural bytes inside strings
 /// invisible to the object parser.
-struct JsonTokens<'a> {
+pub(super) struct JsonTokens<'a> {
     body: &'a [u8],
     cursor: usize,
 }
 
 impl<'a> JsonTokens<'a> {
-    fn new(body: &'a [u8]) -> Self {
+    pub(super) fn new(body: &'a [u8]) -> Self {
         Self { body, cursor: 0 }
     }
 
-    fn next_token(&mut self) -> Option<ScanToken> {
+    /// Returns the offset just past the last token.
+    pub(super) fn position(&self) -> usize {
+        self.cursor
+    }
+
+    pub(super) fn next_token(&mut self) -> Option<ScanToken> {
         self.skip_whitespace();
         let byte = *self.body.get(self.cursor)?;
         if byte == b'"' {

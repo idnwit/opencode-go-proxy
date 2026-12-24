@@ -31,10 +31,10 @@ Abstract: The proxy exposes three pass-through protocol families so existing cod
 | `Authorization`, `x-api-key` | the downstream credential never crosses the boundary; what replaces it is provider behavior |
 | Session headers | forwarding, synthesis, and upstream injection are provider behavior (the core supplies the sticky session id; see `02-key-pool.md`) |
 | `User-Agent` | chaining rules are provider behavior |
-| Request body | forwarded byte-for-byte except the declared surgical alias model-field rewrite, provider translation, and targeted stream-usage injection named in the abstract |
-| Response body | forwarded byte-for-byte on pass-through exchanges |
+| Request body | forwarded byte-for-byte except the declared surgical alias model-field rewrite, provider translation, targeted stream-usage injection named in the abstract, and stop-sequence emulation (`10-model-aliases.md`) |
+| Response body | forwarded byte-for-byte on pass-through exchanges; stop-sequence emulation truncates at a match (`10-model-aliases.md`) |
 
-1. The core guarantees exactly two things for every provider: downstream credentials never leak upstream, and pass-through exchanges forward byte-identical outside the declared exceptions named in the abstract. Every other header and rewrite rule is owned by the provider adapter (`08-provider-routing.md` boundary table).
+1. The core guarantees exactly two things for every provider: downstream credentials never leak upstream, and pass-through exchanges forward byte-identical outside the declared exceptions named in the abstract and the header table. Every other header and rewrite rule is owned by the provider adapter (`08-provider-routing.md` boundary table).
 2. Hop-by-hop headers (`Connection`, `Transfer-Encoding`, `Content-Length`) are recomputed per leg.
 
 ## Streaming

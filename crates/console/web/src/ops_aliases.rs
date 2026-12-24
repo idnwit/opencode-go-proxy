@@ -68,9 +68,23 @@ where
         provider: String,
         model: String,
         weight: u32,
+        native_stop: bool,
     ) -> Result<(), ConsoleError> {
         self.usecases()
-            .add_alias_target(&identity, &id, &provider, &model, weight)
+            .add_alias_target(&identity, &id, &provider, &model, weight, native_stop)
+            .await
+    }
+
+    async fn set_alias_target_native_stop(
+        &self,
+        identity: ConsoleIdentity,
+        id: String,
+        provider: String,
+        model: String,
+        native_stop: bool,
+    ) -> Result<(), ConsoleError> {
+        self.usecases()
+            .set_alias_target_native_stop(&identity, &id, &provider, &model, native_stop)
             .await
     }
 

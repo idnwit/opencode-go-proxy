@@ -5,9 +5,9 @@ Admin-only management of alias definitions, per `../core/10-model-aliases.md`. A
 ## Storage
 
 1. Alias definitions live in console-service SQLite: one row per alias with id, targets JSON, created instant, updated instant, and an enabled flag that defaults to enabled.
-2. The targets JSON is validated before every write; invalid definitions never persist.
+2. The targets JSON is validated before every write; invalid definitions never persist. A stored target without a native-stop flag reads as on.
 3. Alias ids are immutable: a rename is a delete plus a create, both audited.
-4. Every create, target change, weight change, enable/disable change, and delete writes an audit entry with admin id, alias id, old targets, new targets, and instant. Enable/disable reuses the version-guarded update path and never touches targets; a disabled alias keeps its stored targets.
+4. Every create, target change, weight change, native-stop change, enable/disable change, and delete writes an audit entry with admin id, alias id, old targets, new targets, and instant. Enable/disable reuses the version-guarded update path and never touches targets; a disabled alias keeps its stored targets.
 5. Aliases are global and grant no access; no per-member alias ACL exists in v1.
 
 ## Page: `/admin/aliases`
@@ -21,8 +21,8 @@ Admin-only management of alias definitions, per `../core/10-model-aliases.md`. A
 ## Page: `/admin/aliases/{id}`
 
 1. The header shows the alias id, creation date, enabled state, and target count, with Enable/Disable and delete actions.
-2. The targets table shows provider, model, weight, effective share, availability pill, sticky session count, edit weight, and remove.
-3. `Add target` offers a provider select, a model select from that provider's last-known catalog, and a weight input; a duplicate `(provider, model)` is rejected inline.
+2. The targets table shows provider, model, weight, effective share, availability pill, sticky session count, edit weight, a `Native stop` switch, and remove. Off means the proxy applies stop sequences itself (`../core/10-model-aliases.md` Stop-sequence emulation).
+3. `Add target` offers a provider select, a model select from that provider's last-known catalog, a weight input, and a `Native stop sequences` checkbox that starts checked; a duplicate `(provider, model)` is rejected inline.
 4. Availability pills reuse the pool runtime registry state; missing runtime data renders `—`, never zero.
 5. The delete confirmation names every overlapping catalog id that becomes unsupported when the alias is deleted.
 

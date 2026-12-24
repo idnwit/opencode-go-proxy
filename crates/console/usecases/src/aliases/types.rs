@@ -32,6 +32,8 @@ pub struct AliasTargetRow {
     pub model: String,
     /// Relative weight; zero drains.
     pub weight: u32,
+    /// Whether the upstream route applies stop sequences; off means emulated.
+    pub native_stop: bool,
     /// Effective share over last-known available targets; `None` for drain.
     pub effective_share: Option<u8>,
     /// Last-known availability.
@@ -122,7 +124,8 @@ pub struct AdminAliasView {
     pub enabled: bool,
 }
 
-/// Formats targets as `provider · model · weight` entries joined by commas.
+/// Formats targets as `provider · model · weight` entries joined by commas,
+/// marking targets whose stop sequences the proxy emulates.
 pub fn format_targets(targets: &[AliasTarget]) -> String {
     if targets.is_empty() {
         return "none".to_owned();
@@ -131,10 +134,15 @@ pub fn format_targets(targets: &[AliasTarget]) -> String {
         .iter()
         .map(|target| {
             format!(
-                "{} · {} · {}",
+                "{} · {} · {}{}",
                 target.provider(),
                 target.model(),
-                target.weight()
+                target.weight(),
+                if target.native_stop() {
+                    ""
+                } else {
+                    " · stop emulated"
+                }
             )
         })
         .collect::<Vec<_>>()

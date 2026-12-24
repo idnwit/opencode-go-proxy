@@ -189,7 +189,7 @@ fn sync_response_carries_aliases_additively() {
         "fast",
         vec![
             AliasTargetWire::new("opencode-go", "kimi-k3", 70),
-            AliasTargetWire::new("deepseek", "deepseek-flash", 30),
+            AliasTargetWire::new("deepseek", "deepseek-flash", 30).with_native_stop(false),
         ],
     )]);
     let json = serde_json::to_string(&response).unwrap();
@@ -197,6 +197,14 @@ fn sync_response_carries_aliases_additively() {
     assert_eq!(back.aliases(), response.aliases(), "case=round-trip");
     assert_eq!(back.aliases().unwrap()[0].id(), "fast");
     assert_eq!(back.aliases().unwrap()[0].targets()[1].weight(), 30);
+    assert!(!back.aliases().unwrap()[0].targets()[1].native_stop());
+
+    // A console without the native-stop flag means upstream applies stops.
+    let legacy: PoolSyncResponse = serde_json::from_str(
+        r#"{"keys":[],"aliases":[{"id":"a","targets":[{"provider":"p","model":"m","weight":1}]}]}"#,
+    )
+    .unwrap();
+    assert!(legacy.aliases().unwrap()[0].targets()[0].native_stop());
 
     // A response from a console without alias support omits the field and
     // must keep the proxy's last-known table.

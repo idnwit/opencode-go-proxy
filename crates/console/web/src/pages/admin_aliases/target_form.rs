@@ -55,6 +55,20 @@ fn weight_field(weight: &str) -> View {
     }
 }
 
+fn native_stop_field(native_stop: bool) -> View {
+    view! {
+        div {
+            label(class="fe-switch fe-switch--ok") {
+                input(r#type="checkbox", name="native_stop", value="true", checked=native_stop)
+                "Native stop sequences"
+            }
+            p(class="fe-help", style="margin:4px 0 0") {
+                "Turn off when the upstream rejects stop_sequences (for example “Responses does not support stop sequences”). The proxy then stops the output itself, for Anthropic Messages requests."
+            }
+        }
+    }
+}
+
 /// Renders the model/weight fields for one provider, shared by the initial
 /// page and the htmx provider-change fragment so both can never drift.
 fn fields_view(
@@ -62,6 +76,7 @@ fn fields_view(
     provider: Option<&str>,
     error: Option<String>,
     weight: &str,
+    native_stop: bool,
 ) -> View {
     let models = provider
         .and_then(|provider| provider_models(view, provider))
@@ -79,6 +94,7 @@ fn fields_view(
     };
     let model_field = model_field(&models);
     let weight_field = weight_field(weight);
+    let native_stop_field = native_stop_field(native_stop);
     view! {
         (error_view)
         div(class="fe-row", style="align-items:flex-end;gap:8px;flex-wrap:wrap") {
@@ -93,6 +109,7 @@ fn fields_view(
                 disabled=no_models
             ) { "Add target" }
         }
+        (native_stop_field)
     }
 }
 
@@ -102,8 +119,15 @@ pub(crate) fn target_fields_html(
     provider: Option<&str>,
     error: Option<&str>,
     weight: &str,
+    native_stop: bool,
 ) -> String {
-    let fields = fields_view(view, provider, error.map(str::to_owned), weight);
+    let fields = fields_view(
+        view,
+        provider,
+        error.map(str::to_owned),
+        weight,
+        native_stop,
+    );
     ssr::render(move || fields)
 }
 
@@ -165,6 +189,7 @@ pub(crate) fn add_target_panel(view: &AdminAliasView, state: &AliasDetailState) 
         selected.as_deref(),
         state.target_error.clone(),
         &state.weight,
+        !state.stop_emulated,
     );
     view! {
         section(class="fe-panel") {

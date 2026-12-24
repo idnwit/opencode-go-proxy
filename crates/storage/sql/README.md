@@ -61,6 +61,7 @@ Secrets never enter adapter logs, errors, or `Debug` output.
 - Reopening a file preserves all data, enablement, and disable causes; malformed or non-file paths fail closed, foreign or partial schemas and missing unique constraints fail closed, and absent paths create fresh files.
 - Downstream token plaintext never appears in the database file; fresh files use mode `0600` on Unix, and existing files with group or other permission bits fail closed.
 - Alias definitions and audit entries persist targets as JSON, revalidate on every write, order deterministically, and fail closed as `StorageError::Unavailable` on corrupt rows.
+- The native-stop flag of a target round-trips, reads as on for rows written before it existed, and fails closed when corrupt.
 - Alias ids compare case-sensitively on every backend: MySQL alias id columns are forced to `utf8mb4_bin` (the default collation is case-insensitive), while SQLite and PostgreSQL text comparison is exact. The default test run starts no MySQL service; the SQLite suite proves alias behavior and the MySQL DDL compiles under the `mysql` feature.
 - Interrupted rollup rebuilds recover without losing rows, and ambiguous leftovers fail closed.
 - Range, quota, and membership reads load only matching rows.

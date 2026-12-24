@@ -29,6 +29,8 @@ pub(crate) struct AliasDetailState {
     pub provider: Option<String>,
     /// Weight input value preserved on error.
     pub weight: String,
+    /// Whether the native-stop checkbox was cleared, preserved on error.
+    pub stop_emulated: bool,
     /// Add-target error.
     pub target_error: Option<String>,
 }
