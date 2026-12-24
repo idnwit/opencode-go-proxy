@@ -336,9 +336,9 @@ pub(crate) fn reveal(creation: &TokenCreation) -> String {
                 p(class="fe-help", style="margin:0") {
                     "Send as "
                     code(class="fe-inline-code") { "Authorization: Bearer <token>" }
-                    " or set "
-                    code(class="fe-inline-code") { "OPENAI_API_KEY" }
-                    " in Claude Code or Codex with the proxy base URL."
+                    ". Setup for each coding agent is on the "
+                    a(class="fe-link", href="/how-to-use") { "How to use" }
+                    " page."
                 }
                 div(class="fe-codeblock") {
                     pre(class="fe-code", style="padding-right:64px") { code { (token_text) } }
